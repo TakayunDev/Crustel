@@ -687,21 +687,21 @@ COMPOSITE_CLOTHING_RULES = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="VRChat画像をWD-ViT-v3特徴量で2階層クラスタリングします（差分キャッシュ対応）。"
+        description="画像をWD-ViT-v3特徴量で2階層クラスタリングします（差分キャッシュ対応）。"
     )
     parser.add_argument(
         "--input",
-        dest="vrchat_dir",
+        dest="image_dir",
         type=Path,
         required=True,
-        help="[必須] 入力VRChat画像フォルダのパス",
+        help="[必須] 入力画像ディレクトリのパス",
     )
     parser.add_argument(
         "--output",
         dest="out_dir",
         type=Path,
         required=True,
-        help="[必須] 分類結果の出力先フォルダのパス",
+        help="[必須] 分類結果の出力先ディレクトリのパス",
     )
     parser.add_argument(
         "--db",
@@ -933,7 +933,7 @@ def link_or_copy(src: Path, dst: Path) -> None:
 
 def scan_image_files(folder: Path) -> list[Path]:
     if not folder.exists():
-        raise FileNotFoundError(f"フォルダが見つかりません: {folder}")
+        raise FileNotFoundError(f"ディレクトリが見つかりません: {folder}")
     return [
         p
         for p in sorted(folder.rglob("*"))
@@ -954,21 +954,21 @@ def save_cache(
 
 
 def main(
-    vrchat_dir: Path | str,
+    image_dir: Path | str,
     out_dir: Path | str,
     cache_file: Path | str,
     use_cache: bool = True,
     dry_run: bool = False,
 ):
-    vrchat_dir = require_path(vrchat_dir, "--input (VRCHAT_DIR)")
-    out_dir = require_path(out_dir, "--output (OUT_DIR)")
-    cache_file = require_path(cache_file, "--db (CACHE_FILE)")
+    image_dir = require_path(image_dir, "--input (画像ディレクトリ)")
+    out_dir = require_path(out_dir, "--output (出力ディレクトリ)")
+    cache_file = require_path(cache_file, "--db (キャッシュファイル)")
 
     if dry_run:
         print("[DRY-RUN] ファイルの作成・キャッシュ更新は行いません。")
 
     device = get_device()
-    current_files = scan_image_files(vrchat_dir)
+    current_files = scan_image_files(image_dir)
     if not current_files:
         print("対象の画像ファイルが見つかりませんでした。")
         return
@@ -1097,7 +1097,7 @@ def main(
 if __name__ == "__main__":
     args = parse_args()
     main(
-        vrchat_dir=args.vrchat_dir,
+        image_dir=args.image_dir,
         out_dir=args.out_dir,
         cache_file=args.cache_file,
         use_cache=not args.no_cache,
