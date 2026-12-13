@@ -742,15 +742,7 @@ def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor |
 
 
 @torch.no_grad()
-def extract_wd_features(folder: Path, device: torch.device):
-    if not folder.exists():
-        raise FileNotFoundError(f"フォルダが見つかりません: {folder}")
-
-    files = [
-        p
-        for p in sorted(folder.rglob("*"))
-        if p.is_file() and p.suffix.lower() in EXTENSIONS
-    ]
+def extract_wd_features(files: list[Path], device: torch.device):
     if not files:
         return [], np.empty((0, 0), dtype=np.float16), []
 
@@ -898,36 +890,109 @@ def link_or_copy(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+def scan_image_files(folder: Path) -> list[Path]:
+    if not folder.exists():
+        raise FileNotFoundError(f"フォルダが見つかりません: {folder}")
+    return [
+        p
+        for p in sorted(folder.rglob("*"))
+        if p.is_file() and p.suffix.lower() in EXTENSIONS
+    ]
+
+
+def save_cache(
+    cache_path: Path, files: list[Path], probs_fp16: np.ndarray, tag_names: list[str]
+) -> None:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        cache_path,
+        files=np.array([str(p) for p in files]),
+        X=probs_fp16,
+        tag_names=np.array(tag_names),
+    )
+
+
 def main(use_cache: bool = True):
     device = get_device()
+    current_files = scan_image_files(VRCHAT_DIR)
+    if not current_files:
+        print("対象の画像ファイルが見つかりませんでした。")
+        return
 
     if use_cache and CACHE_FILE.exists():
         print(f"キャッシュから読み込み中: {CACHE_FILE}")
         data = np.load(CACHE_FILE, allow_pickle=False)
-        files = [Path(s) for s in data["files"].tolist()]
-        probs_np = data["X"].astype(np.float32)
+        cached_files = [Path(s) for s in data["files"].tolist()]
+        cached_probs_fp16 = data["X"].astype(np.float16)
         if "tag_names" in data:
             tag_names = data["tag_names"].tolist()
         else:
             csv_path = hf_hub_download(repo_id=MODEL_REPO, filename="selected_tags.csv")
             tags_df = pd.read_csv(csv_path)
             tag_names = tags_df.loc[tags_df["category"] == 0, "name"].tolist()
+
+        current_set = set(current_files)
+        cached_set = set(cached_files)
+
+        # 既存キャッシュのうち、現在も存在しているファイルのみ抽出
+        keep_indices = [i for i, p in enumerate(cached_files) if p in current_set]
+        removed_count = len(cached_files) - len(keep_indices)
+        new_files = [p for p in current_files if p not in cached_set]
+
+        if removed_count == 0 and len(new_files) == 0:
+            print(f"差分なし: キャッシュ済み {len(cached_files)} 枚を使用します。")
+            files = cached_files
+            probs_fp16 = cached_probs_fp16
+        else:
+            print(f"差分検知: 新規追加 {len(new_files)} 枚 / 削除除外 {removed_count} 枚")
+            kept_files = [cached_files[i] for i in keep_indices]
+            kept_probs = (
+                cached_probs_fp16[keep_indices]
+                if keep_indices
+                else np.empty((0, len(tag_names)), dtype=np.float16)
+            )
+
+            if new_files:
+                valid_new_files, new_probs_fp16, extracted_tags = extract_wd_features(
+                    new_files, device
+                )
+                if not tag_names and extracted_tags:
+                    tag_names = extracted_tags
+                if valid_new_files:
+                    files = kept_files + valid_new_files
+                    probs_fp16 = (
+                        np.vstack([kept_probs, new_probs_fp16])
+                        if len(kept_files) > 0
+                        else new_probs_fp16
+                    )
+                else:
+                    files = kept_files
+                    probs_fp16 = kept_probs
+            else:
+                files = kept_files
+                probs_fp16 = kept_probs
+
+            if len(files) == 0:
+                print("有効な画像ファイルが残っていません。")
+                return
+
+            # パス順にソートしてキャッシュを更新
+            order = sorted(range(len(files)), key=lambda i: str(files[i]))
+            files = [files[i] for i in order]
+            probs_fp16 = probs_fp16[order]
+
+            save_cache(CACHE_FILE, files, probs_fp16, tag_names)
+            print(f"差分を反映してキャッシュを更新しました (計 {len(files)} 枚): {CACHE_FILE}")
     else:
-        files, probs_fp16, tag_names = extract_wd_features(VRCHAT_DIR, device)
+        files, probs_fp16, tag_names = extract_wd_features(current_files, device)
         if len(files) == 0:
-            print("対象の画像ファイルが見つかりませんでした。")
+            print("有効な画像ファイルが見つかりませんでした。")
             return
         if use_cache:
-            CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(
-                CACHE_FILE,
-                files=np.array([str(p) for p in files]),
-                X=probs_fp16,
-                tag_names=np.array(tag_names),
-            )
+            save_cache(CACHE_FILE, files, probs_fp16, tag_names)
             print(f"特徴量キャッシュを保存しました: {CACHE_FILE}")
-        probs_np = probs_fp16.astype(np.float32)
 
+    probs_np = probs_fp16.astype(np.float32)
     tag_to_idx = {name: i for i, name in enumerate(tag_names)}
 
     # --- 第1階層：人物あり／それ以外で振り分け ---
