@@ -1,3 +1,4 @@
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -12,12 +13,8 @@ import torch
 from tqdm import tqdm
 
 # ==========================================
-# 設定
+# 設定（--input / --output / --db は実行時に必ず指定）
 # ==========================================
-VRCHAT_DIR = Path(r"D:\Pictures\VRChat")
-OUT_DIR = Path(r"D:\Pictures\VRChat_clustered_2tier")
-CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
-
 MODEL_REPO = "SmilingWolf/wd-vit-tagger-v3"
 BATCH_SIZE = 64
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -688,6 +685,50 @@ COMPOSITE_CLOTHING_RULES = [
 ]
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="VRChat画像をWD-ViT-v3特徴量で2階層クラスタリングします（差分キャッシュ対応）。"
+    )
+    parser.add_argument(
+        "--input",
+        dest="vrchat_dir",
+        type=Path,
+        required=True,
+        help="[必須] 入力VRChat画像フォルダのパス",
+    )
+    parser.add_argument(
+        "--output",
+        dest="out_dir",
+        type=Path,
+        required=True,
+        help="[必須] 分類結果の出力先フォルダのパス",
+    )
+    parser.add_argument(
+        "--db",
+        dest="cache_file",
+        type=Path,
+        required=True,
+        help="[必須] 特徴量DB/キャッシュ(.npz)ファイルのパス",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="ファイルの作成・変更を行わずにシミュレーション実行する",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="キャッシュを使用せず毎回全件推論する",
+    )
+    return parser.parse_args()
+
+
+def require_path(value: Path | str | None, name: str) -> Path:
+    if value is None or str(value).strip() == "":
+        raise ValueError(f"{name} は必ず指定してください。")
+    return Path(value)
+
+
 def get_device() -> torch.device:
     if torch.cuda.is_available():
         dev = torch.device("cuda")
@@ -912,16 +953,29 @@ def save_cache(
     )
 
 
-def main(use_cache: bool = True):
+def main(
+    vrchat_dir: Path | str,
+    out_dir: Path | str,
+    cache_file: Path | str,
+    use_cache: bool = True,
+    dry_run: bool = False,
+):
+    vrchat_dir = require_path(vrchat_dir, "--input (VRCHAT_DIR)")
+    out_dir = require_path(out_dir, "--output (OUT_DIR)")
+    cache_file = require_path(cache_file, "--db (CACHE_FILE)")
+
+    if dry_run:
+        print("[DRY-RUN] ファイルの作成・キャッシュ更新は行いません。")
+
     device = get_device()
-    current_files = scan_image_files(VRCHAT_DIR)
+    current_files = scan_image_files(vrchat_dir)
     if not current_files:
         print("対象の画像ファイルが見つかりませんでした。")
         return
 
-    if use_cache and CACHE_FILE.exists():
-        print(f"キャッシュから読み込み中: {CACHE_FILE}")
-        data = np.load(CACHE_FILE, allow_pickle=False)
+    if use_cache and cache_file.exists():
+        print(f"キャッシュから読み込み中: {cache_file}")
+        data = np.load(cache_file, allow_pickle=False)
         cached_files = [Path(s) for s in data["files"].tolist()]
         cached_probs_fp16 = data["X"].astype(np.float16)
         if "tag_names" in data:
@@ -934,7 +988,6 @@ def main(use_cache: bool = True):
         current_set = set(current_files)
         cached_set = set(cached_files)
 
-        # 既存キャッシュのうち、現在も存在しているファイルのみ抽出
         keep_indices = [i for i, p in enumerate(cached_files) if p in current_set]
         removed_count = len(cached_files) - len(keep_indices)
         new_files = [p for p in current_files if p not in cached_set]
@@ -976,21 +1029,21 @@ def main(use_cache: bool = True):
                 print("有効な画像ファイルが残っていません。")
                 return
 
-            # パス順にソートしてキャッシュを更新
             order = sorted(range(len(files)), key=lambda i: str(files[i]))
             files = [files[i] for i in order]
             probs_fp16 = probs_fp16[order]
 
-            save_cache(CACHE_FILE, files, probs_fp16, tag_names)
-            print(f"差分を反映してキャッシュを更新しました (計 {len(files)} 枚): {CACHE_FILE}")
+            if not dry_run:
+                save_cache(cache_file, files, probs_fp16, tag_names)
+                print(f"差分を反映してキャッシュを更新しました (計 {len(files)} 枚): {cache_file}")
     else:
         files, probs_fp16, tag_names = extract_wd_features(current_files, device)
         if len(files) == 0:
             print("有効な画像ファイルが見つかりませんでした。")
             return
-        if use_cache:
-            save_cache(CACHE_FILE, files, probs_fp16, tag_names)
-            print(f"特徴量キャッシュを保存しました: {CACHE_FILE}")
+        if use_cache and not dry_run:
+            save_cache(cache_file, files, probs_fp16, tag_names)
+            print(f"特徴量キャッシュを保存しました: {cache_file}")
 
     probs_np = probs_fp16.astype(np.float32)
     tag_to_idx = {name: i for i, name in enumerate(tag_names)}
@@ -1004,13 +1057,13 @@ def main(use_cache: bool = True):
 
     # --- 第2階層：各グループ内で季節イベント・複合衣装別に個別振り分け ---
     print("第2階層: 季節イベント＋複合衣装カテゴリ別に個別振り分け中...")
-    if OUT_DIR.exists():
-        shutil.rmtree(OUT_DIR)
+    if not dry_run and out_dir.exists():
+        shutil.rmtree(out_dir)
 
     total_linked = 0
     for subj_name in sorted(subject_groups.keys()):
         idx_list = subject_groups[subj_name]
-        subj_dir = OUT_DIR / subj_name
+        subj_dir = out_dir / subj_name
 
         sub_buckets: dict[str, list[int]] = {}
         for idx in idx_list:
@@ -1022,6 +1075,11 @@ def main(use_cache: bool = True):
         )
         for rank, (label, b_indices) in enumerate(sorted_buckets):
             target_dir = subj_dir / f"cat_{rank:02d}_{label}"
+            if dry_run:
+                print(f"[DRY-RUN] {target_dir}: {len(b_indices)}枚")
+                total_linked += len(b_indices)
+                continue
+
             target_dir.mkdir(parents=True, exist_ok=True)
             for idx in b_indices:
                 src_file = files[idx]
@@ -1032,9 +1090,16 @@ def main(use_cache: bool = True):
                 total_linked += 1
 
     print(
-        f"完了: {total_linked}枚を「人物有無 → 季節イベント／複合衣装」の2階層で分類しました -> {OUT_DIR}"
+        f"完了: {total_linked}枚を「人物有無 → 季節イベント／複合衣装」の2階層で分類しました -> {out_dir}"
     )
 
 
 if __name__ == "__main__":
-    main(use_cache=True)
+    args = parse_args()
+    main(
+        vrchat_dir=args.vrchat_dir,
+        out_dir=args.out_dir,
+        cache_file=args.cache_file,
+        use_cache=not args.no_cache,
+        dry_run=args.dry_run,
+    )
