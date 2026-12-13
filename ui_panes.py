@@ -1,0 +1,2428 @@
+from __future__ import annotations
+
+import ctypes
+import shutil
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import Image, ImageTk
+
+from app_logic import (
+    collect_two_tier_tree,
+    estimate_progress_from_line,
+    get_tile_colors,
+    make_thumbnail_pil,
+    run_classify_process,
+    run_similar_search_process,
+    scan_images_and_groups,
+)
+from config_manager import (
+    CLASSIFY_SCRIPT,
+    DEFAULT_DB_PATH,
+    DEFAULT_IMG_DIR,
+    DEFAULT_OUT_DIR,
+    DEFAULT_PICK_OUT_DIR,
+    FRAME_CHUNK_SIZE,
+    IMAGE_EXTS,
+    LAZY_ROW_BUFFER,
+    THUMB_SIZE,
+    THUMB_WORKERS,
+    TILE_PAD,
+    VK_XBUTTON1,
+    VK_XBUTTON2,
+    LauncherSettings,
+    SIMILAR_SCRIPT,
+)
+from i18n_manager import t
+
+
+class ProgressMixin:
+    """実行中のみ表示するプログレスバー制御の共通ミックスイン。"""
+
+    def _init_progress_ui(self, parent: tk.Misc, before_widget: tk.Misc) -> None:
+        self._progress_value: float = 0.0
+        self._progress_before = before_widget
+        self.prog_row = ttk.Frame(parent)
+        self.progress = ttk.Progressbar(
+            self.prog_row, mode="determinate", maximum=100, value=0
+        )
+        self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.progress_label_var = tk.StringVar(value="0%")
+        ttk.Label(
+            self.prog_row,
+            textvariable=self.progress_label_var,
+            style="Muted.TLabel",
+            width=16,
+            anchor=tk.E,
+        ).pack(side=tk.LEFT, padx=(6, 0))
+
+    def _set_progress_visible(self, visible: bool) -> None:
+        if visible:
+            if not self.prog_row.winfo_ismapped():
+                self.prog_row.pack(
+                    fill=tk.X, pady=(0, 4), before=self._progress_before
+                )
+        elif self.prog_row.winfo_ismapped():
+            self.prog_row.pack_forget()
+
+    def _update_progress(self, value: float, detail: str = "") -> None:
+        clamped = max(0.0, min(100.0, value))
+        self._progress_value = clamped
+        self.progress.configure(mode="determinate", maximum=100, value=clamped)
+        pct_text = f"{int(round(clamped))}%"
+        self.progress_label_var.set(f"{pct_text} {detail}".strip())
+
+
+class ThemedTileCanvasMixin:
+    """テーマ追従・タイルレイアウト・ヒットテスト・遅延サムネイル読込の共通基盤。"""
+
+    canvas: tk.Canvas
+    _theme_mode: str = "dark"
+    _canvas_bg: str = "#111317"
+    _cols: int = 2
+    _lazy_timer: str | None = None
+    _executor: ThreadPoolExecutor
+
+    def _init_tile_state(self, thumb_size: int, tile_pad: int) -> None:
+        self._thumb_size = thumb_size
+        self._tile_pad = tile_pad
+        self._pil_thumbs: dict[int, Image.Image] = {}
+        self._tk_thumbs: dict[int, ImageTk.PhotoImage] = {}
+        self._tile_coords: dict[int, tuple[int, int, int, int]] = {}
+        self._inflight_indices: set[int] = set()
+        self._load_gen: int = 0
+        self._lazy_timer = None
+        self._executor = ThreadPoolExecutor(max_workers=THUMB_WORKERS)
+
+    def _tile_colors(self) -> dict[str, object]:
+        return get_tile_colors(self._theme_mode)
+
+    def _clear_tile_cache(self, *, clear_pil: bool = True) -> None:
+        if clear_pil:
+            self._pil_thumbs.clear()
+        self._tk_thumbs.clear()
+        self._tile_coords.clear()
+        self._inflight_indices.clear()
+
+    def _calc_cell_metrics(
+        self, min_width: int, label_height: int
+    ) -> tuple[int, int, int]:
+        cw = self.canvas.winfo_width()
+        if cw <= 1:
+            cw = max(min_width, self.winfo_width() - 28)
+        cell_w = self._thumb_size + self._tile_pad
+        cell_h = self._thumb_size + label_height + self._tile_pad
+        cols = max(1, (cw - self._tile_pad) // cell_w)
+        return cols, cell_w, cell_h
+
+    def _hit_test_tagged_tile(
+        self, event: tk.Event, tag_prefixes: tuple[str, ...]
+    ) -> int | None:
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        overlapping = self.canvas.find_overlapping(cx - 1, cy - 1, cx + 1, cy + 1)
+        for item_id in reversed(overlapping):
+            for tag in self.canvas.gettags(item_id):
+                for prefix in tag_prefixes:
+                    if tag.startswith(prefix) and tag != f"{prefix.rstrip('_')}_item":
+                        try:
+                            return int(tag.split("_", 1)[1])
+                        except ValueError:
+                            pass
+        for idx, (x0, y0, x1, y1) in self._tile_coords.items():
+            if x0 - 4 <= cx <= x1 + 4 and y0 - 4 <= cy <= y1 + 4:
+                return idx
+        return None
+
+    def _visible_row_indices(
+        self, total_items: int, cols: int, cell_h: int
+    ) -> list[int]:
+        if total_items <= 0:
+            return []
+        total_rows = (total_items + cols - 1) // cols
+        top_y = self.canvas.canvasy(0)
+        bot_y = self.canvas.canvasy(max(1, self.canvas.winfo_height()))
+        first_row = max(0, int(top_y // cell_h) - LAZY_ROW_BUFFER)
+        last_row = min(total_rows - 1, int(bot_y // cell_h) + LAZY_ROW_BUFFER)
+        return list(range(first_row * cols, min(total_items, (last_row + 1) * cols)))
+
+    def _submit_lazy_thumbnails(
+        self,
+        indices: list[int],
+        path_resolver,
+        on_done_callback,
+        context_tag: str,
+    ) -> None:
+        gen = self._load_gen
+        pad_rgb = self._tile_colors()["pad_rgb"]
+        for idx in indices:
+            if idx in self._pil_thumbs or idx in self._inflight_indices:
+                continue
+            self._inflight_indices.add(idx)
+            path = path_resolver(idx)
+
+            def task(
+                i: int = idx,
+                p: Path = path,
+                g: int = gen,
+                ctx: str = context_tag,
+                pr=pad_rgb,
+            ) -> None:
+                th = make_thumbnail_pil(p, self._thumb_size, pr)
+                self.after(0, lambda: on_done_callback(g, ctx, i, th))
+
+            self._executor.submit(task)
+
+
+class SettingsDialog(tk.Toplevel):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        initial_settings: LauncherSettings,
+        on_save,
+    ) -> None:
+        super().__init__(parent)
+        self.geometry("640x270")
+        self.minsize(540, 250)
+        self.transient(parent)
+        self.grab_set()
+
+        theme_mode = getattr(parent, "_active_theme_mode", "dark")
+        self.configure(bg="#ffffff" if theme_mode == "light" else "#1a1d22")
+        self.on_save = on_save
+
+        self.vars = {
+            "img_dir": tk.StringVar(value=initial_settings.img_dir),
+            "cache_dir": tk.StringVar(value=initial_settings.cache_dir),
+            "db_name": tk.StringVar(value=initial_settings.db_name),
+            "pick_out_name": tk.StringVar(value=initial_settings.pick_out_name),
+            "out_name": tk.StringVar(value=initial_settings.out_name),
+        }
+
+        f = ttk.Frame(self, padding=16)
+        f.pack(fill=tk.BOTH, expand=True)
+        f.columnconfigure(1, weight=1)
+
+        self.lbl_img_dir, self.btn_browse_img = self._add_dir_row(
+            f, 0, "settings.img_dir", "img_dir", DEFAULT_IMG_DIR, pady=(0, 10)
+        )
+        self.lbl_cache_dir, self.btn_browse_cache = self._add_dir_row(
+            f, 1, "settings.cache_dir", "cache_dir", DEFAULT_DB_PATH.parent, pady=(0, 6)
+        )
+
+        subs = [
+            ("settings.db_name", "db_name"),
+            ("settings.pick_out_name", "pick_out_name"),
+            ("settings.out_name", "out_name"),
+        ]
+        self._sub_labels: list[tuple[ttk.Label, str]] = []
+        for r, (i18n_key, key) in enumerate(subs, start=2):
+            lbl = ttk.Label(f, text="", style="Muted.TLabel")
+            lbl.grid(row=r, column=0, sticky=tk.W, padx=(10, 0), pady=3)
+            self._sub_labels.append((lbl, i18n_key))
+            ttk.Entry(f, textvariable=self.vars[key]).grid(
+                row=r, column=1, sticky=tk.EW, padx=(8, 6), pady=3
+            )
+
+        btns = ttk.Frame(f)
+        btns.grid(row=5, column=0, columnspan=3, sticky=tk.E, pady=(14, 0))
+        self.btn_cancel = ttk.Button(btns, text="", command=self.destroy)
+        self.btn_cancel.pack(side=tk.RIGHT, padx=(8, 0))
+        self.btn_save = ttk.Button(
+            btns, text="", style="Accent.TButton", command=self._save
+        )
+        self.btn_save.pack(side=tk.RIGHT)
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.refresh_language()
+
+    def refresh_language(self) -> None:
+        self.title(t("settings.title"))
+        self.lbl_img_dir.config(text=t("settings.img_dir"))
+        self.lbl_cache_dir.config(text=t("settings.cache_dir"))
+        self.btn_browse_img.config(text=t("common.browse"))
+        self.btn_browse_cache.config(text=t("common.browse"))
+        for lbl, key in self._sub_labels:
+            lbl.config(text=t(key))
+        self.btn_cancel.config(text=t("common.cancel"))
+        self.btn_save.config(text=t("common.save"))
+
+    def _add_dir_row(
+        self,
+        parent: ttk.Frame,
+        row: int,
+        label_key: str,
+        key: str,
+        fallback_dir: Path,
+        pady,
+    ) -> tuple[ttk.Label, ttk.Button]:
+        lbl = ttk.Label(parent, text="")
+        lbl.grid(row=row, column=0, sticky=tk.W, pady=pady)
+        ttk.Entry(parent, textvariable=self.vars[key]).grid(
+            row=row, column=1, sticky=tk.EW, padx=(8, 6), pady=pady
+        )
+        btn = ttk.Button(
+            parent,
+            text="",
+            command=lambda k=key, fb=fallback_dir: self._pick_directory(k, fb),
+        )
+        btn.grid(row=row, column=2, pady=pady)
+        return lbl, btn
+
+    def _pick_directory(self, key: str, fallback_dir: Path) -> None:
+        d = filedialog.askdirectory(
+            parent=self,
+            initialdir=self.vars[key].get() or str(fallback_dir) or str(Path.home()),
+        )
+        if d:
+            self.vars[key].set(d)
+
+    def _save(self) -> None:
+        if self.on_save:
+            updated = LauncherSettings(
+                img_dir=self.vars["img_dir"].get(),
+                cache_dir=self.vars["cache_dir"].get(),
+                db_name=self.vars["db_name"].get(),
+                pick_out_name=self.vars["pick_out_name"].get(),
+                out_name=self.vars["out_name"].get(),
+            ).normalized()
+            self.on_save(updated)
+        self.destroy()
+
+
+class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        get_img_dir,
+        on_pick_similar=None,
+    ) -> None:
+        super().__init__(parent, text="", padding=6)
+        self.get_img_dir = get_img_dir
+        self.on_pick_similar = on_pick_similar
+
+        self.all_image_files: list[Path] = []
+        self.image_files: list[Path] = []
+        self._rel_folders: dict[Path, str] = {}
+        self._search_result_badges: dict[Path, str] = {}
+        self.current_idx: int = -1
+
+        self.view_mode: str = "folders"
+        self._root_folder: Path = Path(self.get_img_dir())
+        self._current_folder_label: str | None = None
+
+        self._folder_groups: list[tuple[str, list[Path]]] = []
+        self._selected_folder_idx: int = 0
+
+        self._history_back: list[
+            tuple[str, str | None, list[Path], int, dict[Path, str]]
+        ] = []
+        self._history_forward: list[
+            tuple[str, str | None, list[Path], int, dict[Path, str]]
+        ] = []
+
+        self._photo_ref: ImageTk.PhotoImage | None = None
+        self._cols: int = 3
+        self._chunk_timer: str | None = None
+        self._initialized = False
+
+        self._xbtn1_prev_down = False
+        self._xbtn2_prev_down = False
+        self._mouse_poll_timer: str | None = None
+
+        self._init_tile_state(THUMB_SIZE, TILE_PAD)
+        self._build_ui()
+        self.refresh_language()
+        self.bind("<Configure>", self._on_configure)
+
+        if sys.platform == "win32":
+            self._start_mouse_side_button_poll()
+
+    def apply_theme(self, mode: str, canvas_bg: str) -> None:
+        changed = (self._theme_mode != mode) or (self._canvas_bg != canvas_bg)
+        self._theme_mode = mode
+        self._canvas_bg = canvas_bg
+        if hasattr(self, "canvas"):
+            self.canvas.configure(bg=canvas_bg)
+        self._apply_breadcrumb_style()
+        if changed and self._initialized:
+            if self.view_mode == "folders" and self._folder_groups:
+                self._render_folder_grid()
+            elif self.view_mode == "grid" and self.image_files:
+                self._start_chunked_grid_render(self._load_gen)
+            elif self.view_mode == "single" and 0 <= self.current_idx < len(
+                self.image_files
+            ):
+                self._render_single()
+        self._refresh_breadcrumb()
+
+    def _apply_breadcrumb_style(self) -> None:
+        style = ttk.Style(self)
+        is_light = self._theme_mode == "light"
+        self._bc_bar_bg = "#f8fafc" if is_light else "#16191f"
+        self._bc_link_fg = "#2563eb" if is_light else "#7cb8ff"
+        self._bc_hover_fg = "#1d4ed8" if is_light else "#a8d1ff"
+        self._bc_cur_fg = "#0f172a" if is_light else "#f3f4f6"
+        self._bc_sep_fg = "#64748b" if is_light else "#8b949e"
+
+        style.configure("BreadcrumbBar.TFrame", background=self._bc_bar_bg)
+        if hasattr(self, "breadcrumb_bar"):
+            self.breadcrumb_bar.configure(style="BreadcrumbBar.TFrame")
+
+    def refresh_language(self) -> None:
+        self.configure(text=t("viewer.title"))
+        self.reload_btn.config(text=t("common.reload"))
+        self.back_folders_btn.config(text=t("viewer.back_folders"))
+        self.back_btn.config(text=t("common.back"))
+        self.forward_btn.config(text=t("common.forward"))
+        self.open_folder_btn.config(text=t("common.open"))
+        self.hierarchy_lbl.config(text=t("viewer.hierarchy"))
+        if hasattr(self, "to_similar_btn"):
+            self.to_similar_btn.config(text=t("viewer.to_similar"))
+
+        prev_val = self.folder_filter_var.get()
+        was_all = prev_val in ("すべて", "All", t("common.all"))
+        all_text = t("common.all")
+        combo_values = [all_text] + [
+            f"{d} ({t('viewer.count_suffix', count=len(fl))})"
+            for d, fl in self._folder_groups
+        ]
+        self.folder_combo.configure(values=combo_values)
+        if was_all or not prev_val:
+            self.folder_filter_var.set(all_text)
+        elif self._current_folder_label is not None:
+            self._sync_combo_to_folder(self._current_folder_label)
+
+        self._sync_mode_button_text()
+        self._refresh_breadcrumb()
+        if not self._initialized:
+            self.info_var.set(t("viewer.preparing"))
+
+    def _sync_mode_button_text(self) -> None:
+        if self.view_mode == "folders":
+            self.mode_btn.config(text=t("viewer.to_tiles_mode"))
+        elif self.view_mode == "grid":
+            self.mode_btn.config(text=t("viewer.to_single_mode"))
+        else:
+            self.mode_btn.config(text=t("viewer.to_grid_mode"))
+
+    def _build_ui(self) -> None:
+        top_bar = ttk.Frame(self)
+        top_bar.pack(fill=tk.X, pady=(0, 4))
+
+        self.reload_btn = ttk.Button(
+            top_bar, text="", command=lambda: self.reload(None)
+        )
+        self.reload_btn.pack(side=tk.LEFT)
+
+        self.back_folders_btn = ttk.Button(
+            top_bar, text="", command=self.show_folder_grid
+        )
+        self.back_folders_btn.pack(side=tk.LEFT, padx=(4, 0))
+
+        self.back_btn = ttk.Button(
+            top_bar, text="", width=6, command=self.navigate_back
+        )
+        self.back_btn.pack(side=tk.LEFT, padx=(4, 0))
+        self.back_btn.state(["disabled"])
+
+        self.forward_btn = ttk.Button(
+            top_bar, text="", width=7, command=self.navigate_forward
+        )
+        self.forward_btn.pack(side=tk.LEFT, padx=(2, 0))
+        self.forward_btn.state(["disabled"])
+
+        self.open_folder_btn = ttk.Button(
+            top_bar, text="", command=self._open_selected_folder
+        )
+        self.open_folder_btn.pack(side=tk.LEFT, padx=(4, 0))
+
+        self.hierarchy_lbl = ttk.Label(top_bar, text="")
+        self.hierarchy_lbl.pack(side=tk.LEFT, padx=(8, 2))
+        self.folder_filter_var = tk.StringVar(value=t("common.all"))
+        self.folder_combo = ttk.Combobox(
+            top_bar,
+            textvariable=self.folder_filter_var,
+            state="readonly",
+            width=22,
+            values=[t("common.all")],
+        )
+        self.folder_combo.pack(side=tk.LEFT)
+        self.folder_combo.bind("<<ComboboxSelected>>", self._on_folder_filter_changed)
+
+        ttk.Button(top_bar, text="←", width=3, command=self.prev_image).pack(
+            side=tk.LEFT, padx=(6, 2)
+        )
+        ttk.Button(top_bar, text="→", width=3, command=self.next_image).pack(
+            side=tk.LEFT
+        )
+
+        self.mode_btn = ttk.Button(
+            top_bar, text="", command=self.toggle_view_mode
+        )
+        self.mode_btn.pack(side=tk.RIGHT)
+
+        if self.on_pick_similar is not None:
+            self.to_similar_btn = ttk.Button(
+                top_bar,
+                text="",
+                command=self._trigger_similar_search,
+            )
+            self.to_similar_btn.pack(side=tk.RIGHT, padx=(0, 4))
+
+        self.breadcrumb_bar = ttk.Frame(
+            self, style="BreadcrumbBar.TFrame", padding=(4, 1)
+        )
+        self.breadcrumb_bar.pack(fill=tk.X, pady=(0, 2))
+        self._apply_breadcrumb_style()
+
+        self.info_var = tk.StringVar(value="")
+        ttk.Label(self, textvariable=self.info_var, style="Muted.TLabel").pack(
+            fill=tk.X, pady=(0, 4)
+        )
+
+        body = ttk.Frame(self)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        self.canvas = tk.Canvas(body, bg=self._canvas_bg, highlightthickness=0)
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        self.v_scroll = ttk.Scrollbar(
+            body, orient=tk.VERTICAL, command=self._on_scrollbar
+        )
+        self.canvas.configure(yscrollcommand=self.v_scroll.set)
+
+        self.canvas.bind("<Button-1>", self._on_canvas_click)
+        self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
+        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+        self.canvas.bind("<Left>", lambda _e: self._on_arrow_key(-1))
+        self.canvas.bind("<Right>", lambda _e: self._on_arrow_key(1))
+
+        for _w in (self, self.canvas):
+            try:
+                _w.bind("<Alt-Left>", lambda _e: self.navigate_back(), add="+")
+                _w.bind("<Alt-Right>", lambda _e: self.navigate_forward(), add="+")
+            except tk.TclError:
+                pass
+
+        self._refresh_breadcrumb()
+
+        self.canvas.bind("<Button-1>", self._on_canvas_click)
+        self.canvas.bind("<Button-3>", self._on_canvas_right_click)
+        self.canvas.bind("<Button-2>", self._on_canvas_right_click)
+        self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
+
+    def _build_breadcrumb_nodes(self) -> list[tuple[str, object | None]]:
+        nodes: list[tuple[str, object | None]] = []
+        if self._folder_groups:
+            nodes.append((t("viewer.bc_folders"), self.show_folder_grid))
+        else:
+            nodes.append((t("viewer.bc_images"), self._switch_to_grid_from_breadcrumb))
+
+        if self.view_mode == "folders":
+            return nodes
+
+        if self._search_result_badges:
+            nodes.append((t("viewer.bc_search"), self._switch_to_grid_from_breadcrumb))
+        else:
+            active_dir = self._get_active_folder_filter() or self._current_folder_label
+            if active_dir:
+                parts = [p for p in active_dir.split("/") if p]
+                for idx_part, part in enumerate(parts):
+                    sub_path = "/".join(parts[: idx_part + 1])
+                    nodes.append(
+                        (part, lambda sp=sub_path: self._jump_to_folder_label(sp))
+                    )
+            else:
+                nodes.append((t("viewer.bc_all"), self._switch_to_grid_from_breadcrumb))
+
+        if 0 <= self.current_idx < len(self.image_files):
+            cur_name = self.image_files[self.current_idx].name
+            if self.view_mode == "single":
+                nodes.append((cur_name, None))
+            else:
+                nodes.append((cur_name, self._open_current_in_single))
+
+        return nodes
+
+    def _switch_to_grid_from_breadcrumb(self) -> None:
+        if not self.image_files:
+            return
+        if self.view_mode != "grid":
+            self._push_history()
+            self.view_mode = "grid"
+            self._enter_mode(self._load_gen)
+
+    def _jump_to_folder_label(self, folder_label: str) -> None:
+        if not self.all_image_files:
+            return
+        matched = [
+            p
+            for p in self.all_image_files
+            if self._rel_folders.get(p) == folder_label
+            or self._rel_folders.get(p, "").startswith(folder_label + "/")
+        ]
+        if not matched:
+            return
+        self._push_history()
+        self._current_folder_label = folder_label
+        self._sync_combo_to_folder(folder_label)
+        self._search_result_badges.clear()
+        self._load_gen += 1
+        self._apply_image_list(self._load_gen, matched, None, force_mode="grid")
+
+    def _open_current_in_single(self) -> None:
+        if not (0 <= self.current_idx < len(self.image_files)):
+            return
+        if self.view_mode != "single":
+            self._push_history()
+            self.view_mode = "single"
+            self._enter_mode(self._load_gen)
+
+    def _refresh_breadcrumb(self) -> None:
+        if not hasattr(self, "breadcrumb_bar"):
+            return
+        for child in self.breadcrumb_bar.winfo_children():
+            child.destroy()
+
+        bar_bg = getattr(
+            self, "_bc_bar_bg", "#f8fafc" if self._theme_mode == "light" else "#16191f"
+        )
+        link_fg = getattr(
+            self, "_bc_link_fg", "#2563eb" if self._theme_mode == "light" else "#7cb8ff"
+        )
+        hover_fg = getattr(
+            self, "_bc_hover_fg", "#1d4ed8" if self._theme_mode == "light" else "#a8d1ff"
+        )
+        cur_fg = getattr(
+            self, "_bc_cur_fg", "#0f172a" if self._theme_mode == "light" else "#f3f4f6"
+        )
+        sep_fg = getattr(
+            self, "_bc_sep_fg", "#64748b" if self._theme_mode == "light" else "#8b949e"
+        )
+
+        nodes = self._build_breadcrumb_nodes()
+        for i, (label, cmd) in enumerate(nodes):
+            if i > 0:
+                sep = tk.Label(
+                    self.breadcrumb_bar,
+                    text="›",
+                    bg=bar_bg,
+                    fg=sep_fg,
+                    font=("", 8),
+                    padx=2,
+                    pady=0,
+                )
+                sep.pack(side=tk.LEFT)
+
+            is_last = i == len(nodes) - 1
+            if cmd is None or is_last:
+                lbl = tk.Label(
+                    self.breadcrumb_bar,
+                    text=label,
+                    bg=bar_bg,
+                    fg=cur_fg,
+                    font=("", 8, "bold" if is_last else "normal"),
+                    padx=2,
+                    pady=0,
+                )
+                lbl.pack(side=tk.LEFT)
+            else:
+                link = tk.Label(
+                    self.breadcrumb_bar,
+                    text=label,
+                    bg=bar_bg,
+                    fg=link_fg,
+                    font=("", 8, "underline"),
+                    padx=2,
+                    pady=0,
+                    cursor="hand2",
+                )
+                link.pack(side=tk.LEFT)
+                link.bind("<Button-1>", lambda _e, fn=cmd: fn())
+                link.bind(
+                    "<Enter>", lambda _e, w=link, fg=hover_fg: w.configure(fg=fg)
+                )
+                link.bind(
+                    "<Leave>", lambda _e, w=link, fg=link_fg: w.configure(fg=fg)
+                )
+
+    def shutdown(self) -> None:
+        self._load_gen += 1
+        self._cancel_timers()
+        if self._mouse_poll_timer is not None:
+            try:
+                self.after_cancel(self._mouse_poll_timer)
+            except tk.TclError:
+                pass
+            self._mouse_poll_timer = None
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _start_mouse_side_button_poll(self) -> None:
+        self._poll_mouse_side_buttons()
+
+    def _poll_mouse_side_buttons(self) -> None:
+        self._mouse_poll_timer = None
+        try:
+            if not self.winfo_exists():
+                return
+            top = self.winfo_toplevel()
+            fg_hwnd = ctypes.windll.user32.GetForegroundWindow()
+            try:
+                app_hwnd = int(top.wm_frame(), 16)
+            except Exception:
+                app_hwnd = top.winfo_id()
+
+            is_foreground = bool(fg_hwnd) and (
+                fg_hwnd == app_hwnd
+                or bool(ctypes.windll.user32.IsChild(app_hwnd, fg_hwnd))
+                or bool(ctypes.windll.user32.IsChild(fg_hwnd, app_hwnd))
+            )
+
+            if is_foreground:
+                down1 = bool(
+                    ctypes.windll.user32.GetAsyncKeyState(VK_XBUTTON1) & 0x8000
+                )
+                down2 = bool(
+                    ctypes.windll.user32.GetAsyncKeyState(VK_XBUTTON2) & 0x8000
+                )
+
+                if down1 and not self._xbtn1_prev_down:
+                    self.navigate_back()
+                if down2 and not self._xbtn2_prev_down:
+                    self.navigate_forward()
+
+                self._xbtn1_prev_down = down1
+                self._xbtn2_prev_down = down2
+            else:
+                self._xbtn1_prev_down = False
+                self._xbtn2_prev_down = False
+
+            self._mouse_poll_timer = self.after(60, self._poll_mouse_side_buttons)
+        except tk.TclError:
+            pass
+
+    def _cancel_timers(self) -> None:
+        for timer in (self._lazy_timer, self._chunk_timer):
+            if timer is not None:
+                self.after_cancel(timer)
+        self._lazy_timer = None
+        self._chunk_timer = None
+
+    def start_initial_load(self) -> None:
+        if not self._initialized:
+            self._initialized = True
+            self.after(30, lambda: self.reload(None))
+
+    def _update_history_buttons(self) -> None:
+        if hasattr(self, "back_btn"):
+            self.back_btn.state(["!disabled"] if self._history_back else ["disabled"])
+        if hasattr(self, "forward_btn"):
+            self.forward_btn.state(
+                ["!disabled"] if self._history_forward else ["disabled"]
+            )
+
+    def _snapshot_state(
+        self,
+    ) -> tuple[str, str | None, list[Path], int, dict[Path, str]]:
+        return (
+            self.view_mode,
+            self._current_folder_label,
+            list(self.image_files),
+            self.current_idx,
+            dict(self._search_result_badges),
+        )
+
+    def _push_history(self) -> None:
+        if self.current_idx < 0 and self.view_mode != "folders":
+            return
+        snap = self._snapshot_state()
+        if not self._history_back or self._history_back[-1] != snap:
+            self._history_back.append(snap)
+        self._history_forward.clear()
+        self._update_history_buttons()
+
+    def _sync_combo_to_folder(self, folder_label: str | None) -> None:
+        all_text = t("common.all")
+        if folder_label is None:
+            self.folder_filter_var.set(all_text)
+            return
+        for item in self.folder_combo.cget("values"):
+            if item.startswith(f"{folder_label} ("):
+                self.folder_filter_var.set(item)
+                return
+        self.folder_filter_var.set(all_text)
+
+    def _restore_snapshot(
+        self, snap: tuple[str, str | None, list[Path], int, dict[Path, str]]
+    ) -> None:
+        mode, folder_label, files, idx, badges = snap
+        self._load_gen += 1
+        gen = self._load_gen
+        self._cancel_timers()
+        self._reset_render_state()
+
+        self._current_folder_label = folder_label
+        self.image_files = list(files)
+        self._search_result_badges = dict(badges)
+        self.current_idx = -1 if not files else max(0, min(idx, len(files) - 1))
+        self._sync_combo_to_folder(folder_label)
+
+        if mode == "folders" and self._folder_groups:
+            for i, (lbl, _) in enumerate(self._folder_groups):
+                if lbl == folder_label:
+                    self._selected_folder_idx = i
+                    break
+            self.view_mode = "folders"
+        elif mode == "single" and self.image_files and self.current_idx >= 0:
+            self.view_mode = "single"
+        else:
+            self.view_mode = "grid"
+
+        self._enter_mode(gen)
+        self._update_history_buttons()
+        self._refresh_breadcrumb()
+
+    def navigate_back(self) -> None:
+        if not self._history_back:
+            self.info_var.set(t("viewer.no_history_back"))
+            self._update_history_buttons()
+            return
+        cur_snap = self._snapshot_state()
+        prev_snap = self._history_back.pop()
+        self._history_forward.append(cur_snap)
+        self._restore_snapshot(prev_snap)
+
+    def navigate_forward(self) -> None:
+        if not self._history_forward:
+            self.info_var.set(t("viewer.no_history_forward"))
+            self._update_history_buttons()
+            return
+        cur_snap = self._snapshot_state()
+        next_snap = self._history_forward.pop()
+        self._history_back.append(cur_snap)
+        self._restore_snapshot(next_snap)
+
+    def _rel_path_str(self, file_path: Path) -> str:
+        try:
+            return file_path.relative_to(self._root_folder).as_posix()
+        except ValueError:
+            return file_path.name
+
+    def _rel_dir_str(self, file_path: Path) -> str:
+        rel_str = self._rel_path_str(file_path)
+        return (
+            t("common.root_folder")
+            if "/" not in rel_str
+            else rel_str.rsplit("/", 1)[0]
+        )
+
+    def reload(self, target_file: Path | None) -> None:
+        self._initialized = True
+        self._load_gen += 1
+        gen = self._load_gen
+        self._cancel_timers()
+        self._reset_render_state()
+        self._search_result_badges.clear()
+        self._history_back.clear()
+        self._history_forward.clear()
+        self._current_folder_label = None
+        self._update_history_buttons()
+
+        all_text = t("common.all")
+        folder = Path(self.get_img_dir())
+        self._root_folder = folder
+        if not folder.exists():
+            self.all_image_files = []
+            self.image_files = []
+            self._folder_groups = []
+            self._rel_folders.clear()
+            self.current_idx = -1
+            self.folder_combo.configure(values=[all_text])
+            self.folder_filter_var.set(all_text)
+            self.info_var.set(t("common.folder_not_found", path=folder))
+            self._update_scrollbar()
+            self._refresh_breadcrumb()
+            return
+
+        self.info_var.set(t("viewer.collecting"))
+        self._refresh_breadcrumb()
+        threading.Thread(
+            target=lambda: self.after(
+                0,
+                lambda sc=scan_images_and_groups(folder), t_file=target_file, g=gen: (
+                    self._on_scan_done(g, sc, t_file)
+                ),
+            ),
+            daemon=True,
+        ).start()
+
+    def _reset_render_state(self) -> None:
+        self._clear_tile_cache(clear_pil=True)
+        self._photo_ref = None
+        self.canvas.delete("all")
+
+    def _on_scan_done(
+        self,
+        gen: int,
+        scanned: tuple[list[Path], dict[Path, str], list[tuple[str, list[Path]]]],
+        target_file: Path | None,
+    ) -> None:
+        if gen != self._load_gen:
+            return
+
+        files, rel_folders, groups = scanned
+        self.all_image_files = files
+        self._rel_folders = rel_folders
+        self._folder_groups = groups
+        self._selected_folder_idx = 0
+
+        all_text = t("common.all")
+        root_text = t("common.root_folder")
+        grouped_map = dict(groups)
+        combo_values = [all_text] + [
+            f"{d} ({t('viewer.count_suffix', count=len(fl))})" for d, fl in groups
+        ]
+        self.folder_combo.configure(values=combo_values)
+
+        if target_file is not None:
+            target_dir = self._rel_dir_str(target_file)
+            self._current_folder_label = target_dir
+            self._sync_combo_to_folder(target_dir)
+            self._apply_image_list(
+                gen,
+                grouped_map.get(target_dir, files),
+                target_file,
+                force_mode="single",
+            )
+            self._refresh_breadcrumb()
+            return
+
+        self.folder_filter_var.set(all_text)
+        self._current_folder_label = None
+        has_subfolders = len(self._folder_groups) > 1 or (
+            len(self._folder_groups) == 1
+            and self._folder_groups[0][0] not in ("(ルート直下)", "(Root)", root_text)
+        )
+        if has_subfolders:
+            self.view_mode = "folders"
+            self._enter_mode(gen)
+        else:
+            self._apply_image_list(gen, files, None, force_mode="grid")
+        self._refresh_breadcrumb()
+
+    def show_search_results(
+        self, items: list[tuple[str, Path]], selected_idx: int = 0
+    ) -> None:
+        if not items:
+            return
+        self._push_history()
+        self._initialized = True
+        self._load_gen += 1
+        gen = self._load_gen
+        self._cancel_timers()
+        self._reset_render_state()
+        self._search_result_badges.clear()
+        self._current_folder_label = None
+
+        files: list[Path] = []
+        default_badge = t("viewer.candidate_badge")
+        for raw_line, p in items:
+            files.append(p)
+            badge = (
+                raw_line.split("]", 1)[0].strip() + "]"
+                if "]" in raw_line
+                else default_badge
+            )
+            self._search_result_badges[p] = badge
+
+        self.image_files = files
+        self.current_idx = max(0, min(selected_idx, len(files) - 1))
+        self.view_mode = "grid"
+        self._enter_mode(gen)
+        self._refresh_breadcrumb()
+
+    def show_folder_path(self, folder_path: Path) -> None:
+        target_dir = Path(folder_path)
+        if not target_dir.exists():
+            self.info_var.set(t("common.folder_not_found", path=target_dir))
+            self._refresh_breadcrumb()
+            return
+
+        try:
+            resolved_target = target_dir.resolve()
+        except Exception:
+            resolved_target = target_dir
+
+        cached = [
+            fp
+            for fp in self.all_image_files
+            if fp == resolved_target or resolved_target in fp.parents
+        ]
+        files = sorted(
+            cached
+            if cached
+            else [
+                fp
+                for fp in target_dir.rglob("*")
+                if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
+            ]
+        )
+
+        self._push_history()
+        self._initialized = True
+        self._load_gen += 1
+        gen = self._load_gen
+        self._cancel_timers()
+        self._reset_render_state()
+        self._search_result_badges.clear()
+
+        self._root_folder = target_dir
+        for fp in files:
+            self._rel_folders[fp] = self._rel_dir_str(fp)
+
+        self._current_folder_label = target_dir.name
+        self.folder_filter_var.set(t("common.all"))
+        self._apply_image_list(gen, files, None, force_mode="grid")
+        self._refresh_breadcrumb()
+
+    def show_folder_grid(self) -> None:
+        if not self._folder_groups:
+            return
+        self._push_history()
+        self._current_folder_label = None
+        self._search_result_badges.clear()
+        self._load_gen += 1
+        self.view_mode = "folders"
+        self._enter_mode(self._load_gen)
+        self._refresh_breadcrumb()
+
+    def _open_selected_folder(self) -> None:
+        if self.view_mode != "folders" or not self._folder_groups:
+            return
+        self._push_history()
+        idx = max(0, min(self._selected_folder_idx, len(self._folder_groups) - 1))
+        label, flist = self._folder_groups[idx]
+        self._current_folder_label = label
+        self._sync_combo_to_folder(label)
+        self._search_result_badges.clear()
+        self._load_gen += 1
+        self._apply_image_list(self._load_gen, flist, None, force_mode="grid")
+        self._refresh_breadcrumb()
+
+    def _on_folder_filter_changed(self, _event=None) -> None:
+        if not self.all_image_files:
+            return
+        self._push_history()
+        active_dir = self._get_active_folder_filter()
+        self._current_folder_label = active_dir
+        filtered = (
+            list(self.all_image_files)
+            if active_dir is None
+            else [
+                p
+                for p in self.all_image_files
+                if self._rel_folders.get(p) == active_dir
+            ]
+        )
+        self._search_result_badges.clear()
+        self._load_gen += 1
+        self._apply_image_list(self._load_gen, filtered, None, force_mode="grid")
+        self._refresh_breadcrumb()
+
+    def _get_active_folder_filter(self) -> str | None:
+        val = self.folder_filter_var.get()
+        if not val or val in ("すべて", "All", t("common.all")):
+            return None
+        return val.rsplit(" (", 1)[0] if " (" in val else val
+
+    def _apply_image_list(
+        self,
+        gen: int,
+        files: list[Path],
+        target_file: Path | None,
+        force_mode: str = "grid",
+    ) -> None:
+        self.image_files = files
+        if not files:
+            self.current_idx = -1
+            self.info_var.set(t("viewer.no_images"))
+            self.view_mode = "grid"
+            self._enter_mode(gen)
+            self._refresh_breadcrumb()
+            return
+
+        if target_file is not None:
+            resolved = target_file.resolve()
+            self.current_idx = next(
+                (
+                    i
+                    for i, p in enumerate(files)
+                    if p.resolve() == resolved or p.name == target_file.name
+                ),
+                0,
+            )
+        else:
+            self.current_idx = 0
+        self.view_mode = force_mode
+        self._enter_mode(gen)
+        self._refresh_breadcrumb()
+
+    def focus_file(self, target_file: Path) -> None:
+        if not self.all_image_files:
+            self.reload(target_file)
+            return
+        self._push_history()
+        target_dir = self._rel_dir_str(target_file)
+        self._current_folder_label = target_dir
+        self._sync_combo_to_folder(target_dir)
+        filtered = [
+            p for p in self.all_image_files if self._rel_folders.get(p) == target_dir
+        ]
+        self._search_result_badges.clear()
+        self._load_gen += 1
+        self._apply_image_list(
+            self._load_gen,
+            filtered or self.all_image_files,
+            target_file,
+            force_mode="single",
+        )
+        self._refresh_breadcrumb()
+
+    def toggle_view_mode(self) -> None:
+        if self.view_mode == "folders":
+            self._open_selected_folder()
+            return
+        if not self.image_files:
+            return
+        self._push_history()
+        self.view_mode = "single" if self.view_mode == "grid" else "grid"
+        self._enter_mode(self._load_gen)
+        self._refresh_breadcrumb()
+
+    def _enter_mode(self, gen: int) -> None:
+        self._cancel_timers()
+        self._reset_render_state()
+        self.canvas.configure(bg=self._canvas_bg)
+        self.update_idletasks()
+        self._sync_mode_button_text()
+
+        if self.view_mode == "folders":
+            self.back_folders_btn.state(["disabled"])
+            self.open_folder_btn.state(["!disabled"])
+            self._update_scrollbar()
+            self._render_folder_grid()
+        elif self.view_mode == "grid":
+            self.back_folders_btn.state(
+                ["!disabled"] if self._folder_groups else ["disabled"]
+            )
+            self.open_folder_btn.state(["disabled"])
+            self._update_scrollbar()
+            self._start_chunked_grid_render(gen)
+        else:
+            self.back_folders_btn.state(
+                ["!disabled"] if self._folder_groups else ["disabled"]
+            )
+            self.open_folder_btn.state(["disabled"])
+            self.v_scroll.pack_forget()
+            self.canvas.configure(scrollregion=(0, 0, 0, 0))
+            self.canvas.yview_moveto(0.0)
+            self.after(10, self._render_single)
+        self._refresh_breadcrumb()
+
+    def _update_scrollbar(self) -> None:
+        has_items = (self.view_mode == "folders" and bool(self._folder_groups)) or (
+            self.view_mode == "grid" and bool(self.image_files)
+        )
+        if has_items:
+            if not self.v_scroll.winfo_ismapped():
+                self.v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        else:
+            self.v_scroll.pack_forget()
+
+    def _on_scrollbar(self, *args) -> None:
+        self.canvas.yview(*args)
+        self._schedule_lazy_load()
+
+    def _calc_grid_layout(self) -> tuple[int, int, int]:
+        return self._calc_cell_metrics(min_width=240, label_height=38)
+
+    def _draw_tile_box_and_thumb(
+        self,
+        idx: int,
+        x0: int,
+        y0: int,
+        x1: int,
+        y1: int,
+        bottom_y: int,
+        tag: str,
+        is_selected: bool,
+        sel_bg: str,
+        sel_border: str,
+    ) -> None:
+        tc = self._tile_colors()
+        self.canvas.create_rectangle(
+            x0 - 2,
+            y0 - 2,
+            x1 + 2,
+            bottom_y,
+            fill=sel_bg if is_selected else tc["tile_bg"],
+            outline=sel_border if is_selected else tc["tile_border"],
+            width=3 if is_selected else 1,
+            tags=(tag, "tile_item"),
+        )
+
+        pil_img = self._pil_thumbs.get(idx)
+        if pil_img is not None:
+            tk_img = ImageTk.PhotoImage(pil_img)
+            self._tk_thumbs[idx] = tk_img
+            self.canvas.create_image(
+                x0, y0, image=tk_img, anchor=tk.NW, tags=(tag, "tile_item")
+            )
+        else:
+            self.canvas.create_text(
+                (x0 + x1) // 2,
+                (y0 + y1) // 2,
+                text=t("common.waiting")
+                if idx not in self._inflight_indices
+                else t("common.loading"),
+                fill=tc["text_hint"],
+                font=("", 8),
+                tags=(tag, "tile_item"),
+            )
+
+    def _render_folder_grid(self) -> None:
+        if not self._folder_groups:
+            self.info_var.set(t("viewer.no_folders"))
+            self._refresh_breadcrumb()
+            return
+
+        cols, cell_w, cell_h = self._calc_grid_layout()
+        self._cols = cols
+        total = len(self._folder_groups)
+        rows = (total + cols - 1) // cols
+        self.canvas.configure(
+            scrollregion=(0, 0, cols * cell_w + TILE_PAD, rows * cell_h + TILE_PAD * 2)
+        )
+
+        for idx in range(total):
+            self._draw_folder_tile(idx)
+
+        self._update_folder_status()
+        self._schedule_lazy_load(delay_ms=10)
+
+    def _draw_folder_tile(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self._folder_groups):
+            return
+        tc = self._tile_colors()
+        cols, cell_w, cell_h = self._calc_grid_layout()
+        r, c = divmod(idx, cols)
+        x0 = TILE_PAD + c * cell_w
+        y0 = TILE_PAD + r * cell_h
+        x1 = x0 + self._thumb_size
+        y1 = y0 + self._thumb_size
+        bottom_y = y1 + 34
+        self._tile_coords[idx] = (x0, y0, x1, bottom_y)
+
+        tag = f"ftile_{idx}"
+        self.canvas.delete(tag)
+        is_selected = idx == self._selected_folder_idx
+        self._draw_tile_box_and_thumb(
+            idx,
+            x0,
+            y0,
+            x1,
+            y1,
+            bottom_y,
+            tag,
+            is_selected,
+            tc["folder_sel_bg"],
+            tc["folder_sel_border"],
+        )
+
+        folder_label, flist = self._folder_groups[idx]
+        short_folder = (
+            folder_label if len(folder_label) <= 20 else "…" + folder_label[-19:]
+        )
+        self.canvas.create_text(
+            (x0 + x1) // 2,
+            y1 + 10,
+            text=short_folder,
+            fill=tc["text_sel"] if is_selected else tc["text_main"],
+            font=("", 8, "bold"),
+            tags=(tag, "tile_item"),
+        )
+        self.canvas.create_text(
+            (x0 + x1) // 2,
+            y1 + 23,
+            text=t("viewer.count_suffix", count=len(flist)),
+            fill=tc["text_sub"],
+            font=("", 7),
+            tags=(tag, "tile_item"),
+        )
+
+    def _update_folder_status(self) -> None:
+        if not self._folder_groups:
+            return
+        idx = max(0, min(self._selected_folder_idx, len(self._folder_groups) - 1))
+        label, flist = self._folder_groups[idx]
+        self.info_var.set(
+            t(
+                "viewer.folder_status",
+                idx=idx + 1,
+                total=len(self._folder_groups),
+                label=label,
+                count=len(flist),
+            )
+        )
+        self._refresh_breadcrumb()
+
+    def _start_chunked_grid_render(self, gen: int) -> None:
+        cols, cell_w, cell_h = self._calc_grid_layout()
+        self._cols = cols
+        rows = (len(self.image_files) + cols - 1) // cols
+        self.canvas.configure(
+            scrollregion=(0, 0, cols * cell_w + TILE_PAD, rows * cell_h + TILE_PAD * 2)
+        )
+
+        p_start = max(0, self.current_idx - cols * LAZY_ROW_BUFFER)
+        p_end = min(
+            len(self.image_files), self.current_idx + cols * (LAZY_ROW_BUFFER + 2)
+        )
+        for idx in range(p_start, p_end):
+            self._draw_single_tile(idx)
+
+        self._scroll_to_current_tile()
+        self._schedule_lazy_load(delay_ms=10)
+        self._render_remaining_chunks(gen, next_idx=0, skip_range=(p_start, p_end))
+
+    def _render_remaining_chunks(
+        self, gen: int, next_idx: int, skip_range: tuple[int, int]
+    ) -> None:
+        self._chunk_timer = None
+        if gen != self._load_gen or self.view_mode != "grid":
+            return
+
+        total = len(self.image_files)
+        drawn = 0
+        s_start, s_end = skip_range
+        while next_idx < total and drawn < FRAME_CHUNK_SIZE:
+            if not (s_start <= next_idx < s_end):
+                self._draw_single_tile(next_idx)
+                drawn += 1
+            next_idx += 1
+
+        self._update_status_label()
+        if next_idx < total:
+            self._chunk_timer = self.after(
+                15,
+                lambda g=gen, n=next_idx, sr=skip_range: self._render_remaining_chunks(
+                    g, n, sr
+                ),
+            )
+
+    def _schedule_lazy_load(self, delay_ms: int = 50) -> None:
+        if self.view_mode not in {"folders", "grid"}:
+            return
+        if self._lazy_timer is not None:
+            self.after_cancel(self._lazy_timer)
+        self._lazy_timer = self.after(delay_ms, self._run_lazy_load)
+
+    def _run_lazy_load(self) -> None:
+        self._lazy_timer = None
+        if self.view_mode not in {"folders", "grid"}:
+            return
+        total_items = (
+            len(self._folder_groups)
+            if self.view_mode == "folders"
+            else len(self.image_files)
+        )
+        cols, _, cell_h = self._calc_grid_layout()
+        indices = self._visible_row_indices(total_items, cols, cell_h)
+        if self.view_mode == "folders":
+            self._submit_lazy_thumbnails(
+                indices,
+                lambda i: self._folder_groups[i][1][0],
+                self._on_lazy_thumb_done,
+                "folders",
+            )
+        else:
+            self._submit_lazy_thumbnails(
+                indices,
+                lambda i: self.image_files[i],
+                self._on_lazy_thumb_done,
+                "grid",
+            )
+
+    def _on_lazy_thumb_done(
+        self, gen: int, mode: str, idx: int, pil_img: Image.Image
+    ) -> None:
+        self._inflight_indices.discard(idx)
+        if gen != self._load_gen or mode != self.view_mode:
+            return
+        self._pil_thumbs[idx] = pil_img
+        if mode == "folders" and idx < len(self._folder_groups):
+            self._draw_folder_tile(idx)
+        elif mode == "grid" and idx < len(self.image_files):
+            self._draw_single_tile(idx)
+
+    def _draw_single_tile(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self.image_files):
+            return
+        tc = self._tile_colors()
+        cols, cell_w, cell_h = self._calc_grid_layout()
+        r, c = divmod(idx, cols)
+        x0 = TILE_PAD + c * cell_w
+        y0 = TILE_PAD + r * cell_h
+        x1 = x0 + self._thumb_size
+        y1 = y0 + self._thumb_size
+        bottom_y = y1 + 34
+        self._tile_coords[idx] = (x0, y0, x1, bottom_y)
+
+        tag = f"tile_{idx}"
+        self.canvas.delete(tag)
+        is_selected = idx == self.current_idx
+        self._draw_tile_box_and_thumb(
+            idx,
+            x0,
+            y0,
+            x1,
+            y1,
+            bottom_y,
+            tag,
+            is_selected,
+            tc["tile_sel_bg"],
+            tc["tile_sel_border"],
+        )
+
+        file_path = self.image_files[idx]
+        name = file_path.name
+        short_name = name if len(name) <= 20 else name[:17] + "..."
+        self.canvas.create_text(
+            (x0 + x1) // 2,
+            y1 + 10,
+            text=short_name,
+            fill=tc["text_sel"] if is_selected else tc["text_main"],
+            font=("", 8),
+            tags=(tag, "tile_item"),
+        )
+
+        search_badge = self._search_result_badges.get(file_path)
+        rel_dir = search_badge if search_badge else self._rel_folders.get(file_path, "")
+        short_dir = rel_dir if len(rel_dir) <= 22 else "…" + rel_dir[-21:]
+        self.canvas.create_text(
+            (x0 + x1) // 2,
+            y1 + 23,
+            text=short_dir,
+            fill=tc["badge_fg"]
+            if search_badge
+            else (tc["text_sel"] if is_selected else tc["text_sub"]),
+            font=("", 7),
+            tags=(tag, "tile_item"),
+        )
+
+    def _scroll_to_current_tile(self) -> None:
+        if self.current_idx not in self._tile_coords:
+            return
+        _, y0, _, _ = self._tile_coords[self.current_idx]
+        sr = self.canvas.cget("scrollregion")
+        if not sr:
+            return
+        _, top_s, _, bot_s = [float(v) for v in sr.split()]
+        total_h = max(1.0, bot_s - top_s)
+        cw = max(1, self.canvas.winfo_height())
+        self.canvas.yview_moveto(max(0.0, min(1.0, (y0 - cw * 0.25) / total_h)))
+        self._schedule_lazy_load(delay_ms=20)
+
+    def _hit_test_tile(self, event: tk.Event) -> int | None:
+        return self._hit_test_tagged_tile(event, ("tile_", "ftile_"))
+
+    def _on_canvas_click(self, event: tk.Event) -> None:
+        self.canvas.focus_set()
+        hit = self._hit_test_tile(event)
+        if hit is None:
+            return
+
+        if self.view_mode == "folders":
+            prev = self._selected_folder_idx
+            self._selected_folder_idx = hit
+            if prev != hit and 0 <= prev < len(self._folder_groups):
+                self._draw_folder_tile(prev)
+            self._draw_folder_tile(hit)
+            self._update_folder_status()
+        elif self.view_mode == "grid":
+            prev = self.current_idx
+            self.current_idx = hit
+            if prev != hit and 0 <= prev < len(self.image_files):
+                self._draw_single_tile(prev)
+            self._draw_single_tile(hit)
+            self._update_status_label()
+
+    def _on_canvas_double_click(self, event: tk.Event) -> None:
+        hit = self._hit_test_tile(event)
+        if hit is None:
+            return
+
+        if self.view_mode == "folders":
+            self._selected_folder_idx = hit
+            self._open_selected_folder()
+        elif self.view_mode == "grid":
+            self._push_history()
+            self.current_idx = hit
+            self.view_mode = "single"
+            self._enter_mode(self._load_gen)
+            self._refresh_breadcrumb()
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        if self.view_mode in {"folders", "grid"}:
+            steps = int(-1 * (event.delta / 120)) if event.delta else 0
+            if steps != 0:
+                self.canvas.yview_scroll(steps * 3, "units")
+                self._schedule_lazy_load()
+
+    def _render_single(self) -> None:
+        if not (0 <= self.current_idx < len(self.image_files)):
+            return
+        self.canvas.configure(bg=self._canvas_bg)
+        path = self.image_files[self.current_idx]
+        cw = max(200, self.canvas.winfo_width() - 16)
+        ch = max(200, self.canvas.winfo_height() - 16)
+
+        try:
+            with Image.open(path) as img:
+                rgb = img.convert("RGB")
+                orig_w, orig_h = rgb.size
+                scale = min(cw / orig_w, ch / orig_h, 1.0)
+                new_w = max(1, int(orig_w * scale))
+                new_h = max(1, int(orig_h * scale))
+                resized = rgb.resize((new_w, new_h), Image.Resampling.BILINEAR)
+                self._photo_ref = ImageTk.PhotoImage(resized)
+
+            self.canvas.delete("all")
+            self.canvas.create_image(
+                cw // 2 + 8, ch // 2 + 8, image=self._photo_ref, anchor=tk.CENTER
+            )
+            rel_path = self._rel_path_str(path)
+            self.info_var.set(
+                t(
+                    "viewer.single_status",
+                    idx=self.current_idx + 1,
+                    total=len(self.image_files),
+                    path=rel_path,
+                    w=orig_w,
+                    h=orig_h,
+                )
+            )
+            self._refresh_breadcrumb()
+        except Exception as e:
+            self.canvas.delete("all")
+            self.info_var.set(
+                t("viewer.load_error", name=path.name, err=e)
+            )
+            self._refresh_breadcrumb()
+
+    def _update_status_label(self) -> None:
+        if not (0 <= self.current_idx < len(self.image_files)):
+            return
+        p = self.image_files[self.current_idx]
+        rel_path = self._rel_path_str(p)
+        self.info_var.set(
+            t(
+                "viewer.image_status",
+                idx=self.current_idx + 1,
+                total=len(self.image_files),
+                path=rel_path,
+            )
+        )
+        self._refresh_breadcrumb()
+
+    def _on_configure(self, event: tk.Event) -> None:
+        if event.widget is not self:
+            return
+        if self.view_mode == "folders" and self._folder_groups:
+            new_cols, _, _ = self._calc_grid_layout()
+            if new_cols != self._cols:
+                self._enter_mode(self._load_gen)
+            else:
+                self._schedule_lazy_load()
+        elif self.view_mode == "grid" and self.image_files:
+            new_cols, _, _ = self._calc_grid_layout()
+            if new_cols != self._cols:
+                self._start_chunked_grid_render(self._load_gen)
+            else:
+                self._schedule_lazy_load()
+        elif (
+            self.view_mode == "single"
+            and 0 <= self.current_idx < len(self.image_files)
+        ):
+            self._render_single()
+
+    def _on_arrow_key(self, delta: int) -> None:
+        if self.view_mode == "single":
+            if delta < 0:
+                self.prev_image()
+            else:
+                self.next_image()
+
+    def prev_image(self) -> None:
+        if not self.image_files:
+            return
+        prev = self.current_idx
+        self.current_idx = (self.current_idx - 1) % len(self.image_files)
+        self._after_index_change(prev)
+
+    def next_image(self) -> None:
+        if not self.image_files:
+            return
+        prev = self.current_idx
+        self.current_idx = (self.current_idx + 1) % len(self.image_files)
+        self._after_index_change(prev)
+
+    def _after_index_change(self, prev: int) -> None:
+        if self.view_mode == "single":
+            self._render_single()
+        elif self.view_mode == "grid":
+            if 0 <= prev < len(self.image_files):
+                self._draw_single_tile(prev)
+            self._draw_single_tile(self.current_idx)
+            self._update_status_label()
+            self._scroll_to_current_tile()
+
+    def _trigger_similar_search(self) -> None:
+        if not (0 <= self.current_idx < len(self.image_files)):
+            return
+        if self.on_pick_similar is not None:
+            self.on_pick_similar(str(self.image_files[self.current_idx]))
+
+    def _show_context_menu(self, event: tk.Event, items: list[tuple[str, object]]) -> None:
+        if not items:
+            return
+        menu = tk.Menu(self.canvas, tearoff=0)
+        for label, callback in items:
+            menu.add_command(label=str(label), command=callback)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
+    def _on_canvas_right_click(self, event: tk.Event) -> None:
+        self.canvas.focus_set()
+
+        if self.view_mode == "folders":
+            hit = self._hit_test_tile(event)
+            if hit is None or not (0 <= hit < len(self._folder_groups)):
+                return
+            prev = self._selected_folder_idx
+            self._selected_folder_idx = hit
+            if prev != hit and 0 <= prev < len(self._folder_groups):
+                self._draw_folder_tile(prev)
+            self._draw_folder_tile(hit)
+            self._update_folder_status()
+
+            def _open_hit_folder() -> None:
+                self._selected_folder_idx = hit
+                self._open_selected_folder()
+
+            self._show_context_menu(
+                event,
+                [(t("viewer.ctx_open_folder"), _open_hit_folder)],
+            )
+            return
+
+        if self.view_mode == "grid":
+            hit = self._hit_test_tile(event)
+            if hit is None or not (0 <= hit < len(self.image_files)):
+                return
+            prev = self.current_idx
+            self.current_idx = hit
+            if prev != hit and 0 <= prev < len(self.image_files):
+                self._draw_single_tile(prev)
+            self._draw_single_tile(hit)
+            self._update_status_label()
+            target_path = self.image_files[hit]
+        elif self.view_mode == "single":
+            if not (0 <= self.current_idx < len(self.image_files)):
+                return
+            target_path = self.image_files[self.current_idx]
+        else:
+            return
+
+        if self.on_pick_similar is not None:
+            self._show_context_menu(
+                event,
+                [
+                    (
+                        t("viewer.ctx_find_similar"),
+                        lambda p=str(target_path): self.on_pick_similar(p),
+                    )
+                ],
+            )
+
+
+class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        get_img_dir,
+        get_db_path,
+        get_pick_out_dir=None,
+        on_open_in_viewer=None,
+        on_open_results_in_viewer=None,
+    ) -> None:
+        super().__init__(parent, text="", padding=6)
+        self.get_img_dir = get_img_dir
+        self.get_db_path = get_db_path
+        self.get_pick_out_dir = get_pick_out_dir or (lambda: str(DEFAULT_PICK_OUT_DIR))
+        self.on_open_in_viewer = on_open_in_viewer
+        self.on_open_results_in_viewer = on_open_results_in_viewer
+
+        self.result_items: list[tuple[str, Path]] = []
+        self.result_paths: list[Path] = []
+        self.selected_idx: int = -1
+        self.selected_indices: set[int] = set()
+        self._cols: int = 2
+        self._status_is_idle = True
+
+        self._init_tile_state(thumb_size=112, tile_pad=8)
+        self._build_ui()
+        self.refresh_language()
+        self.bind("<Configure>", self._on_configure)
+
+    def refresh_language(self) -> None:
+        self.configure(text=t("picker.title"))
+        self.query_lbl.config(text=t("picker.query_label"))
+        self.choose_btn.config(text=t("common.select"))
+        self.run_btn.config(text=t("picker.run"))
+        self.view_all_btn.config(text=t("picker.view_all_left"))
+        self.open_btn.config(text=t("picker.open_in_viewer"))
+        self.copy_btn.config(text=t("picker.copy_selected"))
+        if self._status_is_idle:
+            self.status_var.set(t("common.waiting"))
+
+    def apply_theme(self, mode: str, canvas_bg: str) -> None:
+        changed = (self._theme_mode != mode) or (self._canvas_bg != canvas_bg)
+        self._theme_mode = mode
+        self._canvas_bg = canvas_bg
+        if hasattr(self, "canvas"):
+            self.canvas.configure(bg=canvas_bg)
+        if changed and self.result_items:
+            self._render_result_grid()
+
+    def _build_ui(self) -> None:
+        q_row = ttk.Frame(self)
+        q_row.pack(fill=tk.X, pady=(0, 4))
+        self.query_lbl = ttk.Label(q_row, text="")
+        self.query_lbl.pack(side=tk.LEFT)
+        self.query_var = tk.StringVar(value="")
+        ttk.Entry(q_row, textvariable=self.query_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=4
+        )
+        self.choose_btn = ttk.Button(q_row, text="", command=self._choose_file)
+        self.choose_btn.pack(side=tk.LEFT)
+
+        p_row = ttk.Frame(self)
+        p_row.pack(fill=tk.X, pady=(0, 4))
+
+        ttk.Label(p_row, text="alpha:").pack(side=tk.LEFT)
+        self.alpha_var = tk.StringVar(value="0.65")
+        ttk.Entry(p_row, textvariable=self.alpha_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 10)
+        )
+
+        ttk.Label(p_row, text="top:").pack(side=tk.LEFT)
+        self.top_var = tk.StringVar(value="20")
+        ttk.Entry(p_row, textvariable=self.top_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 8)
+        )
+
+        btn_row = ttk.Frame(self)
+        btn_row.pack(fill=tk.X, pady=(0, 4))
+        self.run_btn = ttk.Button(
+            btn_row,
+            text="",
+            style="Accent.TButton",
+            command=self._start_search,
+        )
+        self.run_btn.pack(side=tk.LEFT)
+
+        self.view_all_btn = ttk.Button(
+            btn_row,
+            text="",
+            command=self._open_all_results_in_viewer,
+        )
+        self.view_all_btn.pack(side=tk.LEFT, padx=(6, 0))
+
+        self.status_var = tk.StringVar(value="")
+        ttk.Label(
+            btn_row, textvariable=self.status_var, style="Muted.TLabel"
+        ).pack(side=tk.LEFT, padx=8)
+
+        self.grid_frame = ttk.Frame(self)
+        self.grid_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
+        self._init_progress_ui(self, before_widget=self.grid_frame)
+
+        self.canvas = tk.Canvas(self.grid_frame, bg=self._canvas_bg, highlightthickness=0)
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        self.v_scroll = ttk.Scrollbar(
+            self.grid_frame, orient=tk.VERTICAL, command=self._on_scrollbar
+        )
+        self.v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.canvas.configure(yscrollcommand=self.v_scroll.set)
+
+        self.canvas.bind("<Button-1>", self._on_canvas_click)
+        self.canvas.bind("<Control-Button-1>", self._on_ctrl_click)
+        self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
+        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+
+        act_row = ttk.Frame(self)
+        act_row.pack(fill=tk.X)
+        self.open_btn = ttk.Button(act_row, text="", command=self._open_selected)
+        self.open_btn.pack(side=tk.LEFT)
+        self.copy_btn = ttk.Button(
+            act_row,
+            text="",
+            command=self._copy_selected,
+        )
+        self.copy_btn.pack(side=tk.LEFT, padx=6)
+
+        self.canvas.bind("<Button-1>", self._on_canvas_click)
+        self.canvas.bind("<Button-3>", self._on_canvas_right_click)
+        self.canvas.bind("<Button-2>", self._on_canvas_right_click)
+        self.canvas.bind("<Control-Button-1>", self._on_ctrl_click)
+        self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
+
+    def shutdown(self) -> None:
+        self._load_gen += 1
+        if self._lazy_timer is not None:
+            self.after_cancel(self._lazy_timer)
+            self._lazy_timer = None
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def set_query(self, text: str) -> None:
+        self.query_var.set(text)
+
+    def set_query_and_search(self, text: str) -> None:
+        self.query_var.set(text)
+        if str(self.run_btn["state"]) != "disabled":
+            self._start_search()
+
+    def _choose_file(self) -> None:
+        selected = filedialog.askopenfilename(
+            parent=self,
+            title=t("picker.choose_dialog_title"),
+            initialdir=self.get_img_dir(),
+            filetypes=[
+                (t("picker.file_type_images"), "*.png *.jpg *.jpeg *.webp"),
+                (t("picker.file_type_all"), "*.*"),
+            ],
+        )
+        if selected:
+            self.query_var.set(selected)
+
+    def _reset_grid(self) -> None:
+        self._clear_tile_cache(clear_pil=True)
+        self.selected_idx = -1
+        self.selected_indices.clear()
+        self.canvas.delete("all")
+        self.canvas.configure(scrollregion=(0, 0, 0, 0))
+
+    def _start_search(self) -> None:
+        query = self.query_var.get().strip()
+        if not query:
+            messagebox.showwarning(
+                t("common.missing_input"), t("picker.enter_query_msg")
+            )
+            return
+        if not SIMILAR_SCRIPT.exists():
+            messagebox.showerror(
+                t("common.error"),
+                t("common.script_not_found", path=SIMILAR_SCRIPT),
+            )
+            return
+
+        self._load_gen += 1
+        if self._lazy_timer is not None:
+            self.after_cancel(self._lazy_timer)
+            self._lazy_timer = None
+
+        self._status_is_idle = False
+        self.run_btn.config(state=tk.DISABLED)
+        self.status_var.set(t("picker.searching_status"))
+        self._set_progress_visible(True)
+        self._update_progress(5.0, t("picker.init_progress"))
+        self._reset_grid()
+        self.result_items.clear()
+        self.result_paths.clear()
+
+        db_path = self.get_db_path()
+        alpha = self.alpha_var.get().strip() or "0.65"
+        top = self.top_var.get().strip() or "20"
+        root_img_dir = Path(self.get_img_dir())
+
+        def handle_line(s: str, step_count: int, hit_count: int) -> None:
+            pct = estimate_progress_from_line(s, step_count, self._progress_value)
+            short_msg = s if len(s) <= 45 else s[:42] + "..."
+            self.after(
+                0,
+                lambda p_val=pct, msg=short_msg, h_cnt=hit_count: (
+                    self._update_progress(
+                        p_val, t("picker.progress_hits", count=h_cnt)
+                    ),
+                    self.status_var.set(
+                        t("picker.progress_line", count=h_cnt, msg=msg)
+                    ),
+                ),
+            )
+
+        def worker() -> None:
+            try:
+                parsed, returncode, stderr_out = run_similar_search_process(
+                    query=query,
+                    db_path=db_path,
+                    alpha=alpha,
+                    top=top,
+                    root_img_dir=root_img_dir,
+                    on_line=handle_line,
+                )
+                self.after(
+                    0, lambda: self._on_done(parsed, returncode, stderr_out)
+                )
+            except Exception as e:
+                self.after(0, lambda err=str(e): self._on_error(err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_done(
+        self, parsed: list[tuple[str, Path]], returncode: int, stderr: str
+    ) -> None:
+        self.run_btn.config(state=tk.NORMAL)
+        self._set_progress_visible(False)
+        self.result_items = list(parsed)
+        self.result_paths = [p for _, p in parsed]
+
+        if parsed:
+            self.selected_idx = 0
+            self.selected_indices = {0}
+            self._render_result_grid()
+        else:
+            self._reset_grid()
+
+        if returncode == 0:
+            self.status_var.set(t("picker.done_count", count=len(parsed)))
+        else:
+            self.status_var.set(t("picker.exit_code", code=returncode))
+            if stderr.strip():
+                messagebox.showwarning(
+                    t("picker.search_msg_title"), stderr.strip()[-500:]
+                )
+
+    def _on_error(self, err_msg: str) -> None:
+        self.run_btn.config(state=tk.NORMAL)
+        self._set_progress_visible(False)
+        self.status_var.set(t("common.error"))
+        messagebox.showerror(t("common.exec_error"), err_msg)
+
+    def _calc_layout(self) -> tuple[int, int, int]:
+        return self._calc_cell_metrics(min_width=220, label_height=34)
+
+    def _render_result_grid(self) -> None:
+        self._clear_tile_cache(clear_pil=False)
+        self.canvas.delete("all")
+        self.canvas.configure(bg=self._canvas_bg)
+        self.update_idletasks()
+
+        total = len(self.result_items)
+        if total == 0:
+            return
+
+        cols, cell_w, cell_h = self._calc_layout()
+        self._cols = cols
+        rows = (total + cols - 1) // cols
+        self.canvas.configure(
+            scrollregion=(
+                0,
+                0,
+                cols * cell_w + self._tile_pad,
+                rows * cell_h + self._tile_pad * 2,
+            )
+        )
+
+        for idx in range(total):
+            self._draw_tile(idx)
+
+        self._schedule_lazy_load(delay_ms=10)
+
+    def _extract_badge(self, raw_line: str) -> str:
+        if "]" in raw_line:
+            return raw_line.split("]", 1)[0].strip() + "]"
+        return raw_line[:22]
+
+    def _draw_tile(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self.result_items):
+            return
+        tc = self._tile_colors()
+        cols, cell_w, cell_h = self._calc_layout()
+        r, c = divmod(idx, cols)
+        x0 = self._tile_pad + c * cell_w
+        y0 = self._tile_pad + r * cell_h
+        x1 = x0 + self._thumb_size
+        y1 = y0 + self._thumb_size
+        bottom_y = y1 + 30
+        self._tile_coords[idx] = (x0, y0, x1, bottom_y)
+
+        tag = f"ptile_{idx}"
+        self.canvas.delete(tag)
+
+        is_selected = (idx in self.selected_indices) or (idx == self.selected_idx)
+        self.canvas.create_rectangle(
+            x0 - 2,
+            y0 - 2,
+            x1 + 2,
+            bottom_y,
+            fill=tc["tile_sel_bg"] if is_selected else tc["tile_bg"],
+            outline=tc["tile_sel_border"] if is_selected else tc["tile_border"],
+            width=3 if is_selected else 1,
+            tags=(tag, "ptile_item"),
+        )
+
+        pil_img = self._pil_thumbs.get(idx)
+        if pil_img is not None:
+            tk_img = ImageTk.PhotoImage(pil_img)
+            self._tk_thumbs[idx] = tk_img
+            self.canvas.create_image(
+                x0, y0, image=tk_img, anchor=tk.NW, tags=(tag, "ptile_item")
+            )
+        else:
+            self.canvas.create_text(
+                (x0 + x1) // 2,
+                (y0 + y1) // 2,
+                text=t("common.waiting")
+                if idx not in self._inflight_indices
+                else t("common.loading"),
+                fill=tc["text_hint"],
+                font=("", 8),
+                tags=(tag, "ptile_item"),
+            )
+
+        raw_line, file_path = self.result_items[idx]
+        badge = self._extract_badge(raw_line)
+        short_badge = badge if len(badge) <= 20 else badge[:19] + "…"
+        self.canvas.create_text(
+            (x0 + x1) // 2,
+            y1 + 9,
+            text=short_badge,
+            fill=tc["badge_fg"],
+            font=("", 7, "bold"),
+            tags=(tag, "ptile_item"),
+        )
+
+        name = file_path.name
+        short_name = name if len(name) <= 18 else name[:15] + "..."
+        self.canvas.create_text(
+            (x0 + x1) // 2,
+            y1 + 21,
+            text=short_name,
+            fill=tc["text_sel"] if is_selected else tc["text_main"],
+            font=("", 7),
+            tags=(tag, "ptile_item"),
+        )
+
+    def _schedule_lazy_load(self, delay_ms: int = 40) -> None:
+        if not self.result_items:
+            return
+        if self._lazy_timer is not None:
+            self.after_cancel(self._lazy_timer)
+        self._lazy_timer = self.after(delay_ms, self._run_lazy_load)
+
+    def _run_lazy_load(self) -> None:
+        self._lazy_timer = None
+        if not self.result_items:
+            return
+        cols, _, cell_h = self._calc_layout()
+        indices = self._visible_row_indices(len(self.result_items), cols, cell_h)
+        self._submit_lazy_thumbnails(
+            indices,
+            lambda i: self.result_items[i][1],
+            self._on_thumb_done,
+            "picker",
+        )
+
+    def _on_thumb_done(self, gen: int, _ctx: str, idx: int, pil_img: Image.Image) -> None:
+        self._inflight_indices.discard(idx)
+        if gen != self._load_gen or idx >= len(self.result_items):
+            return
+        self._pil_thumbs[idx] = pil_img
+        self._draw_tile(idx)
+
+    def _on_scrollbar(self, *args) -> None:
+        self.canvas.yview(*args)
+        self._schedule_lazy_load()
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        if self.result_items:
+            steps = int(-1 * (event.delta / 120)) if event.delta else 0
+            if steps != 0:
+                self.canvas.yview_scroll(steps * 3, "units")
+                self._schedule_lazy_load()
+
+    def _hit_test_tile(self, event: tk.Event) -> int | None:
+        return self._hit_test_tagged_tile(event, ("ptile_",))
+
+    def _on_canvas_click(self, event: tk.Event) -> None:
+        self.canvas.focus_set()
+        hit = self._hit_test_tile(event)
+        if hit is None:
+            return
+        prev_set = set(self.selected_indices) | (
+            {self.selected_idx} if self.selected_idx >= 0 else set()
+        )
+        self.selected_idx = hit
+        self.selected_indices = {hit}
+        for i in prev_set | {hit}:
+            self._draw_tile(i)
+        raw_line, _ = self.result_items[hit]
+        self._status_is_idle = False
+        self.status_var.set(f"[{hit + 1}/{len(self.result_items)}] {raw_line}")
+
+    def _on_ctrl_click(self, event: tk.Event) -> None:
+        self.canvas.focus_set()
+        hit = self._hit_test_tile(event)
+        if hit is None:
+            return
+        if hit in self.selected_indices:
+            self.selected_indices.remove(hit)
+        else:
+            self.selected_indices.add(hit)
+        self.selected_idx = hit
+        self._draw_tile(hit)
+        self._status_is_idle = False
+        self.status_var.set(
+            t("picker.selected_count", count=len(self.selected_indices))
+        )
+
+    def _on_canvas_double_click(self, event: tk.Event) -> None:
+        hit = self._hit_test_tile(event)
+        if hit is None:
+            return
+        self.selected_idx = hit
+        self.selected_indices = {hit}
+        self._draw_tile(hit)
+        self._open_index(hit)
+
+    def _get_target_indices(self) -> list[int]:
+        if self.selected_indices:
+            return sorted(
+                i for i in self.selected_indices if 0 <= i < len(self.result_paths)
+            )
+        if 0 <= self.selected_idx < len(self.result_paths):
+            return [self.selected_idx]
+        return []
+
+    def _open_index(self, idx: int) -> None:
+        if not (0 <= idx < len(self.result_paths)):
+            return
+        if self.on_open_results_in_viewer is not None and self.result_items:
+            self.on_open_results_in_viewer(self.result_items, idx)
+        elif self.on_open_in_viewer is not None:
+            self.on_open_in_viewer(self.result_paths[idx])
+
+    def _open_selected(self, _event=None) -> None:
+        targets = self._get_target_indices()
+        if targets:
+            self._open_index(targets[0])
+
+    def _open_all_results_in_viewer(self) -> None:
+        if not self.result_items:
+            messagebox.showinfo(
+                t("common.no_result"), t("picker.run_search_first")
+            )
+            return
+        if self.on_open_results_in_viewer is not None:
+            start_idx = self.selected_idx if self.selected_idx >= 0 else 0
+            self.on_open_results_in_viewer(self.result_items, start_idx)
+
+    def _copy_selected(self) -> None:
+        targets = self._get_target_indices()
+        if not targets:
+            messagebox.showinfo(
+                t("common.unselected"), t("picker.select_copy_target")
+            )
+            return
+        out_dir = Path(
+            self.get_pick_out_dir().strip() or str(DEFAULT_PICK_OUT_DIR)
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for idx in targets:
+            src = self.result_paths[idx]
+            if src.exists():
+                dst = out_dir / src.name
+                shutil.copy2(src, dst)
+                copied += 1
+        messagebox.showinfo(
+            t("common.copy_done"),
+            t("picker.copied_msg", count=copied, dest=out_dir),
+        )
+
+    def _on_configure(self, event: tk.Event) -> None:
+        if event.widget is not self or not self.result_items:
+            return
+        new_cols, _, _ = self._calc_layout()
+        if new_cols != self._cols:
+            self._render_result_grid()
+        else:
+            self._schedule_lazy_load()
+
+    def _on_canvas_right_click(self, event: tk.Event) -> None:
+        self.canvas.focus_set()
+        hit = self._hit_test_tile(event)
+        if hit is None or not (0 <= hit < len(self.result_paths)):
+            return
+
+        prev_set = set(self.selected_indices) | (
+            {self.selected_idx} if self.selected_idx >= 0 else set()
+        )
+        self.selected_idx = hit
+        self.selected_indices = {hit}
+        for i in prev_set | {hit}:
+            self._draw_tile(i)
+
+        raw_line, target_path = self.result_items[hit]
+        self._status_is_idle = False
+        self.status_var.set(f"[{hit + 1}/{len(self.result_items)}] {raw_line}")
+
+        menu = tk.Menu(self.canvas, tearoff=0)
+        menu.add_command(
+            label=t("picker.ctx_find_similar"),
+            command=lambda q=str(target_path): self.set_query_and_search(q),
+        )
+        menu.add_command(
+            label=t("picker.open_in_viewer"),
+            command=lambda idx=hit: self._open_index(idx),
+        )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
+
+class ClassifierPane(ProgressMixin, ttk.LabelFrame):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        get_img_dir,
+        get_db_path,
+        get_out_dir=None,
+        on_done_callback=None,
+        on_select_folder=None,
+    ) -> None:
+        super().__init__(parent, text="", padding=6)
+        self.get_img_dir = get_img_dir
+        self.get_db_path = get_db_path
+        self.get_out_dir = get_out_dir or (lambda: str(DEFAULT_OUT_DIR))
+        self.on_done_callback = on_done_callback
+        self.on_select_folder = on_select_folder
+        self.after_id: str | None = None
+        self._tree_paths: dict[str, Path] = {}
+        self._last_opened_path: Path | None = None
+        self._suppress_select: bool = False
+        self._status_is_idle = True
+
+        self._build_ui()
+        self.refresh_language()
+
+    def refresh_language(self) -> None:
+        self.configure(text=t("classifier.title"))
+        self.dry_run_cb.config(text=t("classifier.dry_run"))
+        self.run_btn.config(text=t("classifier.run"))
+        self.tree.heading("#0", text=t("classifier.col_category"))
+        self.tree.heading("count", text=t("classifier.col_count"))
+        if self._status_is_idle:
+            self.status_var.set(t("common.waiting"))
+
+    def _build_ui(self) -> None:
+        opt_row = ttk.Frame(self)
+        opt_row.pack(fill=tk.X, pady=(0, 4))
+        self.dry_run_var = tk.BooleanVar(value=False)
+        self.dry_run_cb = ttk.Checkbutton(
+            opt_row, text="", variable=self.dry_run_var
+        )
+        self.dry_run_cb.pack(side=tk.LEFT)
+
+        self.run_btn = ttk.Button(
+            opt_row,
+            text="",
+            style="Accent.TButton",
+            command=self._start_classify,
+        )
+        self.run_btn.pack(side=tk.LEFT, padx=8)
+
+        self.status_var = tk.StringVar(value="")
+        ttk.Label(
+            opt_row, textvariable=self.status_var, style="Muted.TLabel"
+        ).pack(side=tk.LEFT)
+
+        self.tree_frame = ttk.Frame(self)
+        self.tree_frame.pack(fill=tk.BOTH, expand=True)
+        self._init_progress_ui(self, before_widget=self.tree_frame)
+
+        self.tree = ttk.Treeview(
+            self.tree_frame, columns=("count",), show="tree headings", height=8
+        )
+        self.tree.heading("#0", text="")
+        self.tree.heading("count", text="")
+        self.tree.column("count", width=70, anchor=tk.E)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        y_scroll = ttk.Scrollbar(
+            self.tree_frame, orient=tk.VERTICAL, command=self.tree.yview
+        )
+        y_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree.configure(yscrollcommand=y_scroll.set)
+
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.bind("<ButtonRelease-1>", self._on_tree_click)
+
+    def _open_tree_item(self, item_id: str) -> None:
+        folder_path = self._tree_paths.get(item_id)
+        if folder_path is None or not folder_path.exists():
+            return
+        try:
+            resolved = folder_path.resolve()
+        except Exception:
+            resolved = folder_path
+        if resolved == self._last_opened_path:
+            return
+        self._last_opened_path = resolved
+        if self.on_select_folder is not None:
+            self.on_select_folder(folder_path)
+
+    def _on_tree_select(self, _event=None) -> None:
+        if self._suppress_select:
+            return
+        sel = self.tree.selection()
+        if sel:
+            self._open_tree_item(sel[0])
+
+    def _on_tree_click(self, event: tk.Event) -> None:
+        if self.tree.identify_element(event.x, event.y) == "indicator":
+            return
+        item_id = self.tree.identify_row(event.y)
+        if not item_id:
+            return
+        self._suppress_select = True
+        try:
+            self.tree.selection_set(item_id)
+        finally:
+            self.after_idle(lambda: setattr(self, "_suppress_select", False))
+        self._open_tree_item(item_id)
+
+    def _start_classify(self) -> None:
+        if not CLASSIFY_SCRIPT.exists():
+            messagebox.showerror(
+                t("common.error"),
+                t("common.script_not_found", path=CLASSIFY_SCRIPT),
+            )
+            return
+
+        img_dir = Path(self.get_img_dir())
+        out_dir = Path(self.get_out_dir().strip() or str(DEFAULT_OUT_DIR))
+        if not img_dir.exists():
+            messagebox.showwarning(
+                t("common.error"),
+                t("common.folder_not_found", path=img_dir),
+            )
+            return
+
+        self._status_is_idle = False
+        self.run_btn.config(state=tk.DISABLED)
+        self.status_var.set(t("classifier.running_status"))
+        self._set_progress_visible(True)
+        self._update_progress(5.0, t("classifier.prep_progress"))
+        self.tree.delete(*self.tree.get_children())
+        self._tree_paths.clear()
+        self._last_opened_path = None
+
+        db_path = self.get_db_path()
+        dry_run = self.dry_run_var.get()
+
+        def handle_line(s: str, step_count: int) -> None:
+            pct = estimate_progress_from_line(s, step_count, self._progress_value)
+            short_msg = s if len(s) <= 45 else s[:42] + "..."
+            self.after(
+                0,
+                lambda p_val=pct, msg=short_msg, st_cnt=step_count: (
+                    self._update_progress(
+                        p_val, t("classifier.progress_step", count=st_cnt)
+                    ),
+                    self.status_var.set(t("classifier.progress_line", msg=msg)),
+                ),
+            )
+
+        def worker() -> None:
+            try:
+                returncode, stdout_text, stderr_out = run_classify_process(
+                    img_dir=img_dir,
+                    out_dir=out_dir,
+                    db_path=db_path,
+                    dry_run=dry_run,
+                    on_line=handle_line,
+                )
+                self.after(
+                    0,
+                    lambda: self._on_done(
+                        out_dir, returncode, stdout_text, stderr_out
+                    ),
+                )
+            except Exception as e:
+                self.after(0, lambda err=str(e): self._on_error(err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_done(
+        self, out_dir: Path, returncode: int, stdout: str, stderr: str
+    ) -> None:
+        self.run_btn.config(state=tk.NORMAL)
+        self._set_progress_visible(False)
+        if returncode == 0:
+            self.status_var.set(t("common.done"))
+            self._populate_tree(out_dir)
+        else:
+            self.status_var.set(t("picker.exit_code", code=returncode))
+            if stderr.strip() or stdout.strip():
+                messagebox.showwarning(
+                    t("classifier.msg_title"), (stderr or stdout).strip()[-600:]
+                )
+
+    def _on_error(self, err_msg: str) -> None:
+        self.run_btn.config(state=tk.NORMAL)
+        self._set_progress_visible(False)
+        self.status_var.set(t("common.error"))
+        messagebox.showerror(t("common.exec_error"), err_msg)
+
+    def _populate_tree(self, out_dir: Path) -> None:
+        self.tree.delete(*self.tree.get_children())
+        self._tree_paths.clear()
+        self._last_opened_path = None
+        for top, top_count, sub_items in collect_two_tier_tree(out_dir):
+            parent_id = self.tree.insert(
+                "", tk.END, text=top.name, values=(f"{top_count:,}",), open=True
+            )
+            self._tree_paths[parent_id] = top
+
+            for sub, sub_count in sub_items:
+                sub_id = self.tree.insert(
+                    parent_id, tk.END, text=sub.name, values=(f"{sub_count:,}",)
+                )
+                self._tree_paths[sub_id] = sub

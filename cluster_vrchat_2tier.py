@@ -1,0 +1,975 @@
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import shutil
+from huggingface_hub import hf_hub_download
+import numpy as np
+import pandas as pd
+from PIL import Image
+import timm
+from timm.data import create_transform, resolve_data_config
+import torch
+from tqdm import tqdm
+
+# ==========================================
+# 設定
+# ==========================================
+VRCHAT_DIR = Path(r"D:\Pictures\VRChat")
+OUT_DIR = Path(r"D:\Pictures\VRChat_clustered_2tier")
+CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
+
+MODEL_REPO = "SmilingWolf/wd-vit-tagger-v3"
+BATCH_SIZE = 64
+EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_WORKERS = min(16, (os.cpu_count() or 4) * 2)
+
+# 季節イベント判定ルール（AND条件 + 複合/主軸タグの組み合わせ・誤爆抑制済み）
+SEASONAL_EVENT_RULES = [
+    # --- クリスマス系 ---
+    {
+        "name": "event_xmas_tree_and_gifts",
+        "and_tags": ["christmas_tree", "presents"],
+        "and_thresh": 0.22,
+        "primary": [],
+        "secondary": ["christmas", "ornament"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.18,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_xmas_santa_and_snow",
+        "and_tags": ["santa_hat", "snow"],
+        "and_thresh": 0.22,
+        "primary": [],
+        "secondary": ["christmas", "santa_costume"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.18,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_christmas_tree_decor",
+        "primary": ["christmas_tree", "ornament", "presents"],
+        "secondary": ["christmas"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.45,
+        "sec_thresh": 0.18,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_christmas_santa",
+        "primary": ["santa_costume", "santa_hat"],
+        "secondary": ["christmas", "fur_trim"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.45,
+        "sec_thresh": 0.18,
+        "min_active_secondary": 1,
+    },
+    # --- ハロウィン系 ---
+    {
+        "name": "event_halloween_pumpkin_and_spooky",
+        "and_tags": ["jack-o'-lantern", "spooky"],
+        "and_thresh": 0.20,
+        "primary": [],
+        "secondary": ["halloween", "cobweb", "bat_wings"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_halloween_witch_and_spooky",
+        "and_tags": ["witch_hat", "spooky"],
+        "and_thresh": 0.20,
+        "primary": [],
+        "secondary": ["halloween", "witch", "bat_wings", "cobweb"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_halloween_decor",
+        "primary": ["halloween", "jack-o'-lantern", "cobweb"],
+        "secondary": ["spooky", "bat_wings"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.45,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_halloween_costume",
+        "primary": ["witch_hat", "vampire", "ghost"],
+        "secondary": ["halloween", "bat_wings", "spooky"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.45,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    # --- 正月・初詣系 ---
+    {
+        "name": "event_new_year_shrine_and_festive",
+        "and_tags": ["shrine", "torii"],
+        "and_thresh": 0.22,
+        "primary": [],
+        "secondary": ["new_year", "lantern", "japanese_clothes", "hakama"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_new_year_shrine",
+        "primary": ["new_year", "shrine", "torii"],
+        "secondary": ["lantern", "hakama", "furisode"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.46,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    # --- 夏・海・花火系 ---
+    {
+        "name": "event_summer_beach_and_ocean",
+        "and_tags": ["beach", "ocean"],
+        "and_thresh": 0.22,
+        "primary": [],
+        "secondary": ["summer", "sun", "sandals"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_summer_beach_pool",
+        "primary": ["beach", "ocean", "pool"],
+        "secondary": ["summer", "sun", "sandals"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.46,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_summer_fireworks",
+        "primary": ["fireworks"],
+        "secondary": ["summer", "festival", "lantern"],
+        "primary_thresh": 0.28,
+        "combo_thresh": 0.42,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    # --- 春・桜系 ---
+    {
+        "name": "event_spring_sakura_and_petals",
+        "and_tags": ["sakura", "petal"],
+        "and_thresh": 0.20,
+        "primary": [],
+        "secondary": ["cherry_blossoms", "spring"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_spring_cherry_blossom",
+        "primary": ["cherry_blossoms", "sakura"],
+        "secondary": ["spring", "petal"],
+        "primary_thresh": 0.28,
+        "combo_thresh": 0.44,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    # --- 秋・紅葉系 ---
+    {
+        "name": "event_autumn_leaves_and_maple",
+        "and_tags": ["autumn_leaves", "maple_leaf"],
+        "and_thresh": 0.20,
+        "primary": [],
+        "secondary": ["fall"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_autumn_leaves",
+        "primary": ["autumn_leaves", "maple_leaf", "fall"],
+        "secondary": ["maple_leaf", "autumn_leaves"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.46,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    # --- 冬・雪系 ---
+    {
+        "name": "event_winter_snow_and_cold",
+        "and_tags": ["snow", "cold"],
+        "and_thresh": 0.20,
+        "primary": [],
+        "secondary": ["snowing", "winter_clothes", "mittens"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_winter_snow",
+        "primary": ["snow", "snowing"],
+        "secondary": ["mittens", "cold"],
+        "primary_thresh": 0.30,
+        "combo_thresh": 0.46,
+        "sec_thresh": 0.16,
+        "min_active_secondary": 1,
+    },
+    # --- ダンス・ライブイベント系 ---
+    {
+        "name": "event_live_stage_and_lights",
+        "and_tags": ["stage", "spotlight"],
+        "and_thresh": 0.18,
+        "primary": [],
+        "secondary": ["concert", "microphone", "glowing", "music"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.15,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_live_concert_stage",
+        "primary": ["concert", "stage", "microphone"],
+        "secondary": ["spotlight", "singing", "music", "glowing", "crowd"],
+        "primary_thresh": 0.24,
+        "combo_thresh": 0.40,
+        "sec_thresh": 0.15,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_dance_and_music",
+        "and_tags": ["dancing", "music"],
+        "and_thresh": 0.26,
+        "primary": [],
+        "secondary": ["stage", "spotlight", "dance", "performance"],
+        "primary_thresh": 1.0,
+        "combo_thresh": 1.0,
+        "sec_thresh": 0.20,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_dance_performance",
+        "primary": ["dancing", "dance"],
+        "secondary": ["music", "stage", "spotlight", "glowing", "performance"],
+        "primary_thresh": 0.32,
+        "combo_thresh": 0.52,
+        "sec_thresh": 0.20,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "event_dj_club_party",
+        "primary": ["dj", "club"],
+        "secondary": ["headphones", "glowing", "neon_lights", "music", "night"],
+        "primary_thresh": 0.32,
+        "combo_thresh": 0.52,
+        "sec_thresh": 0.20,
+        "min_active_secondary": 1,
+    },
+]
+
+# 衣装カテゴリの複合条件ルール（単発で広すぎるタグは単独採用しない）
+COMPOSITE_CLOTHING_RULES = [
+    # ==========================================================
+    # 基本衣装・スタイル系（複合条件ルール）
+    # ==========================================================
+    {
+        "name": "bunny_girl",
+        "primary": ["playboy_bunny", "bunny_ears"],
+        "secondary": [
+            "leotard",
+            "bodysuit",
+            "fishnets",
+            "high_heels",
+            "pantylines",
+            "collar",
+            "choker",
+        ],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.24,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "kimono_wafuku",
+        "primary": ["kimono", "yukata", "furisode"],
+        "secondary": [
+            "obi",
+            "japanese_clothes",
+            "geta",
+            "zori",
+            "hakama",
+            "hair_ornament",
+        ],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.24,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "maid",
+        "primary": ["maid", "maid_headdress"],
+        "secondary": [
+            "apron",
+            "frills",
+            "headband",
+            "pantyhose",
+            "thighhighs",
+            "maid_apron",
+        ],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.25,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "swimsuit",
+        "primary": ["school_swimsuit", "bikini", "one-piece_swimsuit"],
+        "secondary": [
+            "swimsuit",
+            "midriff",
+            "navel",
+            "bare_shoulders",
+            "bikini_top",
+            "bikini_bottom",
+        ],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.25,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "school_uniform",
+        "primary": ["school_uniform", "sailor_uniform", "serafuku"],
+        "secondary": [
+            "blazer",
+            "necktie",
+            "pleated_skirt",
+            "loafers",
+            "ribbon",
+            "school_skirt",
+        ],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.25,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "dress_lolita",
+        "primary": ["gothic_lolita", "wedding_dress", "china_dress"],
+        "secondary": [
+            "dress",
+            "frills",
+            "lace",
+            "corset",
+            "ribbon",
+            "puffy_sleeves",
+        ],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cyber_techwear",
+        "primary": ["futuristic", "cyber", "visor", "powered_suit"],
+        "secondary": [
+            "harness",
+            "straps",
+            "mechanical_parts",
+            "glowing",
+            "headphones",
+            "mask",
+            "goggles",
+        ],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "gothic_punk",
+        "primary": ["gothic", "punk", "bandages"],
+        "secondary": [
+            "choker",
+            "collar",
+            "harness",
+            "chains",
+            "spikes",
+            "fishnets",
+            "boots",
+            "black_gloves",
+        ],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "street_hoodie",
+        "primary": [
+            "hoodie",
+            "oversized_hoodie",
+            "crop_top",
+            "tank_top",
+            "jacket",
+        ],
+        "secondary": [
+            "shorts",
+            "sneakers",
+            "backpack",
+            "t-shirt",
+            "baseball_cap",
+            "beanie",
+            "track_jacket",
+        ],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "lounge_pajamas",
+        "primary": ["pajamas", "nightgown", "oversized_shirt"],
+        "secondary": [
+            "socks",
+            "thighhighs",
+            "t-shirt",
+            "shorts",
+            "bed",
+            "pillow",
+            "blanket",
+        ],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "fantasy_armor_robe",
+        "primary": ["armor", "cape", "cloak", "robe"],
+        "secondary": [
+            "hood",
+            "pauldrons",
+            "gauntlets",
+            "sword",
+            "staff",
+            "belt",
+            "boots",
+        ],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "china_miko_nurse",
+        "primary": ["china_dress", "miko", "nurse", "nurse_cap"],
+        "secondary": [
+            "hair_bun",
+            "apron",
+            "high_collar",
+            "slit",
+            "red_hakama",
+            "white_dress",
+        ],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "suit_formal",
+        "primary": ["suit", "formal", "tuxedo", "coat", "cardigan", "sweater"],
+        "secondary": [
+            "necktie",
+            "blazer",
+            "vest",
+            "collared_shirt",
+            "bowtie",
+            "long_sleeves",
+        ],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.26,
+        "sec_thresh": 0.10,
+        "min_active_secondary": 1,
+    },
+    # ==========================================================
+    # 1. イヌ・オオカミ・キツネ統合系（10分類）
+    # ==========================================================
+    {
+        "name": "canine_fox_01_ears_basic",
+        "primary": ["dog_ears", "wolf_ears", "fox_ears", "fox_girl"],
+        "secondary": ["animal_ears", "tail", "fur"],
+        "primary_thresh": 0.16,
+        "combo_thresh": 0.28,
+        "sec_thresh": 0.12,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_02_tail_fluffy",
+        "primary": ["dog_tail", "wolf_tail", "fox_tail"],
+        "secondary": ["tail", "fur", "animal_ears"],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.28,
+        "sec_thresh": 0.12,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_03_kyubi_multi_tail",
+        "primary": ["multiple_tails", "fox_tail", "wolf_tail"],
+        "secondary": ["fox_ears", "wolf_ears", "tail", "fur"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_04_pawpose_playful",
+        "primary": ["dog_ears", "wolf_ears", "fox_ears", "dog_tail", "fox_tail"],
+        "secondary": ["pawpose", "paw_print", "open_mouth", "animal_hands"],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_05_expression_mood",
+        "primary": ["dog_ears", "wolf_ears", "fox_ears", "wolf_tail", "fox_tail"],
+        "secondary": ["smile", "happy", "serious", "smirk", ":3"],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_06_anthro_furry",
+        "primary": ["dog_ears", "wolf_ears", "fox_ears", "dog_tail", "wolf_tail", "fox_tail"],
+        "secondary": ["furry", "anthro", "kemono", "snout", "claws"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.28,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_07_fur_eyes",
+        "primary": ["dog_ears", "wolf_ears", "fox_ears", "wolf_tail", "fox_tail"],
+        "secondary": ["fur", "white_fur", "yellow_eyes", "orange_hair", "grey_hair", "white_hair"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_08_wafuku_shrine",
+        "primary": ["fox_ears", "fox_tail", "dog_ears", "wolf_ears"],
+        "secondary": ["kimono", "yukata", "obi", "shrine", "torii", "hair_ornament"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_09_outfit_style",
+        "primary": ["dog_ears", "wolf_ears", "fox_ears", "dog_tail", "wolf_tail", "fox_tail"],
+        "secondary": ["collar", "hoodie", "jacket", "dark", "armor", "cyber"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "canine_fox_10_scene_nature_night",
+        "primary": ["dog_ears", "wolf_ears", "fox_ears", "wolf_tail", "fox_tail"],
+        "secondary": ["outdoors", "forest", "night", "moon", "autumn_leaves", "snow"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    # ==========================================================
+    # 2. 猫系（10分類）
+    # ==========================================================
+    {
+        "name": "cat_01_ears_basic",
+        "primary": ["cat_ears", "cat_girl"],
+        "secondary": ["animal_ears", "tail", "fur"],
+        "primary_thresh": 0.16,
+        "combo_thresh": 0.28,
+        "sec_thresh": 0.12,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_02_tail_basic",
+        "primary": ["cat_tail"],
+        "secondary": ["tail", "animal_ears", "fur"],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.28,
+        "sec_thresh": 0.12,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_03_paw_nikukyu",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": ["pawpose", "paw_print", "animal_hands"],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_04_expression_nyan",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": [":3", "cat_smile", "wink", "tongue"],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_05_whiskers_face",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": ["whiskers", "blush", "headband", "bell"],
+        "primary_thresh": 0.15,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_06_anthro_furry",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": ["furry", "anthro", "kemono", "fur", "claws"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.28,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_07_maid_frill",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": ["maid", "apron", "frills", "ribbon", "thighhighs"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_08_lounge_pajamas",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": ["pajamas", "nightgown", "oversized_shirt", "socks"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_09_bed_indoors",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": ["bed", "pillow", "blanket", "indoors", "sitting"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+    {
+        "name": "cat_10_black_white_cat",
+        "primary": ["cat_ears", "cat_tail"],
+        "secondary": ["black_hair", "white_hair", "calico", "black_cat"],
+        "primary_thresh": 0.14,
+        "combo_thresh": 0.27,
+        "sec_thresh": 0.11,
+        "min_active_secondary": 1,
+    },
+]
+
+
+def get_device() -> torch.device:
+    if torch.cuda.is_available():
+        dev = torch.device("cuda")
+        print(f"使用デバイス: GPU ({torch.cuda.get_device_name(0)})")
+    else:
+        dev = torch.device("cpu")
+        print("使用デバイス: CPU")
+    return dev
+
+
+def load_wd_tagger(repo_id: str, device: torch.device):
+    print(f"モデルとタグ一覧をロード中: {repo_id}")
+    model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True)
+    model.eval().to(device)
+
+    config = resolve_data_config({}, model=model)
+    transform = create_transform(**config, is_training=False)
+
+    csv_path = hf_hub_download(repo_id=repo_id, filename="selected_tags.csv")
+    tags_df = pd.read_csv(csv_path)
+    tag_names = tags_df["name"].tolist()
+    general_mask = (tags_df["category"] == 0).to_numpy()
+
+    return model, transform, tag_names, general_mask
+
+
+def preprocess_image_wd(path: Path, transform) -> tuple[Path, torch.Tensor] | None:
+    try:
+        with Image.open(path) as img:
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            rgb = Image.alpha_composite(bg, rgba).convert("RGB")
+            tensor = transform(rgb)
+            tensor = tensor[[2, 1, 0], :, :]  # RGB -> BGR
+            return path, tensor
+    except Exception as e:
+        tqdm.write(f"スキップ: {path} ({e})")
+        return None
+
+
+def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor | None]:
+    valid_paths = []
+    tensors = []
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+        for res in ex.map(lambda p: preprocess_image_wd(p, transform), paths):
+            if res is not None:
+                valid_paths.append(res[0])
+                tensors.append(res[1])
+    if not tensors:
+        return [], None
+    return valid_paths, torch.stack(tensors)
+
+
+@torch.no_grad()
+def extract_wd_features(folder: Path, device: torch.device):
+    if not folder.exists():
+        raise FileNotFoundError(f"フォルダが見つかりません: {folder}")
+
+    files = [
+        p
+        for p in sorted(folder.rglob("*"))
+        if p.is_file() and p.suffix.lower() in EXTENSIONS
+    ]
+    if not files:
+        return [], np.empty((0, 0), dtype=np.float16), []
+
+    model, transform, tag_names, general_mask = load_wd_tagger(MODEL_REPO, device)
+    general_indices = np.where(general_mask)[0]
+    general_tag_names = [tag_names[i] for i in general_indices]
+
+    all_valid_files: list[Path] = []
+    all_probs: list[np.ndarray] = []
+
+    use_amp = device.type == "cuda"
+
+    with tqdm(total=len(files), desc="WD-ViT-v3 タグ特徴抽出", unit="枚") as pbar:
+        for i in range(0, len(files), BATCH_SIZE):
+            batch_paths = files[i : i + BATCH_SIZE]
+            valid_paths, batch_tensor = load_batch(batch_paths, transform)
+            if batch_tensor is None:
+                pbar.update(len(batch_paths))
+                continue
+
+            batch_tensor = batch_tensor.to(device, non_blocking=True)
+
+            with torch.amp.autocast("cuda", enabled=use_amp):
+                logits = model(batch_tensor)
+                probs = torch.sigmoid(logits)
+
+            gen_probs = probs[:, general_indices].float().cpu().numpy()
+            all_valid_files.extend(valid_paths)
+            all_probs.append(gen_probs.astype(np.float16))
+            pbar.update(len(batch_paths))
+
+    if not all_valid_files:
+        return [], np.empty((0, 0), dtype=np.float16), []
+
+    probs_matrix = np.concatenate(all_probs, axis=0)
+    return all_valid_files, probs_matrix, general_tag_names
+
+
+def classify_subject(probs_row: np.ndarray, tag_to_idx: dict[str, int]) -> str:
+    def score(name: str) -> float:
+        idx = tag_to_idx.get(name)
+        return float(probs_row[idx]) if idx is not None else 0.0
+
+    character_score = max(
+        score("1girl"),
+        score("1boy"),
+        score("solo"),
+        score("multiple_girls"),
+        score("multiple_boys"),
+        score("2girls"),
+        score("3girls"),
+        score("6+girls"),
+    )
+    no_human_score = max(score("no_humans"), score("scenery"))
+
+    if character_score < 0.25 and no_human_score >= 0.35:
+        return "01_scenery_or_other"
+    if character_score < 0.20:
+        return "01_scenery_or_other"
+    return "00_character"
+
+
+def sanitize_name(name: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+
+
+def evaluate_rule_list(
+    probs_row: np.ndarray,
+    tag_to_idx: dict[str, int],
+    rules: list[dict],
+) -> str | None:
+    def val(t: str) -> float:
+        idx = tag_to_idx.get(t)
+        return float(probs_row[idx]) if idx is not None else 0.0
+
+    best_name = None
+    best_margin = 0.0
+
+    for rule in rules:
+        and_tags = rule.get("and_tags", [])
+        and_thresh = rule.get("and_thresh", 0.15)
+        and_scores = [val(t) for t in and_tags]
+        and_hit = bool(and_tags) and all(s >= and_thresh for s in and_scores)
+
+        p_scores = [val(t) for t in rule.get("primary", [])]
+        s_scores = [val(t) for t in rule.get("secondary", [])]
+        sec_thresh = rule.get("sec_thresh", 0.12)
+
+        max_p = max(p_scores) if p_scores else 0.0
+        sum_s = sum(s_scores)
+        active_s = sum(1 for s in s_scores if s >= sec_thresh)
+        min_active = rule.get("min_active_secondary", 1)
+
+        primary_hit = bool(p_scores) and (max_p >= rule.get("primary_thresh", 1.0))
+        combo_hit = (
+            bool(s_scores)
+            and (sum_s >= rule.get("combo_thresh", 1.0))
+            and (active_s >= min_active)
+        )
+
+        if and_hit or primary_hit or combo_hit:
+            ratio_and = (
+                (min(and_scores) / and_thresh)
+                if (and_hit and and_thresh > 0)
+                else 0.0
+            )
+            ratio_p = (
+                (max_p / rule["primary_thresh"])
+                if (primary_hit and rule.get("primary_thresh", 0) > 0)
+                else 0.0
+            )
+            ratio_c = (
+                (sum_s / rule["combo_thresh"])
+                if (combo_hit and rule.get("combo_thresh", 0) > 0)
+                else 0.0
+            )
+            and_bonus = 0.25 if and_hit else 0.0
+            margin = max(ratio_and, ratio_p, ratio_c) + and_bonus
+            if margin > best_margin:
+                best_margin = margin
+                best_name = rule["name"]
+
+    return sanitize_name(best_name) if best_name is not None else None
+
+
+def classify_event_or_clothing(
+    probs_row: np.ndarray, tag_to_idx: dict[str, int]
+) -> str:
+    event_label = evaluate_rule_list(probs_row, tag_to_idx, SEASONAL_EVENT_RULES)
+    if event_label is not None:
+        return event_label
+
+    clothing_label = evaluate_rule_list(
+        probs_row, tag_to_idx, COMPOSITE_CLOTHING_RULES
+    )
+    return clothing_label if clothing_label is not None else "other_outfit"
+
+
+def link_or_copy(src: Path, dst: Path) -> None:
+    if dst.exists():
+        dst.unlink()
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def main(use_cache: bool = True):
+    device = get_device()
+
+    if use_cache and CACHE_FILE.exists():
+        print(f"キャッシュから読み込み中: {CACHE_FILE}")
+        data = np.load(CACHE_FILE, allow_pickle=False)
+        files = [Path(s) for s in data["files"].tolist()]
+        probs_np = data["X"].astype(np.float32)
+        if "tag_names" in data:
+            tag_names = data["tag_names"].tolist()
+        else:
+            csv_path = hf_hub_download(repo_id=MODEL_REPO, filename="selected_tags.csv")
+            tags_df = pd.read_csv(csv_path)
+            tag_names = tags_df.loc[tags_df["category"] == 0, "name"].tolist()
+    else:
+        files, probs_fp16, tag_names = extract_wd_features(VRCHAT_DIR, device)
+        if len(files) == 0:
+            print("対象の画像ファイルが見つかりませんでした。")
+            return
+        if use_cache:
+            CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(
+                CACHE_FILE,
+                files=np.array([str(p) for p in files]),
+                X=probs_fp16,
+                tag_names=np.array(tag_names),
+            )
+            print(f"特徴量キャッシュを保存しました: {CACHE_FILE}")
+        probs_np = probs_fp16.astype(np.float32)
+
+    tag_to_idx = {name: i for i, name in enumerate(tag_names)}
+
+    # --- 第1階層：人物あり／それ以外で振り分け ---
+    print("第1階層: 被写体カテゴリ（人物あり／それ以外）で分類中...")
+    subject_groups: dict[str, list[int]] = {}
+    for idx, row in enumerate(probs_np):
+        subj = classify_subject(row, tag_to_idx)
+        subject_groups.setdefault(subj, []).append(idx)
+
+    # --- 第2階層：各グループ内で季節イベント・複合衣装別に個別振り分け ---
+    print("第2階層: 季節イベント＋複合衣装カテゴリ別に個別振り分け中...")
+    if OUT_DIR.exists():
+        shutil.rmtree(OUT_DIR)
+
+    total_linked = 0
+    for subj_name in sorted(subject_groups.keys()):
+        idx_list = subject_groups[subj_name]
+        subj_dir = OUT_DIR / subj_name
+
+        sub_buckets: dict[str, list[int]] = {}
+        for idx in idx_list:
+            label = classify_event_or_clothing(probs_np[idx], tag_to_idx)
+            sub_buckets.setdefault(label, []).append(idx)
+
+        sorted_buckets = sorted(
+            sub_buckets.items(), key=lambda item: len(item[1]), reverse=True
+        )
+        for rank, (label, b_indices) in enumerate(sorted_buckets):
+            target_dir = subj_dir / f"cat_{rank:02d}_{label}"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for idx in b_indices:
+                src_file = files[idx]
+                dest = target_dir / src_file.name
+                if dest.exists():
+                    dest = target_dir / f"{src_file.parent.name}_{src_file.name}"
+                link_or_copy(src_file, dest)
+                total_linked += 1
+
+    print(
+        f"完了: {total_linked}枚を「人物有無 → 季節イベント／複合衣装」の2階層で分類しました -> {OUT_DIR}"
+    )
+
+
+if __name__ == "__main__":
+    main(use_cache=True)

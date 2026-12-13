@@ -1,0 +1,5 @@
+/build
+/dist
+/__pycache__
+/tmp
+/vrchat_launcher_settings.json

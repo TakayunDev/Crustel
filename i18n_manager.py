@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Callable
+
+
+SUPPORTED_LANGS = ("ja", "en")
+LOCALES_DIR = Path(__file__).resolve().parent / "locales"
+
+_current_lang: str = "ja"
+_catalogs: dict[str, dict[str, str]] = {}
+_listeners: list[Callable[[str], None]] = []
+
+
+def normalize_lang(lang: str | None) -> str:
+    if not lang:
+        return "ja"
+    lower = lang.strip().lower()
+    if lower in ("ja", "jp", "ja-jp"):
+        return "ja"
+    if lower in ("en", "en-us", "en-gb"):
+        return "en"
+    return "ja"
+
+
+def _load_catalog(lang: str) -> dict[str, str]:
+    norm = normalize_lang(lang)
+    if norm in _catalogs:
+        return _catalogs[norm]
+    locale_file = LOCALES_DIR / f"{norm}.json"
+    data: dict[str, str] = {}
+    if locale_file.exists():
+        try:
+            raw = json.loads(locale_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = {
+                    str(k): str(v)
+                    for k, v in raw.items()
+                    if isinstance(k, str) and isinstance(v, str)
+                }
+        except Exception:
+            data = {}
+    _catalogs[norm] = data
+    return data
+
+
+def set_language(lang: str) -> str:
+    global _current_lang
+    norm = normalize_lang(lang)
+    _load_catalog("ja")
+    _load_catalog(norm)
+    _current_lang = norm
+    for cb in list(_listeners):
+        try:
+            cb(_current_lang)
+        except Exception:
+            pass
+    return _current_lang
+
+
+def get_language() -> str:
+    return _current_lang
+
+
+def register_language_listener(callback: Callable[[str], None]) -> None:
+    if callback not in _listeners:
+        _listeners.append(callback)
+
+
+def unregister_language_listener(callback: Callable[[str], None]) -> None:
+    if callback in _listeners:
+        _listeners.remove(callback)
+
+
+def t(key: str, **kwargs: object) -> str:
+    active_map = _load_catalog(_current_lang)
+    fallback_map = _load_catalog("ja")
+    template = active_map.get(key)
+    if template is None:
+        template = fallback_map.get(key, key)
+    if not kwargs:
+        return template
+    try:
+        return template.format(**kwargs)
+    except Exception:
+        return template

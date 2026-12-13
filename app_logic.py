@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable
+
+from PIL import Image, ImageDraw
+
+from config_manager import CLASSIFY_SCRIPT, IMAGE_EXTS, SIMILAR_SCRIPT
+
+_CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def _get_python_executable() -> str:
+    if not getattr(sys, "frozen", False):
+        return sys.executable
+
+    exe_path = Path(sys.executable).resolve()
+    candidates: list[Path] = []
+
+    pyenv_root = os.environ.get("PYENV_ROOT") or os.environ.get("PYENV")
+    if pyenv_root:
+        versions_dir = Path(pyenv_root) / "pyenv-win" / "versions"
+        if not versions_dir.exists():
+            versions_dir = Path(pyenv_root) / "versions"
+        if versions_dir.exists():
+            for v_dir in sorted(versions_dir.iterdir(), reverse=True):
+                p_exe = v_dir / "python.exe"
+                if p_exe.exists():
+                    candidates.append(p_exe)
+
+    user_profile = os.environ.get("USERPROFILE")
+    if user_profile:
+        default_pyenv = Path(user_profile) / ".pyenv" / "pyenv-win" / "versions"
+        if default_pyenv.exists():
+            for v_dir in sorted(default_pyenv.iterdir(), reverse=True):
+                p_exe = v_dir / "python.exe"
+                if p_exe.exists():
+                    candidates.append(p_exe)
+
+    for cmd_name in ("python.exe", "python3.exe", "python"):
+        found = shutil.which(cmd_name)
+        if found:
+            fp = Path(found).resolve()
+            if fp != exe_path:
+                candidates.append(fp)
+
+    for cand in candidates:
+        if cand.exists() and cand.resolve() != exe_path:
+            return str(cand)
+
+    return sys.executable
+
+
+def get_tile_colors(theme_mode: str) -> dict[str, object]:
+    if theme_mode == "light":
+        return {
+            "pad_rgb": (226, 232, 240),
+            "tile_bg": "#ffffff",
+            "tile_sel_bg": "#e0ecff",
+            "tile_border": "#cbd5e1",
+            "tile_sel_border": "#2563eb",
+            "folder_sel_bg": "#fef3c7",
+            "folder_sel_border": "#d97706",
+            "text_main": "#1e293b",
+            "text_sel": "#0f172a",
+            "text_sub": "#475569",
+            "text_hint": "#64748b",
+            "badge_fg": "#b45309",
+        }
+    return {
+        "pad_rgb": (36, 36, 36),
+        "tile_bg": "#1e1e1e",
+        "tile_sel_bg": "#252525",
+        "tile_border": "#2c2c2c",
+        "tile_sel_border": "#4ea8ff",
+        "folder_sel_bg": "#2b261b",
+        "folder_sel_border": "#f59f00",
+        "text_main": "#dddddd",
+        "text_sel": "#ffffff",
+        "text_sub": "#9aa5b1",
+        "text_hint": "#777777",
+        "badge_fg": "#ffe066",
+    }
+
+
+def make_thumbnail_pil(path: Path, size: int, pad_rgb: tuple[int, int, int]) -> Image.Image:
+    try:
+        if not path.exists():
+            raise FileNotFoundError(f"Not found: {path}")
+        with Image.open(path) as img:
+            if img.format == "JPEG":
+                img.draft("RGB", (size * 2, size * 2))
+            rgb = img.convert("RGB")
+            rgb.thumbnail((size, size), Image.Resampling.BILINEAR)
+
+            tile = Image.new("RGB", (size, size), pad_rgb)
+            ox = (size - rgb.width) // 2
+            oy = (size - rgb.height) // 2
+            tile.paste(rgb, (ox, oy))
+            return tile
+    except Exception as e:
+        err_img = Image.new("RGB", (size, size), (60, 25, 25))
+        draw = ImageDraw.Draw(err_img)
+        reason = "Missing" if isinstance(e, FileNotFoundError) else "Load Error"
+        draw.text((12, size // 2 - 12), reason, fill=(245, 190, 190))
+        draw.text((8, size // 2 + 4), str(e)[:20], fill=(210, 160, 160))
+        return err_img
+
+
+def scan_images_and_groups(
+    root_dir: Path,
+) -> tuple[list[Path], dict[Path, str], list[tuple[str, list[Path]]]]:
+    files = sorted(
+        [
+            p
+            for p in root_dir.rglob("*")
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+        ]
+    )
+    rel_folders: dict[Path, str] = {}
+    grouped: dict[str, list[Path]] = {}
+    for p in files:
+        try:
+            rel_str = p.relative_to(root_dir).as_posix()
+        except ValueError:
+            rel_str = p.name
+        folder_label = "(ルート直下)" if "/" not in rel_str else rel_str.rsplit("/", 1)[0]
+        rel_folders[p] = folder_label
+        grouped.setdefault(folder_label, []).append(p)
+
+    sorted_dirs = sorted(grouped.keys(), key=lambda s: s.lower())
+    groups = [(d, grouped[d]) for d in sorted_dirs]
+    return files, rel_folders, groups
+
+
+def estimate_progress_from_line(
+    line: str, step_count: int, current_progress: float
+) -> float:
+    pct_match = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", line)
+    if pct_match:
+        return min(98.0, float(pct_match.group(1)))
+
+    frac_match = re.search(r"\b(\d+)\s*/\s*(\d+)\b", line)
+    if frac_match:
+        cur = int(frac_match.group(1))
+        total = int(frac_match.group(2))
+        if total > 0:
+            return min(98.0, (cur / total) * 100.0)
+
+    stepped = 92.0 * (1.0 - (0.88 ** max(1, step_count)))
+    return max(current_progress, stepped)
+
+
+def _build_child_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def run_similar_search_process(
+    query: str,
+    db_path: str,
+    alpha: str,
+    top: str,
+    root_img_dir: Path,
+    on_line: Callable[[str, int, int], None],
+) -> tuple[list[tuple[str, Path]], int, str]:
+    cmd = [
+        _get_python_executable(),
+        str(SIMILAR_SCRIPT),
+        query,
+        "--db",
+        db_path,
+        "--alpha",
+        alpha,
+        "--top",
+        top,
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_build_child_env(),
+        creationflags=_CREATE_NO_WINDOW,
+    )
+
+    name_index: dict[str, Path] | None = None
+
+    def resolve_candidate(raw_path: str) -> Path:
+        nonlocal name_index
+        cleaned = raw_path.strip().strip('"').strip("'").strip()
+        p = Path(cleaned)
+        if p.exists():
+            return p
+        alt = root_img_dir / cleaned
+        if alt.exists():
+            return alt
+        if name_index is None and root_img_dir.exists():
+            name_index = {
+                fp.name.lower(): fp
+                for fp in root_img_dir.rglob("*")
+                if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
+            }
+        if name_index:
+            matched = name_index.get(p.name.lower())
+            if matched is not None:
+                return matched
+        return p
+
+    parsed: list[tuple[str, Path]] = []
+    step_count = 0
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        s = line.replace("\r", "").strip()
+        if not s:
+            continue
+        step_count += 1
+        on_line(s, step_count, len(parsed))
+
+        lower = s.lower()
+        if not any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".webp")):
+            continue
+
+        raw_path = s.split("]: ", 1)[1].strip() if "]: " in s else s
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            pos = raw_path.lower().find(ext)
+            if pos != -1:
+                candidate = raw_path[: pos + len(ext)]
+                parsed.append((s, resolve_candidate(candidate)))
+                break
+
+    stderr_out = proc.stderr.read() if proc.stderr is not None else ""
+    returncode = proc.wait()
+    return parsed, returncode, stderr_out
+
+
+def run_classify_process(
+    img_dir: Path,
+    out_dir: Path,
+    db_path: str,
+    dry_run: bool,
+    on_line: Callable[[str, int], None],
+) -> tuple[int, str, str]:
+    cmd = [
+        _get_python_executable(),
+        str(CLASSIFY_SCRIPT),
+        "--input",
+        str(img_dir),
+        "--output",
+        str(out_dir),
+        "--db",
+        db_path,
+    ]
+    if dry_run:
+        cmd.append("--dry-run")
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_build_child_env(),
+        creationflags=_CREATE_NO_WINDOW,
+    )
+
+    stdout_lines: list[str] = []
+    step_count = 0
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        s = line.replace("\r", "").strip()
+        if not s:
+            continue
+        stdout_lines.append(s)
+        step_count += 1
+        on_line(s, step_count)
+
+    stderr_out = proc.stderr.read() if proc.stderr is not None else ""
+    returncode = proc.wait()
+    return returncode, "\n".join(stdout_lines), stderr_out
+
+
+def collect_two_tier_tree(
+    out_dir: Path,
+) -> list[tuple[Path, int, list[tuple[Path, int]]]]:
+    if not out_dir.exists():
+        return []
+    result: list[tuple[Path, int, list[tuple[Path, int]]]] = []
+    top_dirs = sorted(
+        [p for p in out_dir.iterdir() if p.is_dir()],
+        key=lambda p: p.name.lower(),
+    )
+    for top in top_dirs:
+        sub_dirs = sorted(
+            [p for p in top.iterdir() if p.is_dir()],
+            key=lambda p: p.name.lower(),
+        )
+        top_count = sum(
+            1
+            for fp in top.rglob("*")
+            if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
+        )
+        sub_items: list[tuple[Path, int]] = []
+        for sub in sub_dirs:
+            sub_count = sum(
+                1
+                for fp in sub.rglob("*")
+                if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
+            )
+            sub_items.append((sub, sub_count))
+        result.append((top, top_count, sub_items))
+    return result
