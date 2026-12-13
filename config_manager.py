@@ -1,19 +1,39 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 
+def _get_windows_pictures_dir() -> Path:
+    user_profile = os.environ.get("USERPROFILE")
+    base_home = Path(user_profile).expanduser() if user_profile else Path.home()
+    return base_home / "Pictures"
+
+
+def _get_windows_cache_dir() -> Path:
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    base_local = (
+        Path(local_app_data).expanduser()
+        if local_app_data
+        else Path.home() / "AppData" / "Local"
+    )
+    return base_local / "Crustel" / "Cache"
+
+
 BASE_DIR = Path(__file__).resolve().parent
 SIMILAR_SCRIPT = BASE_DIR / "find_similar_images.py"
-CLASSIFY_SCRIPT = BASE_DIR / "cluster_vrchat_2tier.py"
-SETTINGS_FILE = BASE_DIR / "vrchat_launcher_settings.json"
+CLASSIFY_SCRIPT = BASE_DIR / "cluster_2tier.py"
+SETTINGS_FILE = BASE_DIR / "crustel_launcher_settings.json"
 
-DEFAULT_IMG_DIR = Path(r"D:\Pictures\VRChat")
-DEFAULT_DB_PATH = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
-DEFAULT_PICK_OUT_DIR = Path(r"D:\Pictures\VRChat_similar_picked")
-DEFAULT_OUT_DIR = Path(r"D:\Pictures\VRChat_clustered_2tier")
+PICTURES_DIR = _get_windows_pictures_dir()
+DEFAULT_CACHE_DIR = _get_windows_cache_dir()
+
+DEFAULT_IMG_DIR = PICTURES_DIR
+DEFAULT_DB_PATH = DEFAULT_CACHE_DIR / "image_features.npz"
+DEFAULT_PICK_OUT_DIR = DEFAULT_CACHE_DIR / "similar_picked"
+DEFAULT_OUT_DIR = DEFAULT_CACHE_DIR / "clustered_2tier"
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 THUMB_SIZE = 148
@@ -55,7 +75,7 @@ class LauncherSettings:
     def defaults(cls) -> LauncherSettings:
         return cls(
             img_dir=str(DEFAULT_IMG_DIR),
-            cache_dir=str(DEFAULT_DB_PATH.parent),
+            cache_dir=str(DEFAULT_CACHE_DIR),
             db_name=DEFAULT_DB_PATH.name,
             pick_out_name=DEFAULT_PICK_OUT_DIR.name,
             out_name=DEFAULT_OUT_DIR.name,
@@ -88,7 +108,7 @@ class LauncherSettings:
 
     def cache_path(self) -> Path:
         raw = self.cache_dir.strip()
-        return Path(raw) if raw else DEFAULT_DB_PATH.parent
+        return Path(raw) if raw else DEFAULT_CACHE_DIR
 
     def db_path(self) -> str:
         name = normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name)
