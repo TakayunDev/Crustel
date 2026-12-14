@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -143,24 +144,52 @@ def estimate_progress_from_line(
 ) -> float:
     pct_match = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", line)
     if pct_match:
-        return min(98.0, float(pct_match.group(1)))
+        return min(99.0, max(0.0, float(pct_match.group(1))))
 
     frac_match = re.search(r"\b(\d+)\s*/\s*(\d+)\b", line)
     if frac_match:
         cur = int(frac_match.group(1))
         total = int(frac_match.group(2))
         if total > 0:
-            return min(98.0, (cur / total) * 100.0)
+            return min(99.0, max(0.0, (cur / total) * 100.0))
 
-    stepped = 92.0 * (1.0 - (0.88 ** max(1, step_count)))
-    return max(current_progress, stepped)
+    low = line.lower()
+    if any(k in low for k in ("loading", "load", "モデル", "タグ", "download", "hub")):
+        return max(current_progress, 5.0)
+    if any(k in low for k in ("done", "complete", "finished", "完了")):
+        return 100.0
+
+    # 進捗表記がない行では無理に jump させず、現在値を維持する
+    return current_progress 
 
 
 def _build_child_env() -> dict[str, str]:
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
     return env
+
+
+def _drain_stream_lines(
+    stream,
+    on_line_callback: Callable[[str], None],
+    collected: list[str],
+) -> None:
+    if stream is None:
+        return
+    try:
+        for raw_line in stream:
+            s = raw_line.replace("\r", "").strip()
+            if not s:
+                continue
+            collected.append(s)
+            on_line_callback(s)
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
 
 
 def run_similar_search_process(
@@ -189,6 +218,7 @@ def run_similar_search_process(
         text=True,
         encoding="utf-8",
         errors="replace",
+        bufsize=1,
         env=_build_child_env(),
         creationflags=_CREATE_NO_WINDOW,
     )
@@ -217,30 +247,57 @@ def run_similar_search_process(
         return p
 
     parsed: list[tuple[str, Path]] = []
+    stderr_lines: list[str] = []
     step_count = 0
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        s = line.replace("\r", "").strip()
-        if not s:
-            continue
-        step_count += 1
-        on_line(s, step_count, len(parsed))
+    lock = threading.Lock()
+
+    def handle_stdout_line(s: str) -> None:
+        nonlocal step_count
+        with lock:
+            step_count += 1
+            cur_step = step_count
+            cur_parsed_count = len(parsed)
 
         lower = s.lower()
-        if not any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".webp")):
-            continue
+        if any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".webp")):
+            raw_path = s.split("]: ", 1)[1].strip() if "]: " in s else s
+            for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                pos = raw_path.lower().find(ext)
+                if pos != -1:
+                    candidate = raw_path[: pos + len(ext)]
+                    resolved = resolve_candidate(candidate)
+                    with lock:
+                        parsed.append((s, resolved))
+                        cur_parsed_count = len(parsed)
+                    break
 
-        raw_path = s.split("]: ", 1)[1].strip() if "]: " in s else s
-        for ext in (".png", ".jpg", ".jpeg", ".webp"):
-            pos = raw_path.lower().find(ext)
-            if pos != -1:
-                candidate = raw_path[: pos + len(ext)]
-                parsed.append((s, resolve_candidate(candidate)))
-                break
+        on_line(s, cur_step, cur_parsed_count)
 
-    stderr_out = proc.stderr.read() if proc.stderr is not None else ""
+    def handle_stderr_line(s: str) -> None:
+        nonlocal step_count
+        with lock:
+            step_count += 1
+            cur_step = step_count
+            cur_parsed_count = len(parsed)
+        on_line(s, cur_step, cur_parsed_count)
+
+    t_out = threading.Thread(
+        target=_drain_stream_lines,
+        args=(proc.stdout, handle_stdout_line, []),
+        daemon=True,
+    )
+    t_err = threading.Thread(
+        target=_drain_stream_lines,
+        args=(proc.stderr, handle_stderr_line, stderr_lines),
+        daemon=True,
+    )
+    t_out.start()
+    t_err.start()
+
     returncode = proc.wait()
-    return parsed, returncode, stderr_out
+    t_out.join(timeout=2.0)
+    t_err.join(timeout=2.0)
+    return parsed, returncode, "\n".join(stderr_lines)
 
 
 def run_classify_process(
@@ -270,24 +327,40 @@ def run_classify_process(
         text=True,
         encoding="utf-8",
         errors="replace",
+        bufsize=1,
         env=_build_child_env(),
         creationflags=_CREATE_NO_WINDOW,
     )
 
     stdout_lines: list[str] = []
+    stderr_lines: list[str] = []
     step_count = 0
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        s = line.replace("\r", "").strip()
-        if not s:
-            continue
-        stdout_lines.append(s)
-        step_count += 1
-        on_line(s, step_count)
+    lock = threading.Lock()
 
-    stderr_out = proc.stderr.read() if proc.stderr is not None else ""
+    def emit_line(s: str) -> None:
+        nonlocal step_count
+        with lock:
+            step_count += 1
+            cur_step = step_count
+        on_line(s, cur_step)
+
+    t_out = threading.Thread(
+        target=_drain_stream_lines,
+        args=(proc.stdout, emit_line, stdout_lines),
+        daemon=True,
+    )
+    t_err = threading.Thread(
+        target=_drain_stream_lines,
+        args=(proc.stderr, emit_line, stderr_lines),
+        daemon=True,
+    )
+    t_out.start()
+    t_err.start()
+
     returncode = proc.wait()
-    return returncode, "\n".join(stdout_lines), stderr_out
+    t_out.join(timeout=2.0)
+    t_err.join(timeout=2.0)
+    return returncode, "\n".join(stdout_lines), "\n".join(stderr_lines)
 
 
 def collect_two_tier_tree(

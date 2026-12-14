@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import ctypes
+import os
+import shlex
 import shutil
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tkinter as tk
@@ -29,52 +32,251 @@ from config_manager import (
     FRAME_CHUNK_SIZE,
     IMAGE_EXTS,
     LAZY_ROW_BUFFER,
+    SIMILAR_SCRIPT,
     THUMB_SIZE,
     THUMB_WORKERS,
     TILE_PAD,
     VK_XBUTTON1,
     VK_XBUTTON2,
     LauncherSettings,
-    SIMILAR_SCRIPT,
 )
 from i18n_manager import t
 
 
 class ProgressMixin:
-    """実行中のみ表示するプログレスバー制御の共通ミックスイン。"""
+    """実行中のみ表示するプログレスバー・コマンド実行状況・ログ制御の共通ミックスイン。"""
+
+    _MODEL_LOAD_KEYWORDS = (
+        "モデル",
+        "タグ",
+        "ロード",
+        "読込",
+        "load",
+        "loading",
+        "download",
+        "fetch",
+        "hub",
+    )
+    _DOWNLOAD_KEYWORDS = ("download", "fetch", "hub", "ダウンロード", "取得")
+    _MAX_LOG_LINES = 120
+
+    @staticmethod
+    def _format_mmss(seconds: float) -> str:
+        total_sec = max(0, int(round(seconds)))
+        hours, rem = divmod(total_sec, 3600)
+        minutes, secs = divmod(rem, 60)
+        if hours > 0:
+            return f"{hours}:{minutes:02d}:{secs:02d}"
+        return f"{minutes:02d}:{secs:02d}"
+
+    def _format_eta(self, seconds: float) -> str:
+        return f"ETA {self._format_mmss(seconds)}"
+
+    def _reset_eta_timer(self) -> None:
+        self._progress_start_time: float | None = None
+        self._phase_start_time: float | None = None
+        self._in_model_load_phase: bool = False
+        self._last_eta_text: str = ""
 
     def _init_progress_ui(self, parent: tk.Misc, before_widget: tk.Misc) -> None:
         self._progress_value: float = 0.0
         self._progress_before = before_widget
-        self.prog_row = ttk.Frame(parent)
+        self._reset_eta_timer()
+
+        self.prog_container = ttk.Frame(parent)
+
+        self.command_status_var = tk.StringVar(value="")
+        self.command_status_label = ttk.Label(
+            self.prog_container,
+            textvariable=self.command_status_var,
+            style="Muted.TLabel",
+            anchor=tk.W,
+        )
+        self.command_status_label.pack(fill=tk.X, pady=(0, 2))
+
+        self.prog_row = ttk.Frame(self.prog_container)
+        self.prog_row.pack(fill=tk.X)
+
         self.progress = ttk.Progressbar(
             self.prog_row, mode="determinate", maximum=100, value=0
         )
         self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
         self.progress_label_var = tk.StringVar(value="0%")
         ttk.Label(
             self.prog_row,
             textvariable=self.progress_label_var,
             style="Muted.TLabel",
-            width=16,
+            width=32,
             anchor=tk.E,
         ).pack(side=tk.LEFT, padx=(6, 0))
 
+        log_frame = ttk.Frame(self.prog_container)
+        log_frame.pack(fill=tk.X, pady=(3, 0))
+
+        self.command_log_text = tk.Text(
+            log_frame,
+            height=4,
+            wrap=tk.NONE,
+            font=("Consolas", 8),
+            relief=tk.FLAT,
+            borderwidth=1,
+            highlightthickness=0,
+            state=tk.DISABLED,
+            cursor="arrow",
+        )
+        self.command_log_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        log_scroll = ttk.Scrollbar(
+            log_frame, orient=tk.VERTICAL, command=self.command_log_text.yview
+        )
+        self.command_log_text.configure(yscrollcommand=log_scroll.set)
+        log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self._apply_command_log_theme()
+
+    def _apply_command_log_theme(self) -> None:
+        if not hasattr(self, "command_log_text"):
+            return
+        is_light = getattr(self, "_theme_mode", "dark") == "light"
+        bg = "#f8fafc" if is_light else "#12151a"
+        fg = "#1e293b" if is_light else "#cbd5e1"
+        bd = "#cbd5e1" if is_light else "#262b34"
+        self.command_log_text.configure(
+            bg=bg,
+            fg=fg,
+            insertbackground=fg,
+            highlightbackground=bd,
+        )
+
+    def _clear_command_log(self) -> None:
+        if not hasattr(self, "command_log_text"):
+            return
+        self.command_log_text.configure(state=tk.NORMAL)
+        self.command_log_text.delete("1.0", tk.END)
+        self.command_log_text.configure(state=tk.DISABLED)
+
+    def _append_command_log(self, line: str) -> None:
+        """コマンド実行中のログ行を画面に表示する。"""
+        if not hasattr(self, "command_log_text"):
+            return
+        text = str(line or "").rstrip("\r\n")
+        if not text:
+            return
+        self.command_log_text.configure(state=tk.NORMAL)
+        if self.command_log_text.index("end-1c") != "1.0":
+            self.command_log_text.insert(tk.END, "\n" + text)
+        else:
+            self.command_log_text.insert(tk.END, text)
+
+        line_count = int(self.command_log_text.index("end-1c").split(".")[0])
+        if line_count > self._MAX_LOG_LINES:
+            remove_until = f"{line_count - self._MAX_LOG_LINES + 1}.0"
+            self.command_log_text.delete("1.0", remove_until)
+
+        self.command_log_text.see(tk.END)
+        self.command_log_text.configure(state=tk.DISABLED)
+
     def _set_progress_visible(self, visible: bool) -> None:
         if visible:
-            if not self.prog_row.winfo_ismapped():
-                self.prog_row.pack(
+            self._reset_eta_timer()
+            self._clear_command_log()
+            self._apply_command_log_theme()
+            if not self.prog_container.winfo_ismapped():
+                self.prog_container.pack(
                     fill=tk.X, pady=(0, 4), before=self._progress_before
                 )
-        elif self.prog_row.winfo_ismapped():
-            self.prog_row.pack_forget()
+        else:
+            self._reset_eta_timer()
+            self.command_status_var.set("")
+            self._clear_command_log()
+            if self.prog_container.winfo_ismapped():
+                self.prog_container.pack_forget()
+
+    def _update_command_status(
+        self, command: str | list[str] | tuple[str, ...]
+    ) -> None:
+        """実行中のコマンドや処理内容を画面に表示する。"""
+        if isinstance(command, (list, tuple)):
+            raw_text = " ".join(
+                shlex.quote(str(part)) if " " in str(part) else str(part)
+                for part in command
+            )
+        else:
+            raw_text = str(command or "")
+
+        cleaned = " ".join(raw_text.split())
+        if not cleaned:
+            self.command_status_var.set("")
+            return
+
+        max_len = 140
+        display_text = (
+            cleaned if len(cleaned) <= max_len else cleaned[: max_len - 1] + "…"
+        )
+        self.command_status_var.set(f"実行中: {display_text}")
+
+    @classmethod
+    def _is_model_load_log(cls, detail: str, clamped: float) -> bool:
+        low = detail.lower()
+        has_kw = any(kw in low for kw in cls._MODEL_LOAD_KEYWORDS)
+        if has_kw and clamped < 100.0:
+            return True
+        return clamped <= 1.0
+
+    @classmethod
+    def _estimate_load_duration_from_log(cls, detail: str, elapsed: float) -> float:
+        low = detail.lower()
+        base_sec = 20.0 if any(kw in low for kw in cls._DOWNLOAD_KEYWORDS) else 10.0
+        if elapsed >= base_sec:
+            return elapsed + 4.0
+        return base_sec
 
     def _update_progress(self, value: float, detail: str = "") -> None:
         clamped = max(0.0, min(100.0, value))
+        now = time.monotonic()
+        detail_clean = detail.strip()
+
+        if self._progress_start_time is None:
+            self._progress_start_time = now
+            self._phase_start_time = now
+
+        is_load = self._is_model_load_log(detail_clean, clamped)
+        if is_load != self._in_model_load_phase:
+            self._in_model_load_phase = is_load
+            self._phase_start_time = now
+            self._last_eta_text = ""
+
+        phase_elapsed = max(0.0, now - (self._phase_start_time or now))
+        total_elapsed = max(0.0, now - self._progress_start_time)
+
+        status_text = ""
+        if clamped >= 100.0:
+            status_text = "ETA 00:00"
+        elif is_load:
+            est_load = self._estimate_load_duration_from_log(
+                detail_clean, phase_elapsed
+            )
+            rem_load = max(0.0, est_load - phase_elapsed)
+            status_text = self._format_eta(rem_load)
+        else:
+            if clamped > 1.0 and total_elapsed >= 0.5:
+                remaining = total_elapsed * (100.0 - clamped) / clamped
+                self._last_eta_text = self._format_eta(remaining)
+            status_text = (
+                self._last_eta_text or f"経過 {self._format_mmss(total_elapsed)}"
+            )
+
         self._progress_value = clamped
         self.progress.configure(mode="determinate", maximum=100, value=clamped)
         pct_text = f"{int(round(clamped))}%"
-        self.progress_label_var.set(f"{pct_text} {detail}".strip())
+        parts = [pct_text]
+        if detail_clean:
+            parts.append(detail_clean)
+        if status_text:
+            parts.append(status_text)
+        self.progress_label_var.set(" · ".join(parts))
+        if detail_clean:
+            self._append_command_log(f"[{pct_text}] {detail_clean}")
 
 
 class ThemedTileCanvasMixin:
@@ -461,9 +663,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             side=tk.LEFT
         )
 
-        self.mode_btn = ttk.Button(
-            top_bar, text="", command=self.toggle_view_mode
-        )
+        self.mode_btn = ttk.Button(top_bar, text="", command=self.toggle_view_mode)
         self.mode_btn.pack(side=tk.RIGHT)
 
         if self.on_pick_similar is not None:
@@ -497,6 +697,8 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self.canvas.configure(yscrollcommand=self.v_scroll.set)
 
         self.canvas.bind("<Button-1>", self._on_canvas_click)
+        self.canvas.bind("<Button-3>", self._on_canvas_right_click)
+        self.canvas.bind("<Button-2>", self._on_canvas_right_click)
         self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
         self.canvas.bind("<MouseWheel>", self._on_mousewheel)
         self.canvas.bind("<Left>", lambda _e: self._on_arrow_key(-1))
@@ -510,11 +712,6 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 pass
 
         self._refresh_breadcrumb()
-
-        self.canvas.bind("<Button-1>", self._on_canvas_click)
-        self.canvas.bind("<Button-3>", self._on_canvas_right_click)
-        self.canvas.bind("<Button-2>", self._on_canvas_right_click)
-        self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
 
     def _build_breadcrumb_nodes(self) -> list[tuple[str, object | None]]:
         nodes: list[tuple[str, object | None]] = []
@@ -2358,6 +2555,8 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         dry_run = self.dry_run_var.get()
 
         def handle_line(s: str, step_count: int) -> None:
+            print(s, flush=True)
+            self._append_command_log(s)
             pct = estimate_progress_from_line(s, step_count, self._progress_value)
             short_msg = s if len(s) <= 45 else s[:42] + "..."
             self.after(

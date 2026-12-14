@@ -1,0 +1,8 @@
+{
+  "img_dir": "D:/Pictures/VRChat",
+  "cache_dir": "D:/Pictures/Crustel/Cache",
+  "db_name": "image_features.npz",
+  "pick_out_name": "similar_picked",
+  "out_name": "clustered_2tier",
+  "lang": "ja"
+}

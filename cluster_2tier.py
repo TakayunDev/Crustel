@@ -1035,63 +1035,37 @@ def main(
 
             if not dry_run:
                 save_cache(cache_file, files, probs_fp16, tag_names)
-                print(f"差分を反映してキャッシュを更新しました (計 {len(files)} 枚): {cache_file}")
     else:
-        files, probs_fp16, tag_names = extract_wd_features(current_files, device)
-        if len(files) == 0:
+        valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device)
+        if not valid_files:
             print("有効な画像ファイルが見つかりませんでした。")
             return
+        order = sorted(range(len(valid_files)), key=lambda i: str(valid_files[i]))
+        files = [valid_files[i] for i in order]
+        probs_fp16 = probs_fp16[order]
+
         if use_cache and not dry_run:
             save_cache(cache_file, files, probs_fp16, tag_names)
-            print(f"特徴量キャッシュを保存しました: {cache_file}")
 
-    probs_np = probs_fp16.astype(np.float32)
     tag_to_idx = {name: i for i, name in enumerate(tag_names)}
+    probs_f32 = probs_fp16.astype(np.float32)
 
-    # --- 第1階層：人物あり／それ以外で振り分け ---
-    print("第1階層: 被写体カテゴリ（人物あり／それ以外）で分類中...")
-    subject_groups: dict[str, list[int]] = {}
-    for idx, row in enumerate(probs_np):
-        subj = classify_subject(row, tag_to_idx)
-        subject_groups.setdefault(subj, []).append(idx)
+    print(f"階層振り分けを開始します（対象: {len(files)} 枚）", flush=True)
+    with tqdm(total=len(files), desc="階層振り分け", unit="枚") as pbar:
+        for idx, src_path in enumerate(files):
+            row = probs_f32[idx]
+            top_label = classify_subject(row, tag_to_idx)
+            sub_label = classify_event_or_clothing(row, tag_to_idx)
+            dst_dir = out_dir / top_label / sub_label
+            dst_path = dst_dir / src_path.name
 
-    # --- 第2階層：各グループ内で季節イベント・複合衣装別に個別振り分け ---
-    print("第2階層: 季節イベント＋複合衣装カテゴリ別に個別振り分け中...")
-    if not dry_run and out_dir.exists():
-        shutil.rmtree(out_dir)
+            if not dry_run:
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                link_or_copy(src_path, dst_path)
 
-    total_linked = 0
-    for subj_name in sorted(subject_groups.keys()):
-        idx_list = subject_groups[subj_name]
-        subj_dir = out_dir / subj_name
+            pbar.update(1)
 
-        sub_buckets: dict[str, list[int]] = {}
-        for idx in idx_list:
-            label = classify_event_or_clothing(probs_np[idx], tag_to_idx)
-            sub_buckets.setdefault(label, []).append(idx)
-
-        sorted_buckets = sorted(
-            sub_buckets.items(), key=lambda item: len(item[1]), reverse=True
-        )
-        for rank, (label, b_indices) in enumerate(sorted_buckets):
-            target_dir = subj_dir / f"cat_{rank:02d}_{label}"
-            if dry_run:
-                print(f"[DRY-RUN] {target_dir}: {len(b_indices)}枚")
-                total_linked += len(b_indices)
-                continue
-
-            target_dir.mkdir(parents=True, exist_ok=True)
-            for idx in b_indices:
-                src_file = files[idx]
-                dest = target_dir / src_file.name
-                if dest.exists():
-                    dest = target_dir / f"{src_file.parent.name}_{src_file.name}"
-                link_or_copy(src_file, dest)
-                total_linked += 1
-
-    print(
-        f"完了: {total_linked}枚を「人物有無 → 季節イベント／複合衣装」の2階層で分類しました -> {out_dir}"
-    )
+    print("階層振り分けが完了しました。", flush=True)
 
 
 if __name__ == "__main__":
