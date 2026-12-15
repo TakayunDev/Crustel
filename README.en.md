@@ -17,33 +17,30 @@ Categorization uses the pretrained WD-ViT Tagger v3 to predict tags and scores, 
 ## Requirements
 
 - 64-bit Windows
-- 64-bit Python 3.11 or later with Tkinter
-- `Pillow` and `numpy` for the app
-- For similar search and categorization: `torch`, `timm`, `huggingface_hub`, `pandas`, and `tqdm`
+- The packaged app includes Python and the inference libraries. Models are downloaded when first needed.
+- Running from source requires 64-bit Python 3.11 or later with Tkinter.
 
 ## Install and run
 
 Run these commands from the project folder, using the same Python installation for package installation and app startup:
 
 ```powershell
-python -m pip install --upgrade Pillow numpy
+python -m pip install --upgrade Pillow numpy pandas timm torchvision huggingface_hub tqdm
+# Choose Windows and CPU or CUDA on the official PyTorch selector and run its command
 python crustel_launcher_gui.py
 ```
 
-To use similar search or categorization, install PyTorch using the [official Windows installer selector](https://pytorch.org/get-started/locally/) for your CPU or CUDA setup, then install the remaining packages:
-
-```powershell
-python -m pip install --upgrade timm huggingface_hub pandas tqdm
-```
+When running from source, PyTorch is required for similar search and categorization. Choose Windows and CPU or CUDA on the [official PyTorch installer selector](https://pytorch.org/get-started/locally/).
 
 Keep the project files and folders in their original layout. On first launch, set the image folder and feature database location in Settings.
 
 ## Build the executable
 
-Install the build dependencies, then run `make` from the project root:
+Install the build dependencies and PyTorch into the same Python environment, then run `make` from the project root. Choose Windows and CPU or CUDA on the [official PyTorch installer selector](https://pytorch.org/get-started/locally/) and use its command. The build bundles the installed PyTorch and inference libraries.
 
 ```powershell
 python -m pip install -r requirements-build.txt
+# Run the command from the official PyTorch selector
 make
 ```
 

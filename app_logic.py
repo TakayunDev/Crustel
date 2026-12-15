@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import re
 import signal
-import shutil
 import subprocess
 import sys
 import threading
@@ -12,7 +11,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw
 
-from config_manager import CLASSIFY_SCRIPT, IMAGE_EXTS, SIMILAR_SCRIPT
+from config_manager import IMAGE_EXTS
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 _PROCESS_GROUP_FLAGS = (
@@ -78,46 +77,12 @@ def stop_child_processes() -> None:
         _terminate_process_tree(proc)
 
 
-def _get_python_executable() -> str:
-    """Describe the purpose of this function."""
-    if not getattr(sys, "frozen", False):
-        return sys.executable
-
-    exe_path = Path(sys.executable).resolve()
-    candidates: list[Path] = []
-
-    pyenv_root = os.environ.get("PYENV_ROOT") or os.environ.get("PYENV")
-    if pyenv_root:
-        versions_dir = Path(pyenv_root) / "pyenv-win" / "versions"
-        if not versions_dir.exists():
-            versions_dir = Path(pyenv_root) / "versions"
-        if versions_dir.exists():
-            for v_dir in sorted(versions_dir.iterdir(), reverse=True):
-                p_exe = v_dir / "python.exe"
-                if p_exe.exists():
-                    candidates.append(p_exe)
-
-    user_profile = os.environ.get("USERPROFILE")
-    if user_profile:
-        default_pyenv = Path(user_profile) / ".pyenv" / "pyenv-win" / "versions"
-        if default_pyenv.exists():
-            for v_dir in sorted(default_pyenv.iterdir(), reverse=True):
-                p_exe = v_dir / "python.exe"
-                if p_exe.exists():
-                    candidates.append(p_exe)
-
-    for cmd_name in ("python.exe", "python3.exe", "python"):
-        found = shutil.which(cmd_name)
-        if found:
-            fp = Path(found).resolve()
-            if fp != exe_path:
-                candidates.append(fp)
-
-    for cand in candidates:
-        if cand.exists() and cand.resolve() != exe_path:
-            return str(cand)
-
-    return sys.executable
+def _get_worker_command(worker_module: str, *args: str) -> list[str]:
+    """Build a command for the bundled executable or source-tree worker."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--worker", worker_module, *args]
+    worker_script = Path(__file__).resolve().with_name("crustel_worker.py")
+    return [sys.executable, str(worker_script), worker_module, *args]
 
 
 def get_tile_colors(theme_mode: str) -> dict[str, object]:
@@ -274,9 +239,8 @@ def run_similar_search_process(
     on_line: Callable[[str, int, int], None],
 ) -> tuple[list[tuple[str, Path]], int, str]:
     """Describe the purpose of this function."""
-    cmd = [
-        _get_python_executable(),
-        str(SIMILAR_SCRIPT),
+    cmd = _get_worker_command(
+        "find_similar_images",
         query,
         "--db",
         db_path,
@@ -284,7 +248,7 @@ def run_similar_search_process(
         alpha,
         "--top",
         top,
-    ]
+    )
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -389,14 +353,13 @@ def run_classify_process(
     on_line: Callable[[str, int], None],
 ) -> tuple[int, str, str]:
     """Describe the purpose of this function."""
-    cmd = [
-        _get_python_executable(),
-        str(CLASSIFY_SCRIPT),
+    cmd = _get_worker_command(
+        "cluster_2tier",
         "--input",
         str(img_dir),
         "--db",
         db_path,
-    ]
+    )
     if dry_run:
         cmd.append("--dry-run")
 

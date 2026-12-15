@@ -372,5 +372,10 @@ class SingleWindowLauncher(tk.Tk):
 
 
 if __name__ == "__main__":
-    app = SingleWindowLauncher()
-    app.mainloop()
+    if len(sys.argv) > 1 and sys.argv[1] == "--worker":
+        from crustel_worker import main as run_worker
+
+        run_worker(sys.argv[2:])
+    else:
+        app = SingleWindowLauncher()
+        app.mainloop()

@@ -19,11 +19,32 @@ except (OSError, subprocess.SubprocessError):
 build_commit_file = Path(tempfile.gettempdir()) / 'crustel_build_commit.txt'
 build_commit_file.write_text(build_commit, encoding='utf-8')
 
-datas = [('locales', 'locales'), ('assets', 'assets'), ('LICENSE', '.'), ('app_version.json', '.'), (str(build_commit_file), '.'), ('cluster_2tier.py', '.'), ('find_similar_images.py', '.')]
+datas = [('locales', 'locales'), ('assets', 'assets'), ('LICENSE', '.'), ('app_version.json', '.'), (str(build_commit_file), '.')]
 binaries = []
-hiddenimports = ['config_manager', 'app_logic', 'i18n_manager', 'theme_manager', 'ui_panes']
-tmp_ret = collect_all('PIL')
-datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+hiddenimports = [
+    'config_manager',
+    'app_logic',
+    'i18n_manager',
+    'theme_manager',
+    'ui_panes',
+    'crustel_worker',
+    'cluster_2tier',
+    'find_similar_images',
+]
+for package in (
+    'PIL',
+    'numpy',
+    'pandas',
+    'timm',
+    'huggingface_hub',
+    'tqdm',
+    'torch',
+    'torchvision',
+):
+    package_datas, package_binaries, package_hiddenimports = collect_all(package)
+    datas += package_datas
+    binaries += package_binaries
+    hiddenimports += package_hiddenimports
 
 
 a = Analysis(

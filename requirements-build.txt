@@ -1,2 +1,8 @@
 PyInstaller>=6.0
 Pillow>=9.1
+numpy
+pandas
+timm
+torchvision
+huggingface_hub
+tqdm

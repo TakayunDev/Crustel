@@ -17,33 +17,30 @@ Crustel は、画像の閲覧、類似画像の検索、画像の自動分類を
 ## 動作環境
 
 - 64-bit Windows
-- 64-bit Python 3.11 以降（Tkinter を含むもの）
-- アプリの起動に必要: `Pillow`, `numpy`
-- 類似検索・カテゴリ分けに必要: `torch`, `timm`, `huggingface_hub`, `pandas`, `tqdm`
+- exe版はPythonと推論用ライブラリを同梱しています。モデルは初回利用時にダウンロードします。
+- ソースから起動する場合は、64-bit Python 3.11 以降（Tkinter を含むもの）が必要です。
 
 ## インストールと起動
 
 プロジェクトのフォルダーでコマンドを実行してください。パッケージのインストールと起動には、同じPython環境を使います。
 
 ```powershell
-python -m pip install --upgrade Pillow numpy
+python -m pip install --upgrade Pillow numpy pandas timm torchvision huggingface_hub tqdm
+# PyTorch公式ページでWindowsとCPUまたはCUDAを選び、表示されたコマンドを実行
 python crustel_launcher_gui.py
 ```
 
-類似検索やカテゴリ分けを使う場合は、[PyTorch公式のインストーラー選択ページ](https://pytorch.org/get-started/locally/)でWindowsとCPUまたはCUDA環境を選び、表示されたコマンドでPyTorchをインストールしてください。その後、残りのパッケージを追加します。
-
-```powershell
-python -m pip install --upgrade timm huggingface_hub pandas tqdm
-```
+ソースから起動する場合は、類似検索・カテゴリ分けにPyTorchが必要です。[PyTorch公式のインストーラー選択ページ](https://pytorch.org/get-started/locally/)でWindowsとCPUまたはCUDA環境を選んでください。
 
 プロジェクトのフォルダー構成を保ったまま、ルートフォルダーから起動してください。初回起動後、設定で画像フォルダーと特徴量DBの保存先を指定します。
 
 ## exeのビルド
 
-ビルド用パッケージをインストールしてから、プロジェクトのルートフォルダーで`make`を実行してください。
+ビルド用パッケージをインストールし、同じPython環境にPyTorchを追加してから、プロジェクトのルートフォルダーで`make`を実行してください。PyTorchは[公式のインストーラー選択ページ](https://pytorch.org/get-started/locally/)でWindowsとCPUまたはCUDAを選び、表示されたコマンドを使います。ビルドした配布物には、その環境のPyTorchと推論用ライブラリが含まれます。
 
 ```powershell
 python -m pip install -r requirements-build.txt
+# PyTorch公式ページで選んだコマンドを実行
 make
 ```
 
