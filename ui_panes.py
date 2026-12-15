@@ -2224,6 +2224,9 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             self._reset_grid()
 
         if returncode == 0:
+            self._update_progress(
+                100.0, t("picker.done_count", count=len(parsed))
+            )
             self.status_var.set(t("picker.done_count", count=len(parsed)))
         else:
             self.status_var.set(t("picker.exit_code", code=returncode))
