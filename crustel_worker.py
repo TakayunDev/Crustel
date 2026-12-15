@@ -6,7 +6,7 @@ import sys
 
 
 def _restore_redirected_stdio() -> None:
-    """Restore piped standard streams in PyInstaller's windowed executable."""
+    """Use the launcher's UTF-8 pipe encoding even for existing Windows streams."""
     if sys.platform != "win32":
         return
 
@@ -18,7 +18,10 @@ def _restore_redirected_stdio() -> None:
     kernel32.GetStdHandle.argtypes = [ctypes.c_long]
     kernel32.GetStdHandle.restype = ctypes.c_void_p
     for stream_name, handle_id in (("stdout", -11), ("stderr", -12)):
-        if getattr(sys, stream_name) is not None:
+        stream = getattr(sys, stream_name)
+        if stream is not None:
+            # Bundled Python can ignore PYTHONIOENCODING and use the ANSI code page.
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
             continue
         handle = kernel32.GetStdHandle(handle_id)
         if not handle or handle == ctypes.c_void_p(-1).value:
