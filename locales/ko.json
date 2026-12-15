@@ -1,5 +1,11 @@
 {
   "app.title": "Crustel",
+  "menu.file": "파일",
+  "menu.help": "도움말",
+  "menu.about": "Crustel 정보",
+  "about.title": "Crustel 정보",
+  "about.version_commit": "버전: {version}    커밋: {commit}",
+  "about.license_label": "라이선스: Apache License 2.0",
   "common.reload": "새로 고침",
   "common.reload_images": "이미지 다시 불러오기",
   "common.settings": "설정",

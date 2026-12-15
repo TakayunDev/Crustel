@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import subprocess
 import sys
 import tkinter as tk
 from tkinter import ttk
@@ -8,7 +10,7 @@ from tkinter import ttk
 from app_logic import stop_child_processes
 from config_manager import LauncherSettings, load_settings, save_settings
 from i18n_manager import get_language, set_language, t
-from theme_manager import ThemeWatcher, apply_ttk_theme
+from theme_manager import ThemeWatcher, apply_ttk_theme, get_theme_palette
 from ui_panes import ClassifierPane, PickerPane, SettingsDialog, ViewerPane
 
 LANGUAGE_NAMES = {
@@ -20,12 +22,46 @@ LANGUAGE_NAMES = {
     "de": "Deutsch",
     "fr": "Français",
 }
-
-
 def _resource_path(relative_path: str) -> Path:
     """Resolve a bundled resource path in source and PyInstaller builds."""
     bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return bundle_dir / relative_path
+
+
+def _load_app_version() -> str:
+    """Read the displayed application version from its JSON config file."""
+    try:
+        version_data = json.loads(
+            _resource_path("app_version.json").read_text(encoding="utf-8")
+        )
+        version = version_data.get("version")
+        return version if isinstance(version, str) and version else "v0.0.0"
+    except (OSError, json.JSONDecodeError):
+        return "v0.0.0"
+
+
+APP_VERSION = _load_app_version()
+
+
+def _get_commit_id() -> str:
+    """Return the build's short Git commit ID when available."""
+    if getattr(sys, "frozen", False):
+        try:
+            return _resource_path("build_commit.txt").read_text(
+                encoding="utf-8"
+            ).strip() or "unknown"
+        except OSError:
+            return "unknown"
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short=7", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
 
 
 class SingleWindowLauncher(tk.Tk):
@@ -46,6 +82,8 @@ class SingleWindowLauncher(tk.Tk):
         self._theme_watcher = ThemeWatcher(self, on_change=self._on_os_theme_changed)
         self._theme_watcher.start(initial_apply=True)
 
+        self._about_dialog: tk.Toplevel | None = None
+        self._build_menu()
         self._build_top_settings()
         self._build_main_layout()
         self._on_os_theme_changed(self._active_theme_mode)
@@ -79,21 +117,6 @@ class SingleWindowLauncher(tk.Tk):
         bar = ttk.Frame(self, style="TopBar.TFrame", padding=(12, 8, 12, 4))
         bar.pack(fill=tk.X)
 
-        self.settings_btn = ttk.Button(
-            bar,
-            text="",
-            style="Accent.TButton",
-            command=self._open_settings_dialog,
-        )
-        self.settings_btn.pack(side=tk.LEFT)
-
-        self.reload_images_btn = ttk.Button(
-            bar,
-            text="",
-            command=lambda: self.viewer_pane.reload(None),
-        )
-        self.reload_images_btn.pack(side=tk.LEFT, padx=(8, 14))
-
         lang_box = ttk.Frame(bar, style="TopBar.TFrame")
         lang_box.pack(side=tk.RIGHT)
         self.lang_lbl = ttk.Label(lang_box, text="", style="TopBar.TLabel")
@@ -118,6 +141,107 @@ class SingleWindowLauncher(tk.Tk):
 
         self._refresh_top_bar_texts()
 
+    def _build_menu(self) -> None:
+        """Create the File and Help menus."""
+        self.menu_bar = tk.Menu(self)
+        self.file_menu = tk.Menu(self.menu_bar, tearoff=0)
+        self.file_menu.add_command(
+            label=t("common.reload_images"),
+            command=lambda: self.viewer_pane.reload(None),
+        )
+        self.file_menu.add_separator()
+        self.file_menu.add_command(
+            label=t("common.settings"), command=self._open_settings_dialog
+        )
+        self.menu_bar.add_cascade(menu=self.file_menu, label=t("menu.file"))
+
+        self.help_menu = tk.Menu(self.menu_bar, tearoff=0)
+        self.menu_bar.add_cascade(menu=self.help_menu, label=t("menu.help"))
+        self.help_menu.add_command(
+            label=t("menu.about"), command=self._show_about_dialog
+        )
+        self.configure(menu=self.menu_bar)
+
+    def _refresh_menu_texts(self) -> None:
+        """Update menu labels after the display language changes."""
+        self.menu_bar.entryconfigure(0, label=t("menu.file"))
+        self.menu_bar.entryconfigure(1, label=t("menu.help"))
+        self.file_menu.entryconfigure(0, label=t("common.reload_images"))
+        self.file_menu.entryconfigure(2, label=t("common.settings"))
+        self.help_menu.entryconfigure(0, label=t("menu.about"))
+
+    def _show_about_dialog(self) -> None:
+        """Show Crustel details and the complete Apache 2.0 license."""
+        if self._about_dialog is not None:
+            try:
+                if self._about_dialog.winfo_exists():
+                    self._about_dialog.lift()
+                    self._about_dialog.focus_force()
+                    return
+            except tk.TclError:
+                self._about_dialog = None
+
+        dialog = tk.Toplevel(self)
+        self._about_dialog = dialog
+        dialog.title(t("about.title"))
+        dialog.geometry("760x620")
+        dialog.minsize(620, 460)
+        dialog.transient(self)
+
+        palette = get_theme_palette(self._active_theme_mode)
+        dialog.configure(bg=palette["bg_card"])
+        content = ttk.Frame(dialog, padding=14)
+        content.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            content,
+            text="Crustel",
+            font=("Yu Gothic UI", 14, "bold"),
+        ).pack(anchor=tk.W)
+        ttk.Label(
+            content,
+            text=t(
+                "about.version_commit",
+                version=APP_VERSION,
+                commit=_get_commit_id(),
+            ),
+            style="Muted.TLabel",
+        ).pack(anchor=tk.W, pady=(2, 4))
+        ttk.Label(
+            content,
+            text=t("about.license_label"),
+            style="Muted.TLabel",
+        ).pack(anchor=tk.W, pady=(2, 8))
+
+        license_frame = ttk.Frame(content)
+        license_frame.pack(fill=tk.BOTH, expand=True)
+        license_text = tk.Text(
+            license_frame,
+            wrap=tk.WORD,
+            font=("Consolas", 9),
+            relief=tk.FLAT,
+            borderwidth=0,
+            padx=10,
+            pady=8,
+            bg=palette["bg_input"],
+            fg=palette["fg_main"],
+            insertbackground=palette["fg_main"],
+            selectbackground=palette["accent"],
+            selectforeground="#ffffff",
+        )
+        scrollbar = ttk.Scrollbar(
+            license_frame, orient=tk.VERTICAL, command=license_text.yview
+        )
+        license_text.configure(yscrollcommand=scrollbar.set)
+        license_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        try:
+            license_body = _resource_path("LICENSE").read_text(encoding="utf-8")
+        except OSError as exc:
+            license_body = str(exc)
+        license_text.insert("1.0", license_body)
+        license_text.configure(state=tk.DISABLED)
+
     def _on_lang_selected(self, _event=None) -> None:
         """Describe the purpose of this function."""
         chosen = self.lang_var.get().strip().lower()
@@ -132,6 +256,7 @@ class SingleWindowLauncher(tk.Tk):
 
         self.title(t("app.title"))
         self._refresh_top_bar_texts()
+        self._refresh_menu_texts()
         for pane in (
             getattr(self, "viewer_pane", None),
             getattr(self, "picker_pane", None),
@@ -142,10 +267,6 @@ class SingleWindowLauncher(tk.Tk):
 
     def _refresh_top_bar_texts(self) -> None:
         """Describe the purpose of this function."""
-        if hasattr(self, "settings_btn"):
-            self.settings_btn.config(text=t("common.settings"))
-        if hasattr(self, "reload_images_btn"):
-            self.reload_images_btn.config(text=t("common.reload_images"))
         if hasattr(self, "lang_lbl"):
             self.lang_lbl.config(text=t("top.lang_label"))
         self._refresh_summary()

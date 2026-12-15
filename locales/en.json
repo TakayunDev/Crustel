@@ -1,5 +1,11 @@
 {
   "app.title": "Crustel",
+  "menu.file": "File",
+  "menu.help": "Help",
+  "menu.about": "About Crustel",
+  "about.title": "About Crustel",
+  "about.version_commit": "Version: {version}    Commit: {commit}",
+  "about.license_label": "License: Apache License 2.0",
   "common.reload": "Refresh",
   "common.reload_images": "Reload Images",
   "common.settings": "Settings",

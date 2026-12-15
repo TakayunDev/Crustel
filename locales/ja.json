@@ -1,5 +1,11 @@
 {
   "app.title": "Crustel",
+  "menu.file": "ファイル",
+  "menu.help": "ヘルプ",
+  "menu.about": "Crustelについて",
+  "about.title": "Crustelについて",
+  "about.version_commit": "バージョン: {version}    コミット: {commit}",
+  "about.license_label": "ライセンス: Apache License 2.0",
   "common.reload": "更新",
   "common.reload_images": "画像再読込",
   "common.settings": "設定",

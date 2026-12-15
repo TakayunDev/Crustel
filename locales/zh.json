@@ -1,5 +1,11 @@
 {
   "app.title": "Crustel",
+  "menu.file": "文件",
+  "menu.help": "帮助",
+  "menu.about": "关于 Crustel",
+  "about.title": "关于 Crustel",
+  "about.version_commit": "版本：{version}    提交：{commit}",
+  "about.license_label": "许可证：Apache License 2.0",
   "common.reload": "刷新",
   "common.reload_images": "重新加载图片",
   "common.settings": "设置",
