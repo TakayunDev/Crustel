@@ -1953,6 +1953,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         get_pick_out_dir=None,
         on_open_in_viewer=None,
         on_open_results_in_viewer=None,
+        on_db_missing=None,
     ) -> None:
         """Describe the purpose of this function."""
         super().__init__(parent, text="", padding=6)
@@ -1963,6 +1964,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         )
         self.on_open_in_viewer = on_open_in_viewer
         self.on_open_results_in_viewer = on_open_results_in_viewer
+        self.on_db_missing = on_db_missing
 
         self.result_items: list[tuple[str, Path]] = []
         self.result_paths: list[Path] = []
@@ -2138,6 +2140,20 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             )
             return
 
+        db_path = self.get_db_path()
+        if not Path(db_path).is_file():
+            if self.on_db_missing is None:
+                messagebox.showerror(
+                    t("common.error"),
+                    t("picker.db_missing", path=db_path),
+                )
+                return
+            if messagebox.askokcancel(
+                t("picker.db_missing_title"), t("picker.db_missing_prompt")
+            ):
+                self.on_db_missing(self._start_search)
+            return
+
         self._load_gen += 1
         if self._lazy_timer is not None:
             self.after_cancel(self._lazy_timer)
@@ -2152,7 +2168,6 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.result_items.clear()
         self.result_paths.clear()
 
-        db_path = self.get_db_path()
         alpha = self.alpha_var.get().strip() or "0.65"
         top = self.top_var.get().strip() or "20"
         root_img_dir = Path(self.get_img_dir())
@@ -2641,7 +2656,9 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             self.after_idle(lambda: setattr(self, "_suppress_select", False))
         self._open_tree_item(item_id)
 
-    def _start_classify(self) -> None:
+    def _start_classify(
+        self, on_success=None, *, force_full: bool = False
+    ) -> None:
         """Describe the purpose of this function."""
         if not CLASSIFY_SCRIPT.exists():
             messagebox.showerror(
@@ -2667,7 +2684,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self._tree_paths.clear()
 
         db_path = self.get_db_path()
-        dry_run = self.dry_run_var.get()
+        dry_run = self.dry_run_var.get() and not force_full
 
         def handle_line(s: str, step_count: int) -> None:
             """Describe the purpose of this function."""
@@ -2697,7 +2714,8 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
                 self.after(
                     0,
                     lambda: self._on_done(
-                        Path(db_path), returncode, stdout_text, stderr_out
+                        Path(db_path), returncode, stdout_text, stderr_out,
+                        on_success=on_success,
                     ),
                 )
             except Exception as e:
@@ -2706,7 +2724,12 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_done(
-        self, out_dir: Path, returncode: int, stdout: str, stderr: str
+        self,
+        out_dir: Path,
+        returncode: int,
+        stdout: str,
+        stderr: str,
+        on_success=None,
     ) -> None:
         """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
@@ -2714,12 +2737,24 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         if returncode == 0:
             self.status_var.set(t("common.done"))
             self._populate_tree(out_dir)
+            if on_success is not None:
+                if out_dir.is_file():
+                    on_success()
+                else:
+                    messagebox.showerror(
+                        t("common.error"),
+                        t("picker.db_missing_after_classify", path=out_dir),
+                    )
         else:
             self.status_var.set(t("picker.exit_code", code=returncode))
             if stderr.strip() or stdout.strip():
                 messagebox.showwarning(
                     t("classifier.msg_title"), (stderr or stdout).strip()[-600:]
                 )
+
+    def start_classify_for_similar_search(self, on_success) -> None:
+        """Build the feature database before continuing a similarity search."""
+        self._start_classify(on_success, force_full=True)
 
     def _on_error(self, err_msg: str) -> None:
         """Describe the purpose of this function."""

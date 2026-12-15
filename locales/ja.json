@@ -86,5 +86,9 @@
   "classifier.msg_title": "分類メッセージ",
   "viewer.ctx_find_similar": "この画像で類似検索",
   "viewer.ctx_open_folder": "このフォルダを開く",
-  "picker.ctx_find_similar": "この画像を基準に再検索"
+  "picker.ctx_find_similar": "この画像を基準に再検索",
+  "picker.db_missing_title": "類似ピックアップ",
+  "picker.db_missing_prompt": "画像の特徴量DBがありません。先にカテゴリ分けを実行しますか？完了後、類似ピックアップを続けます。",
+  "picker.db_missing": "特徴量DBが見つかりません: {path}",
+  "picker.db_missing_after_classify": "カテゴリ分け後も特徴量DBが見つかりません: {path}"
 }

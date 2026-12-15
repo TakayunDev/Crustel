@@ -196,6 +196,7 @@ class SingleWindowLauncher(tk.Tk):
             get_pick_out_dir=self.settings.pick_out_path,
             on_open_in_viewer=self.viewer_pane.focus_file,
             on_open_results_in_viewer=self.viewer_pane.show_search_results,
+            on_db_missing=self._prepare_db_for_similar_search,
         )
         v_split.add(self.picker_pane, weight=3)
 
@@ -213,6 +214,10 @@ class SingleWindowLauncher(tk.Tk):
     def _set_similar_query(self, query_text: str) -> None:
         """Describe the purpose of this function."""
         self.picker_pane.set_query_and_search(query_text)
+
+    def _prepare_db_for_similar_search(self, on_success) -> None:
+        """Create the feature database before resuming a similarity search."""
+        self.classifier_pane.start_classify_for_similar_search(on_success)
 
     def _on_close(self) -> None:
         """Describe the purpose of this function."""
