@@ -96,7 +96,8 @@
   "viewer.ctx_open_folder": "Open Folder",
   "picker.ctx_find_similar": "Search Similar from This Image",
   "picker.db_missing_title": "Similarity Search",
-  "picker.db_missing_prompt": "The image feature database has not been created yet. Run classification first? Similarity search will continue when it finishes.",
+  "classifier.db_unreadable": "Cannot read the feature database. Run classification to rebuild it.",
+  "picker.db_missing_prompt": "The image feature database is missing or unreadable. Run classification first? Similarity search will continue when it finishes.",
   "picker.db_missing": "Feature database not found: {path}",
   "picker.db_missing_after_classify": "The feature database was not found after classification: {path}"
 }

@@ -96,7 +96,8 @@
   "viewer.ctx_open_folder": "打开文件夹",
   "picker.ctx_find_similar": "以此图片搜索相似项",
   "picker.db_missing_title": "相似图片搜索",
-  "picker.db_missing_prompt": "尚未生成图片特征数据库。现在先运行分类吗？分类完成后将继续搜索。",
+  "classifier.db_unreadable": "无法读取特征数据库。请运行分类以重建数据库。",
+  "picker.db_missing_prompt": "图片特征数据库不存在或无法读取。现在先运行分类吗？分类完成后将继续搜索。",
   "picker.db_missing": "找不到特征数据库：{path}",
   "picker.db_missing_after_classify": "分类后仍未找到特征数据库：{path}"
 }

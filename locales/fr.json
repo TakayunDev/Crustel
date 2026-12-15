@@ -96,7 +96,8 @@
   "viewer.ctx_open_folder": "Ouvrir ce dossier",
   "picker.ctx_find_similar": "Rechercher des images similaires à celle-ci",
   "picker.db_missing_title": "Recherche d’images similaires",
-  "picker.db_missing_prompt": "La base de caractéristiques des images n’a pas encore été créée. Voulez-vous lancer la catégorisation d’abord ? La recherche reprendra ensuite.",
+  "classifier.db_unreadable": "Base de données illisible. Lancez la catégorisation pour la recréer.",
+  "picker.db_missing_prompt": "La base de caractéristiques des images est absente ou illisible. Voulez-vous lancer la catégorisation d’abord ? La recherche reprendra ensuite.",
   "picker.db_missing": "Base de caractéristiques introuvable : {path}",
   "picker.db_missing_after_classify": "La base de caractéristiques reste introuvable après la catégorisation : {path}"
 }

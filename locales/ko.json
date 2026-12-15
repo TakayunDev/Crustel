@@ -96,7 +96,8 @@
   "viewer.ctx_open_folder": "폴더 열기",
   "picker.ctx_find_similar": "이 이미지로 유사 항목 검색",
   "picker.db_missing_title": "유사 이미지 검색",
-  "picker.db_missing_prompt": "이미지 특징 DB가 아직 없습니다. 먼저 분류를 실행할까요? 완료되면 검색을 계속합니다.",
+  "classifier.db_unreadable": "특징 DB를 읽을 수 없습니다. 분류를 실행하면 다시 생성됩니다.",
+  "picker.db_missing_prompt": "이미지 특징 DB가 없거나 읽을 수 없습니다. 먼저 분류를 실행할까요? 완료되면 검색을 계속합니다.",
   "picker.db_missing": "특징 DB를 찾을 수 없습니다: {path}",
   "picker.db_missing_after_classify": "분류 후에도 특징 DB를 찾을 수 없습니다: {path}"
 }

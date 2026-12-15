@@ -96,7 +96,8 @@
   "viewer.ctx_open_folder": "開啟資料夾",
   "picker.ctx_find_similar": "以此圖片搜尋相似項目",
   "picker.db_missing_title": "相似圖片搜尋",
-  "picker.db_missing_prompt": "尚未建立圖片特徵資料庫。要先執行分類嗎？完成後會繼續搜尋。",
+  "classifier.db_unreadable": "無法讀取特徵資料庫。請執行分類以重建資料庫。",
+  "picker.db_missing_prompt": "圖片特徵資料庫不存在或無法讀取。要先執行分類嗎？完成後會繼續搜尋。",
   "picker.db_missing": "找不到特徵資料庫：{path}",
   "picker.db_missing_after_classify": "分類後仍找不到特徵資料庫：{path}"
 }

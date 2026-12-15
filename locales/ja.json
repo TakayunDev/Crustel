@@ -96,7 +96,8 @@
   "viewer.ctx_open_folder": "このフォルダを開く",
   "picker.ctx_find_similar": "この画像を基準に再検索",
   "picker.db_missing_title": "類似ピックアップ",
-  "picker.db_missing_prompt": "画像の特徴量DBがありません。先にカテゴリ分けを実行しますか？完了後、類似ピックアップを続けます。",
+  "classifier.db_unreadable": "特徴量DBを読み込めません。カテゴリ分けを実行すると再作成できます。",
+  "picker.db_missing_prompt": "画像の特徴量DBがないか、読み込めません。先にカテゴリ分けを実行しますか？完了後、類似ピックアップを続けます。",
   "picker.db_missing": "特徴量DBが見つかりません: {path}",
   "picker.db_missing_after_classify": "カテゴリ分け後も特徴量DBが見つかりません: {path}"
 }

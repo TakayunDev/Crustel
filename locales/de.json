@@ -96,7 +96,8 @@
   "viewer.ctx_open_folder": "Diesen Ordner öffnen",
   "picker.ctx_find_similar": "Ähnliche Bilder zu diesem Bild suchen",
   "picker.db_missing_title": "Ähnlichkeitssuche",
-  "picker.db_missing_prompt": "Die Bildmerkmalsdatenbank wurde noch nicht erstellt. Möchtest du zuerst die Kategorisierung ausführen? Die Suche wird anschließend fortgesetzt.",
+  "classifier.db_unreadable": "Die Merkmalsdatenbank kann nicht gelesen werden. Starte die Kategorisierung, um sie neu zu erstellen.",
+  "picker.db_missing_prompt": "Die Bildmerkmalsdatenbank fehlt oder ist nicht lesbar. Möchtest du zuerst die Kategorisierung ausführen? Die Suche wird anschließend fortgesetzt.",
   "picker.db_missing": "Merkmalsdatenbank nicht gefunden: {path}",
   "picker.db_missing_after_classify": "Auch nach der Kategorisierung wurde die Merkmalsdatenbank nicht gefunden: {path}"
 }

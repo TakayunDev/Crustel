@@ -7,6 +7,8 @@ import shutil
 import sys
 import threading
 import time
+import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tkinter as tk
@@ -2226,7 +2228,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             return
 
         db_path = self.get_db_path()
-        if not Path(db_path).is_file():
+        if not zipfile.is_zipfile(db_path):
             if self.on_db_missing is None:
                 messagebox.showerror(
                     t("common.error"),
@@ -2826,7 +2828,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             self.status_var.set(t("common.done"))
             self._populate_tree(out_dir)
             if on_success is not None:
-                if out_dir.is_file():
+                if zipfile.is_zipfile(out_dir):
                     on_success()
                 else:
                     messagebox.showerror(
@@ -2865,7 +2867,8 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
                 files = [Path(value) for value in data["files"].tolist()]
                 top_labels = data["top_labels"].tolist()
                 sub_labels = data["sub_labels"].tolist()
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+            self.status_var.set(t("classifier.db_unreadable"))
             return
 
         grouped: dict[str, dict[str, list[Path]]] = {}

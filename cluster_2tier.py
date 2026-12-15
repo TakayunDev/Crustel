@@ -1,6 +1,9 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
+import tempfile
+import zipfile
+import zlib
 from pathlib import Path
 from huggingface_hub import hf_hub_download
 import numpy as np
@@ -955,21 +958,37 @@ def save_cache(
     sub_labels: list[str],
     tier_paths: list[str],
 ) -> None:
-    """Describe the purpose of this function."""
+    """Only replace the DB after the entire archive has been written and closed."""
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        cache_path,
-        files=np.array([str(p) for p in files]),
-        X=probs_fp16,
-        tag_names=np.array(tag_names),
-        top_labels=np.array(top_labels),
-        sub_labels=np.array(sub_labels),
-        tier_paths=np.array(tier_paths),
+    stream = tempfile.NamedTemporaryFile(
+        dir=cache_path.parent, prefix=cache_path.name + ".", delete=False
     )
+    tmp_path = Path(stream.name)
+    try:
+        with stream:
+            np.savez_compressed(
+                stream,
+                files=np.array([str(p) for p in files]),
+                X=probs_fp16,
+                tag_names=np.array(tag_names),
+                top_labels=np.array(top_labels),
+                sub_labels=np.array(sub_labels),
+                tier_paths=np.array(tier_paths),
+            )
+        tmp_path.replace(cache_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
-
-
+def _load_features(cache_file: Path):
+    """Close the archive before replacing it on Windows."""
+    with np.load(cache_file, allow_pickle=False) as data:
+        files = [Path(s) for s in data["files"].tolist()]
+        probs = data["X"].astype(np.float16, copy=False)
+        tags = data["tag_names"].tolist() if "tag_names" in data else None
+        if probs.ndim != 2 or probs.shape[0] != len(files):
+            raise ValueError("Invalid feature matrix")
+        return files, probs, tags
 
 
 def main(
@@ -994,14 +1013,17 @@ def main(
         return
 
     recomputed_features = False
+    cached = None
     if use_cache and cache_file.exists():
         print(f"DBから読み込み中: {cache_file}", flush=True)
-        data = np.load(cache_file, allow_pickle=False)
-        cached_files = [Path(s) for s in data["files"].tolist()]
-        cached_probs_fp16 = data["X"].astype(np.float16)
-        if "tag_names" in data:
-            tag_names = data["tag_names"].tolist()
-        else:
+        try:
+            cached = _load_features(cache_file)
+        except (zipfile.BadZipFile, EOFError, ValueError, KeyError, zlib.error) as exc:
+            print(f"DBを読み込めないため特徴量を再計算します: {exc}", flush=True)
+
+    if cached is not None:
+        cached_files, cached_probs_fp16, tag_names = cached
+        if tag_names is None:
             csv_path = hf_hub_download(
                 repo_id=MODEL_REPO, filename="selected_tags.csv", cache_dir=model_cache
             )
@@ -1019,23 +1041,6 @@ def main(
             print(f"差分なし: DB登録済み {len(cached_files)} 枚を使用します。", flush=True)
             files = cached_files
             probs_fp16 = cached_probs_fp16
-            if "top_labels" in data and "sub_labels" in data and "tier_paths" in data:
-                top_labels = data["top_labels"].tolist()
-                sub_labels = data["sub_labels"].tolist()
-                tier_paths = data["tier_paths"].tolist()
-                if not dry_run:
-                    print("特徴量DBを保存中...", flush=True)
-                    save_cache(
-                        cache_file,
-                        files,
-                        probs_fp16,
-                        tag_names,
-                        top_labels,
-                        sub_labels,
-                        tier_paths,
-                    )
-                print(f"DBへ階層分類結果を保存しました: {cache_file}", flush=True)
-                return
         else:
             print(
                 f"差分検知: 新規追加 {len(new_files)} 枚 / 削除除外 {removed_count} 枚",
