@@ -2170,7 +2170,8 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             short_msg = s if len(s) <= 45 else s[:42] + "..."
             self.after(
                 0,
-                lambda p_val=pct, msg=short_msg, h_cnt=hit_count: (
+                lambda p_val=pct, msg=short_msg, h_cnt=hit_count, line=s: (
+                    self._append_command_log(line),
                     self._update_progress(
                         p_val, t("picker.progress_hits", count=h_cnt)
                     ),
@@ -2204,7 +2205,6 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
     ) -> None:
         """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
-        self._set_progress_visible(False)
         self.result_items = list(parsed)
         self.result_paths = [p for _, p in parsed]
 
@@ -2227,7 +2227,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
     def _on_error(self, err_msg: str) -> None:
         """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
-        self._set_progress_visible(False)
+        self._append_command_log(err_msg)
         self.status_var.set(t("common.error"))
         messagebox.showerror(t("common.exec_error"), err_msg)
 
