@@ -38,6 +38,15 @@ python -m pip install --upgrade timm huggingface_hub pandas tqdm
 
 プロジェクトのフォルダー構成を保ったまま、ルートフォルダーから起動してください。初回起動後、設定で画像フォルダーと特徴量DBの保存先を指定します。
 
+## exeのビルド
+
+ビルド用パッケージをインストールしてから、プロジェクトのルートフォルダーで`make`を実行してください。
+
+```powershell
+python -m pip install -r requirements-build.txt
+make
+```
+
 ## ファイル構成
 
 ```text

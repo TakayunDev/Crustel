@@ -38,6 +38,15 @@ python -m pip install --upgrade timm huggingface_hub pandas tqdm
 
 Keep the project files and folders in their original layout. On first launch, set the image folder and feature database location in Settings.
 
+## Build the executable
+
+Install the build dependencies, then run `make` from the project root:
+
+```powershell
+python -m pip install -r requirements-build.txt
+make
+```
+
 ## Project files
 
 ```text
