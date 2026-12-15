@@ -17,7 +17,7 @@ Categorization uses the pretrained WD-ViT Tagger v3 to predict tags and scores, 
 ## Requirements
 
 - 64-bit Windows
-- The packaged app includes Python and the inference libraries. Models are downloaded when first needed.
+- The packaged app includes Python and the inference libraries. On first use, Crustel downloads the model and tag list to the `models` subfolder of the configured cache folder.
 - Running from source requires 64-bit Python 3.11 or later with Tkinter.
 
 ## Install and run

@@ -742,16 +742,16 @@ def get_device() -> torch.device:
     return dev
 
 
-def load_wd_tagger(repo_id: str, device: torch.device):
+def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
     """Describe the purpose of this function."""
     print(f"モデルとタグ一覧をロード中: {repo_id}", flush=True)
-    model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True)
+    model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True, cache_dir=model_cache)
     model.eval().to(device)
 
     config = resolve_data_config({}, model=model)
     transform = create_transform(**config, is_training=False)
 
-    csv_path = hf_hub_download(repo_id=repo_id, filename="selected_tags.csv")
+    csv_path = hf_hub_download(repo_id=repo_id, filename="selected_tags.csv", cache_dir=model_cache)
     tags_df = pd.read_csv(csv_path)
     tag_names = tags_df["name"].tolist()
     general_mask = (tags_df["category"] == 0).to_numpy()
@@ -789,12 +789,12 @@ def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor |
 
 
 @torch.no_grad()
-def extract_wd_features(files: list[Path], device: torch.device):
+def extract_wd_features(files: list[Path], device: torch.device, model_cache: Path):
     """Describe the purpose of this function."""
     if not files:
         return [], np.empty((0, 0), dtype=np.float16), []
 
-    model, transform, tag_names, general_mask = load_wd_tagger(MODEL_REPO, device)
+    model, transform, tag_names, general_mask = load_wd_tagger(MODEL_REPO, device, model_cache)
     general_indices = np.where(general_mask)[0]
     general_tag_names = [tag_names[i] for i in general_indices]
 
@@ -982,6 +982,7 @@ def main(
     """Describe the purpose of this function."""
     image_dir = require_path(image_dir, "--input (画像ディレクトリ)")
     cache_file = require_path(cache_file, "--db (DB/キャッシュファイル)")
+    model_cache = cache_file.parent / "models"
 
     if dry_run:
         print("[DRY-RUN] DBの保存・更新は行いません。", flush=True)
@@ -1001,7 +1002,9 @@ def main(
         if "tag_names" in data:
             tag_names = data["tag_names"].tolist()
         else:
-            csv_path = hf_hub_download(repo_id=MODEL_REPO, filename="selected_tags.csv")
+            csv_path = hf_hub_download(
+                repo_id=MODEL_REPO, filename="selected_tags.csv", cache_dir=model_cache
+            )
             tags_df = pd.read_csv(csv_path)
             tag_names = tags_df.loc[tags_df["category"] == 0, "name"].tolist()
 
@@ -1047,7 +1050,7 @@ def main(
 
             if new_files:
                 valid_new_files, new_probs_fp16, extracted_tags = extract_wd_features(
-                    new_files, device
+                    new_files, device, model_cache
                 )
                 recomputed_features = True
                 if not tag_names and extracted_tags:
@@ -1074,7 +1077,7 @@ def main(
             files = [files[i] for i in order]
             probs_fp16 = probs_fp16[order]
     else:
-        valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device)
+        valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device, model_cache)
         recomputed_features = True
         if not valid_files:
             print("有効な画像ファイルが見つかりませんでした。", flush=True)
