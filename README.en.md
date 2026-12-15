@@ -1,8 +1,8 @@
-# Crustel — Image Library and Similarity Search Launcher
+# Crustel — Image Library and Similarity Search
 
 [日本語](README.md) | [English](README.en.md)
 
-Crustel is a desktop launcher for browsing and organizing image collections. It provides a folder and tile viewer, similar image search, and two-level image classification in one window. The interface supports Japanese and English and follows the Windows light or dark theme.
+Crustel is a desktop app for browsing and organizing image collections. It provides a folder and tile viewer, similar image search, and two-level image classification in one window. The interface supports Japanese and English and follows the Windows light or dark theme.
 
 ## Features
 
@@ -18,7 +18,7 @@ Crustel is a desktop launcher for browsing and organizing image collections. It 
 - Windows
 - Python 3.10 or later
 - `tkinter` (included with most standard Windows Python installations)
-- `Pillow` for the launcher interface
+- `Pillow` for the app interface
 - For similar image search and classification: `torch`, `timm`, `huggingface_hub`, `numpy`, `pandas`, `Pillow`, and `tqdm`
 
 Install the Python packages with:
@@ -33,7 +33,7 @@ Choose a `torch` build that matches your hardware and Python environment. The ex
 
 ## Setup
 
-Keep the launcher files together in a working directory. To use similar image search or classification, also place `find_similar_images.py` and `cluster_2tier.py` in that directory. The launcher expects the classifier script to be named `cluster_2tier.py`.
+Keep the application files together in a working directory. To use similar image search or classification, also place `find_similar_images.py` and `cluster_2tier.py` in that directory. The app expects the classifier script to be named `cluster_2tier.py`.
 
 Check Python and Tkinter, then start the app:
 
@@ -54,9 +54,9 @@ On first launch, open **Settings** and configure the image folder, cache locatio
 
 ## Troubleshooting
 
-- **The window closes immediately on startup:** Start the app from PowerShell with `python crustel_launcher_gui.py` and check the console for a traceback. Make sure the launcher files are from the same version.
+- **The window closes immediately on startup:** Start the app from PowerShell with `python crustel_launcher_gui.py` and check the console for a traceback. Make sure all application files are from the same version.
 - **A language change does not take effect:** Check that `locales\ja.json` and `locales\en.json` are present and saved as UTF-8.
-- **`ModuleNotFoundError` when running search or classification:** Install the required external packages in the Python environment used by the launcher.
+- **`ModuleNotFoundError` when running search or classification:** Install the required external packages in the Python environment used by the app.
 
 ## License
 
