@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import json
 from pathlib import Path
 import subprocess
@@ -10,7 +11,12 @@ from tkinter import ttk
 from app_logic import stop_child_processes
 from config_manager import LauncherSettings, load_settings, save_settings
 from i18n_manager import get_language, set_language, t
-from theme_manager import ThemeWatcher, apply_ttk_theme, get_theme_palette
+from theme_manager import (
+    ThemeWatcher,
+    apply_ttk_theme,
+    center_toplevel_on_parent,
+    get_theme_palette,
+)
 from ui_panes import ClassifierPane, PickerPane, SettingsDialog, ViewerPane
 
 LANGUAGE_NAMES = {
@@ -68,6 +74,7 @@ class SingleWindowLauncher(tk.Tk):
     def __init__(self) -> None:
         """Describe the purpose of this function."""
         super().__init__()
+        self.withdraw()
         icon_path = _resource_path("assets/crustel.ico")
         self.iconbitmap(str(icon_path))
         self.iconbitmap(default=str(icon_path))
@@ -90,7 +97,80 @@ class SingleWindowLauncher(tk.Tk):
         self._apply_settings_to_panes(reload_viewer=False)
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.update_idletasks()
+        self._place_on_pointer_monitor()
+        self.deiconify()
         self.viewer_pane.start_initial_load()
+
+    def _place_on_pointer_monitor(self) -> None:
+        """Center the window in the work area containing the mouse pointer."""
+        if sys.platform != "win32":
+            return
+
+        try:
+            from ctypes import wintypes
+
+            class MonitorInfo(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD),
+                    ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT),
+                    ("dwFlags", wintypes.DWORD),
+                ]
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+            user32.GetCursorPos.restype = wintypes.BOOL
+            user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+            user32.MonitorFromPoint.restype = ctypes.c_void_p
+            user32.GetMonitorInfoW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(MonitorInfo),
+            ]
+            user32.GetMonitorInfoW.restype = wintypes.BOOL
+            user32.GetParent.argtypes = [ctypes.c_void_p]
+            user32.GetParent.restype = ctypes.c_void_p
+            user32.GetWindowRect.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(wintypes.RECT),
+            ]
+            user32.GetWindowRect.restype = wintypes.BOOL
+            user32.SetWindowPos.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.UINT,
+            ]
+            user32.SetWindowPos.restype = wintypes.BOOL
+
+            pointer = wintypes.POINT()
+            if not user32.GetCursorPos(ctypes.byref(pointer)):
+                return
+            monitor = user32.MonitorFromPoint(pointer, 2)
+            if not monitor:
+                return
+            monitor_info = MonitorInfo()
+            monitor_info.cbSize = ctypes.sizeof(MonitorInfo)
+            if not user32.GetMonitorInfoW(monitor, ctypes.byref(monitor_info)):
+                return
+
+            hwnd = user32.GetParent(ctypes.c_void_p(self.winfo_id()))
+            hwnd = hwnd or ctypes.c_void_p(self.winfo_id())
+            window_rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(window_rect)):
+                return
+
+            work = monitor_info.rcWork
+            width = window_rect.right - window_rect.left
+            height = window_rect.bottom - window_rect.top
+            x = work.left + max(0, (work.right - work.left - width) // 2)
+            y = work.top + max(0, (work.bottom - work.top - height) // 2)
+            user32.SetWindowPos(hwnd, None, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010)
+        except (AttributeError, OSError, ctypes.ArgumentError, tk.TclError):
+            pass
 
     def _on_os_theme_changed(
         self, mode: str, _pal: dict[str, str] | None = None
@@ -216,6 +296,7 @@ class SingleWindowLauncher(tk.Tk):
                 self._about_dialog = None
 
         dialog = tk.Toplevel(self)
+        dialog.withdraw()
         self._about_dialog = dialog
         dialog.title(t("about.title"))
         dialog.geometry("760x620")
@@ -275,6 +356,8 @@ class SingleWindowLauncher(tk.Tk):
             license_body = str(exc)
         license_text.insert("1.0", license_body)
         license_text.configure(state=tk.DISABLED)
+        center_toplevel_on_parent(self, dialog)
+        dialog.deiconify()
 
     def _on_lang_selected(self, _event=None) -> None:
         """Describe the purpose of this function."""

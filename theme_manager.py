@@ -143,6 +143,89 @@ def _set_native_window_theme(root: tk.Misc, mode: str) -> None:
         pass
 
 
+def center_toplevel_on_parent(parent: tk.Misc, window: tk.Toplevel) -> None:
+    """Center a child window on its parent's display and keep it on-screen."""
+    try:
+        window.update_idletasks()
+        if sys.platform == "win32":
+            from ctypes import wintypes
+
+            class MonitorInfo(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD),
+                    ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT),
+                    ("dwFlags", wintypes.DWORD),
+                ]
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetParent.argtypes = [ctypes.c_void_p]
+            user32.GetParent.restype = ctypes.c_void_p
+            user32.MonitorFromWindow.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+            user32.MonitorFromWindow.restype = ctypes.c_void_p
+            user32.GetMonitorInfoW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(MonitorInfo),
+            ]
+            user32.GetMonitorInfoW.restype = wintypes.BOOL
+            user32.GetWindowRect.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(wintypes.RECT),
+            ]
+            user32.GetWindowRect.restype = wintypes.BOOL
+            user32.SetWindowPos.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.UINT,
+            ]
+            user32.SetWindowPos.restype = wintypes.BOOL
+
+            parent_hwnd = user32.GetParent(ctypes.c_void_p(parent.winfo_id()))
+            parent_hwnd = parent_hwnd or ctypes.c_void_p(parent.winfo_id())
+            window_hwnd = user32.GetParent(ctypes.c_void_p(window.winfo_id()))
+            window_hwnd = window_hwnd or ctypes.c_void_p(window.winfo_id())
+            monitor = user32.MonitorFromWindow(parent_hwnd, 2)
+            if monitor:
+                monitor_info = MonitorInfo()
+                monitor_info.cbSize = ctypes.sizeof(MonitorInfo)
+                parent_rect = wintypes.RECT()
+                window_rect = wintypes.RECT()
+                if (
+                    user32.GetMonitorInfoW(monitor, ctypes.byref(monitor_info))
+                    and user32.GetWindowRect(parent_hwnd, ctypes.byref(parent_rect))
+                    and user32.GetWindowRect(window_hwnd, ctypes.byref(window_rect))
+                ):
+                    work = monitor_info.rcWork
+                    parent_width = parent_rect.right - parent_rect.left
+                    parent_height = parent_rect.bottom - parent_rect.top
+                    window_width = window_rect.right - window_rect.left
+                    window_height = window_rect.bottom - window_rect.top
+                    max_x = max(work.left, work.right - window_width)
+                    max_y = max(work.top, work.bottom - window_height)
+                    x = min(
+                        max(parent_rect.left + (parent_width - window_width) // 2, work.left),
+                        max_x,
+                    )
+                    y = min(
+                        max(parent_rect.top + (parent_height - window_height) // 2, work.top),
+                        max_y,
+                    )
+                    user32.SetWindowPos(
+                        window_hwnd, None, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010
+                    )
+                    return
+
+        x = parent.winfo_rootx() + (parent.winfo_width() - window.winfo_width()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - window.winfo_height()) // 2
+        window.geometry(f"+{max(0, x)}+{max(0, y)}")
+    except (AttributeError, OSError, ctypes.ArgumentError, tk.TclError):
+        pass
+
+
 def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
     """ルートウィンドウと ttk スタイルにテーマを適用し、パレット辞書を返す。"""
     pal = get_theme_palette(mode)

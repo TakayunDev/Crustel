@@ -40,7 +40,7 @@ from config_manager import (
     LauncherSettings,
 )
 from i18n_manager import t
-from theme_manager import get_theme_palette
+from theme_manager import center_toplevel_on_parent, get_theme_palette
 
 
 class ProgressMixin:
@@ -453,10 +453,10 @@ class SettingsDialog(tk.Toplevel):
     ) -> None:
         """Describe the purpose of this function."""
         super().__init__(parent)
+        self.withdraw()
         self.geometry("640x250")
         self.minsize(540, 250)
         self.transient(parent)
-        self.grab_set()
 
         theme_mode = getattr(parent, "_active_theme_mode", "dark")
         self.apply_theme(get_theme_palette(theme_mode))
@@ -500,6 +500,9 @@ class SettingsDialog(tk.Toplevel):
 
         self.bind("<Escape>", lambda _e: self.destroy())
         self.refresh_language()
+        center_toplevel_on_parent(parent, self)
+        self.deiconify()
+        self.grab_set()
 
     def apply_theme(self, palette: dict[str, str]) -> None:
         """Update the native window background when the OS theme changes."""
