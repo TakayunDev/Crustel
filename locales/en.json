@@ -1,5 +1,5 @@
 {
-  "app.title": "VRChat Image Manager · Similarity Search · Classifier",
+  "app.title": "Crustel Image Manager - Similarity Search - Classifier",
   "common.reload": "Refresh",
   "common.reload_images": "Reload Images",
   "common.settings": "Settings",
@@ -23,17 +23,14 @@
   "common.no_result": "No Results",
   "common.unselected": "None Selected",
   "common.copy_done": "Copy Complete",
-
   "top.summary": "Images: {img_dir}   ·   Cache: {cache_dir}   ·   DB: {db_name}",
   "top.lang_label": "Lang:",
-
   "settings.title": "Settings",
   "settings.img_dir": "Image Folder:",
   "settings.cache_dir": "Cache Folder:",
   "settings.db_name": "  └ Feature DB Name:",
   "settings.pick_out_name": "  └ Pick Output Name:",
   "settings.out_name": "  └ Category Output Name:",
-
   "viewer.title": "Image Viewer",
   "viewer.back_folders": "← Folders",
   "viewer.hierarchy": "Folder:",
@@ -58,7 +55,6 @@
   "viewer.bc_all": "All",
   "viewer.candidate_badge": "Candidate",
   "viewer.count_suffix": "{count:,} imgs",
-
   "picker.title": "Similarity Picker",
   "picker.query_label": "Query/Img:",
   "picker.choose_dialog_title": "Select Reference Image",
@@ -80,7 +76,6 @@
   "picker.run_search_first": "Run a similarity search first.",
   "picker.select_copy_target": "Select one or more items to copy.",
   "picker.copied_msg": "Copied {count} images to {dest}.",
-
   "classifier.title": "2-Tier Category Classifier",
   "classifier.dry_run": "Dry run (preview without moving)",
   "classifier.run": "Run Classifier",
@@ -91,7 +86,6 @@
   "classifier.progress_step": "Step {count}",
   "classifier.progress_line": "Classifying: {msg}",
   "classifier.msg_title": "Classifier Output",
-
   "viewer.ctx_find_similar": "Find Similar Images",
   "viewer.ctx_open_folder": "Open Folder",
   "picker.ctx_find_similar": "Search Similar from This Image"

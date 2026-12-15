@@ -1,11 +1,9 @@
 {
   "img_dir": "D:\\Pictures\\VRChat",
   "cache_dir": "D:\\Pictures",
-  "db_name": "vrchat_images.db",
+  "db_name": "crustel_images.db",
   "pick_out_name": "similar_results",
   "out_name": "classified_2tier",
-  "classify_script": "D:\\Documents\\VRChat画像分類\\classify_vrchat_2tier.py",
-  "similar_script": "D:\\Documents\\VRChat画像分類\\find_similar_images.py",
   "language": "ja",
   "lang": "ja",
   "theme": "dark",

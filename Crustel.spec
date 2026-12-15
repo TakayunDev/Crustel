@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('locales', 'locales'), ('cluster_vrchat_2tier.py', '.'), ('find_similar_images.py', '.')]
+datas = [('locales', 'locales'), ('cluster_2tier.py', '.'), ('find_similar_images.py', '.')]
 binaries = []
 hiddenimports = ['config_manager', 'app_logic', 'i18n_manager', 'theme_manager', 'ui_panes']
 tmp_ret = collect_all('PIL')
@@ -9,7 +9,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
-    ['vrchat_launcher_gui.py'],
+    ['crustel_launcher_gui.py'],
     pathex=['.'],
     binaries=binaries,
     datas=datas,
@@ -28,7 +28,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='VRChatLauncher',
+    name='Crustel',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -47,5 +47,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='VRChatLauncher',
+    name='Crustel',
 )

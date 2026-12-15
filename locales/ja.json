@@ -1,5 +1,5 @@
 {
-  "app.title": "VRChat 画像管理・類似検索・カテゴリ分け",
+  "app.title": "Crustel 画像管理・類似検索・カテゴリ分け",
   "common.reload": "更新",
   "common.reload_images": "画像再読込",
   "common.settings": "設定",
@@ -23,17 +23,14 @@
   "common.no_result": "結果なし",
   "common.unselected": "未選択",
   "common.copy_done": "コピー完了",
-
   "top.summary": "画像: {img_dir}   ·   キャッシュ: {cache_dir}   ·   DB: {db_name}",
   "top.lang_label": "言語:",
-
   "settings.title": "設定",
   "settings.img_dir": "画像フォルダ:",
   "settings.cache_dir": "キャッシュ保存先:",
   "settings.db_name": "  └ 特徴DB名:",
   "settings.pick_out_name": "  └ 類似保存先名:",
   "settings.out_name": "  └ カテゴリ出力先名:",
-
   "viewer.title": "画像ビューア",
   "viewer.back_folders": "← フォルダ一覧",
   "viewer.hierarchy": "階層:",
@@ -58,7 +55,6 @@
   "viewer.bc_all": "すべて",
   "viewer.candidate_badge": "類似候補",
   "viewer.count_suffix": "{count:,} 枚",
-
   "picker.title": "類似ピックアップ",
   "picker.query_label": "基準/語:",
   "picker.choose_dialog_title": "基準画像を選択",
@@ -80,7 +76,6 @@
   "picker.run_search_first": "先に類似検索を実行してください。",
   "picker.select_copy_target": "コピーしたい候補を選択してください。",
   "picker.copied_msg": "{count} 枚を {dest} へコピーしました。",
-
   "classifier.title": "カテゴリ分け（2階層）",
   "classifier.dry_run": "ドライラン（移動せず確認）",
   "classifier.run": "分類を実行",
@@ -91,7 +86,6 @@
   "classifier.progress_step": "{count}ステップ",
   "classifier.progress_line": "分類中: {msg}",
   "classifier.msg_title": "分類メッセージ",
-
   "viewer.ctx_find_similar": "この画像で類似検索",
   "viewer.ctx_open_folder": "このフォルダを開く",
   "picker.ctx_find_similar": "この画像を基準に再検索"
