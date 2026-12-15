@@ -1,63 +1,79 @@
-# Crustel — Image Library and Similarity Search
+# Crustel
 
 [日本語](README.md) | [English](README.en.md)
 
-Crustel is a desktop app for browsing and organizing image collections. It provides a folder and tile viewer, similar image search, and two-level image classification in one window. The interface supports Japanese and English and follows the Windows light or dark theme.
+Crustel is a Windows app for browsing images, finding similar images, and automatically categorizing them.
 
 ## Features
 
-- **Image viewer:** Browse folders and subfolders, switch between a tile grid and a single-image view, and move through image history. The viewer can display images using paths loaded from the database.
-- **Similar image search:** Search from a selected image or a text prompt, tune the `alpha` and `top` parameters, and browse the results as tiles. Results can be opened in the viewer, and selected images can be copied or saved.
-- **Image classification:** Run the two-level classifier and browse its output as a folder tree. Select a result folder to open it in the viewer.
-- **Navigation and context menu:** Use the navigation bar to jump between folders, search results, and the currently displayed file. Right-click images and tiles for related actions, including similar-image search and opening folders.
-- **Japanese and English UI:** Switch languages from the top bar. The selected language is saved in the user settings.
-- **Windows theme support:** Detect the Windows light or dark theme and adjust the interface colors.
+- Browse images as tiles or one at a time
+- Find similar images from a reference image
+- Categorize images automatically and view the results as a tree
+- Japanese and English interface, with Windows light and dark theme support
+
+Categorization uses the pretrained WD-ViT Tagger v3 to predict tags and scores, then applies built-in rules. The first level separates characters from scenery or other images. The second level prioritizes seasonal events such as Christmas, Halloween, New Year, summer, and cherry blossoms. If no event rule matches, it sorts by outfit, such as kimono, maid, swimsuit, or school uniform. Similar search combines the tag features with visual features, which it calculates and caches on the first search.
 
 ## Requirements
 
-- Windows
-- Python 3.10 or later
-- `tkinter` (included with most standard Windows Python installations)
-- `Pillow` for the app interface
-- For similar image search and classification: `torch`, `timm`, `huggingface_hub`, `numpy`, `pandas`, `Pillow`, and `tqdm`
+- 64-bit Windows
+- 64-bit Python 3.11 or later with Tkinter
+- `Pillow` and `numpy` for the app
+- For similar search and categorization: `torch`, `timm`, `huggingface_hub`, `pandas`, and `tqdm`
 
-Install the Python packages with:
+## Install and run
 
-```powershell
-pip install --upgrade Pillow
-pip install --upgrade torch
-pip install --upgrade timm huggingface_hub numpy pandas pillow tqdm
-```
-
-Choose a `torch` build that matches your hardware and Python environment. The external search and classification scripts need these additional packages; basic browsing does not require running those scripts.
-
-## Setup
-
-Keep the application files together in a working directory. To use similar image search or classification, also place `find_similar_images.py` and `cluster_2tier.py` in that directory. The app expects the classifier script to be named `cluster_2tier.py`.
-
-Check Python and Tkinter, then start the app:
+Run these commands from the project folder, using the same Python installation for package installation and app startup:
 
 ```powershell
-python --version
-python -m tkinter
+python -m pip install --upgrade Pillow numpy
 python crustel_launcher_gui.py
 ```
 
-On first launch, open **Settings** and configure the image folder, cache location, and database name, then save.
+To use similar search or categorization, install PyTorch using the [official Windows installer selector](https://pytorch.org/get-started/locally/) for your CPU or CUDA setup, then install the remaining packages:
 
-## Usage
+```powershell
+python -m pip install --upgrade timm huggingface_hub pandas tqdm
+```
 
-1. Configure the image folder and database in Settings.
-2. In the **Image Viewer** pane on the left, select a folder and double-click a tile to view an image. Use the navigation links to move between folders and subfolders.
-3. Right-click an image or tile, or use the **Similar Search** controls, to find related images.
-4. In the **Classification** pane on the right, run the classifier. Select an output folder in the tree to view its contents.
+Keep the project files and folders in their original layout. On first launch, set the image folder and feature database location in Settings.
 
-## Troubleshooting
+## Project files
 
-- **The window closes immediately on startup:** Start the app from PowerShell with `python crustel_launcher_gui.py` and check the console for a traceback. Make sure all application files are from the same version.
-- **A language change does not take effect:** Check that `locales\ja.json` and `locales\en.json` are present and saved as UTF-8.
-- **`ModuleNotFoundError` when running search or classification:** Install the required external packages in the Python environment used by the app.
+```text
+Crustel/
+├── crustel_launcher_gui.py  # Start the GUI
+├── ui_panes.py              # Viewer, similar search, and classifier panes
+├── app_logic.py             # Image processing and subprocesses
+├── config_manager.py        # Settings and paths
+├── i18n_manager.py          # Japanese and English strings
+├── theme_manager.py         # Windows theme support
+├── cluster_2tier.py         # Tag prediction and two-level categorization
+├── find_similar_images.py   # Similar image search
+├── assets/                  # App icons
+├── locales/                 # Japanese and English UI text
+├── README.md
+├── README.en.md
+└── LICENSE
+```
+
+The GUI runs these scripts for its categorization and search features. You can also run either script directly from PowerShell. Run the commands from the project folder.
+
+### Categorization (`cluster_2tier.py`)
+
+`cluster_2tier.py` uses WD-ViT Tagger v3 to predict tags, applies the built-in category rules, and saves the tag features and category labels to a database. The first run downloads the model and requires an internet connection.
+
+```powershell
+python cluster_2tier.py --input "D:\Pictures\Images" --db "D:\Pictures\Images\Cache\image_features.npz"
+```
+
+### Similar pickup (`find_similar_images.py`)
+
+`find_similar_images.py` searches for images similar to the specified image. Run `cluster_2tier.py` first to create the tag feature database. Visual features are calculated on first use and saved to the path given by `--vis-db`.
+
+```powershell
+python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\Images\Cache\image_features.npz" --vis-db "D:\Pictures\Images\Cache\visual_features.npz" --top 20
+```
 
 ## License
 
-Crustel is licensed under the [Apache License 2.0](LICENSE). Third-party components and model files may have their own licenses; see their respective sources for details.
+Crustel is licensed under the [Apache License 2.0](LICENSE). Dependencies and model files may have separate licenses.
