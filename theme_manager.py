@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import ctypes
 import tkinter as tk
 from tkinter import ttk
 
@@ -99,10 +100,54 @@ def get_theme_palette(mode: str) -> dict[str, str]:
     }
 
 
+def apply_native_window_theme(root: tk.Misc, mode: str) -> None:
+    """Ask Windows to render the native title bar in the active theme."""
+    if sys.platform != "win32":
+        return
+    try:
+        root.after(100, _set_native_window_theme, root, mode)
+    except tk.TclError:
+        pass
+
+
+def _set_native_window_theme(root: tk.Misc, mode: str) -> None:
+    """Set DWM's dark-title-bar attribute on Tk's outer Windows window."""
+    try:
+        if not root.winfo_exists():
+            return
+        user32 = ctypes.windll.user32
+        user32.GetParent.argtypes = [ctypes.c_void_p]
+        user32.GetParent.restype = ctypes.c_void_p
+        hwnd = user32.GetParent(ctypes.c_void_p(root.winfo_id()))
+        hwnd = hwnd or ctypes.c_void_p(root.winfo_id())
+        dark = ctypes.c_int(1 if mode == "dark" else 0)
+        dwmapi = ctypes.windll.dwmapi
+        dwmapi.DwmSetWindowAttribute.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint,
+            ctypes.c_void_p,
+            ctypes.c_uint,
+        ]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+        # Attribute 20 is supported on current Windows; 19 covers older builds.
+        for attribute in (20, 19):
+            result = dwmapi.DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                ctypes.byref(dark),
+                ctypes.sizeof(dark),
+            )
+            if result == 0:
+                break
+    except (AttributeError, OSError, tk.TclError):
+        pass
+
+
 def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
     """ルートウィンドウと ttk スタイルにテーマを適用し、パレット辞書を返す。"""
     pal = get_theme_palette(mode)
     root.configure(bg=pal["bg_app"])
+    apply_native_window_theme(root, mode)
 
     style = ttk.Style(root)
     try:
@@ -202,6 +247,49 @@ def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
     style.map("TEntry", bordercolor=[("focus", pal["accent"])])
 
     style.configure(
+        "TSpinbox",
+        background=pal["bg_btn"],
+        foreground=pal["fg_main"],
+        fieldbackground=pal["bg_input"],
+        bordercolor=pal["border"],
+        arrowcolor=pal["fg_main"],
+        insertcolor=pal["fg_main"],
+        lightcolor=pal["border"],
+        darkcolor=pal["bg_btn"],
+        padding=(4, 3),
+    )
+    style.map(
+        "TSpinbox",
+        fieldbackground=[("disabled", pal["bg_card"])],
+        foreground=[("disabled", pal["fg_disabled"])],
+        arrowcolor=[("disabled", pal["fg_disabled"]), ("pressed", pal["accent"])],
+        bordercolor=[("focus", pal["accent"])],
+    )
+
+    style.configure(
+        "TScale",
+        background=pal["bg_card"],
+        troughcolor=pal["bg_input"],
+        bordercolor=pal["border"],
+        lightcolor=pal["bg_card"],
+        darkcolor=pal["bg_btn"],
+    )
+    style.map("TScale", background=[("disabled", pal["bg_card"])])
+    style.configure(
+        "TagRatio.Horizontal.TScale",
+        background=pal["bg_card"],
+        troughcolor=pal["bg_hover"],
+        bordercolor=pal["accent"],
+        lightcolor=pal["accent_hover"],
+        darkcolor=pal["accent_active"],
+        sliderthickness=18,
+    )
+    style.map(
+        "TagRatio.Horizontal.TScale",
+        background=[("active", pal["accent_hover"]), ("disabled", pal["bg_card"])],
+    )
+
+    style.configure(
         "TCombobox",
         fieldbackground=pal["bg_input"],
         foreground=pal["fg_main"],
@@ -212,7 +300,46 @@ def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
         arrowcolor=pal["fg_main"],
         padding=(4, 3),
     )
-    style.map("TCombobox", bordercolor=[("focus", pal["accent"])])
+    style.map(
+        "TCombobox",
+        fieldbackground=[
+            ("readonly", pal["bg_input"]),
+            ("disabled", pal["bg_card"]),
+        ],
+        foreground=[
+            ("readonly", pal["fg_main"]),
+            ("disabled", pal["fg_disabled"]),
+        ],
+        background=[("active", pal["bg_btn_active"]), ("readonly", pal["bg_btn"])],
+        arrowcolor=[("disabled", pal["fg_disabled"])],
+        bordercolor=[("focus", pal["accent"])],
+    )
+
+    style.configure(
+        "TopBar.TCombobox",
+        fieldbackground=pal["bg_app"],
+        foreground=pal["fg_main"],
+        selectbackground=pal["accent"],
+        selectforeground="#ffffff",
+        background=pal["bg_app"],
+        bordercolor=pal["border"],
+        arrowcolor=pal["fg_main"],
+        padding=(4, 3),
+    )
+    style.map(
+        "TopBar.TCombobox",
+        fieldbackground=[
+            ("readonly", pal["bg_app"]),
+            ("disabled", pal["bg_app"]),
+        ],
+        foreground=[("disabled", pal["fg_disabled"])],
+        background=[
+            ("active", pal["bg_hover"]),
+            ("readonly", pal["bg_app"]),
+        ],
+        arrowcolor=[("disabled", pal["fg_disabled"])],
+        bordercolor=[("focus", pal["accent"])],
+    )
 
     style.configure(
         "TCheckbutton",
@@ -250,6 +377,11 @@ def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
         foreground=[
             ("selected", pal["fg_heading"] if mode == "light" else "#ffffff")
         ],
+    )
+    style.map(
+        "Treeview.Heading",
+        background=[("active", pal["bg_hover"])],
+        foreground=[("active", pal["fg_heading"])],
     )
 
     style.configure(

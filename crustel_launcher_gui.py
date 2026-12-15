@@ -66,6 +66,13 @@ class SingleWindowLauncher(tk.Tk):
                 pane.apply_theme(mode, pal["canvas_bg"])
             elif pane is not None and hasattr(pane, "canvas"):
                 pane.canvas.configure(bg=pal["canvas_bg"])
+        dialog = getattr(self, "_settings_dialog", None)
+        if dialog is not None:
+            try:
+                if dialog.winfo_exists():
+                    dialog.apply_theme(pal)
+            except tk.TclError:
+                self._settings_dialog = None
 
     def _build_top_settings(self) -> None:
         """Describe the purpose of this function."""
@@ -97,6 +104,7 @@ class SingleWindowLauncher(tk.Tk):
             lang_box,
             textvariable=self.lang_var,
             state="readonly",
+            style="TopBar.TCombobox",
             width=9,
             values=list(LANGUAGE_NAMES.values()),
         )
@@ -156,7 +164,7 @@ class SingleWindowLauncher(tk.Tk):
 
     def _open_settings_dialog(self) -> None:
         """Describe the purpose of this function."""
-        SettingsDialog(
+        self._settings_dialog = SettingsDialog(
             self,
             initial_settings=self.settings,
             on_save=self._on_settings_saved,

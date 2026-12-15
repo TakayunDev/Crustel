@@ -40,6 +40,7 @@ from config_manager import (
     LauncherSettings,
 )
 from i18n_manager import t
+from theme_manager import get_theme_palette
 
 
 class ProgressMixin:
@@ -294,6 +295,7 @@ class ThemedTileCanvasMixin:
     canvas: tk.Canvas
     _theme_mode: str = "dark"
     _canvas_bg: str = "#111317"
+    _theme_generation: int = 0
     _cols: int = 2
     _lazy_timer: str | None = None
     _executor: ThreadPoolExecutor
@@ -313,6 +315,25 @@ class ThemedTileCanvasMixin:
     def _tile_colors(self) -> dict[str, object]:
         """Describe the purpose of this function."""
         return get_tile_colors(self._theme_mode)
+
+    def _create_context_menu(self) -> tk.Menu:
+        """Create a context menu using the active light or dark palette."""
+        pal = get_theme_palette(self._theme_mode)
+        return tk.Menu(
+            self.canvas,
+            tearoff=0,
+            background=pal["bg_card"],
+            foreground=pal["fg_main"],
+            activebackground=pal["bg_selected"],
+            activeforeground=(
+                pal["fg_heading"] if self._theme_mode == "light" else "#ffffff"
+            ),
+            disabledforeground=pal["fg_disabled"],
+            selectcolor=pal["accent"],
+            borderwidth=1,
+            relief=tk.SOLID,
+            activeborderwidth=0,
+        )
 
     def _clear_tile_cache(self, *, clear_pil: bool = True) -> None:
         """Describe the purpose of this function."""
@@ -376,6 +397,7 @@ class ThemedTileCanvasMixin:
     ) -> None:
         """Describe the purpose of this function."""
         gen = self._load_gen
+        theme_gen = self._theme_generation
         pad_rgb = self._tile_colors()["pad_rgb"]
         for idx in indices:
             if idx in self._pil_thumbs or idx in self._inflight_indices:
@@ -387,12 +409,18 @@ class ThemedTileCanvasMixin:
                 i: int = idx,
                 p: Path = path,
                 g: int = gen,
+                tg: int = theme_gen,
                 ctx: str = context_tag,
                 pr=pad_rgb,
             ) -> None:
                 """Describe the purpose of this function."""
                 th = make_thumbnail_pil(p, self._thumb_size, pr)
-                self.after(0, lambda: on_done_callback(g, ctx, i, th))
+                self.after(
+                    0,
+                    lambda: on_done_callback(g, ctx, i, th)
+                    if tg == self._theme_generation
+                    else None,
+                )
 
             self._executor.submit(task)
 
@@ -412,7 +440,7 @@ class SettingsDialog(tk.Toplevel):
         self.grab_set()
 
         theme_mode = getattr(parent, "_active_theme_mode", "dark")
-        self.configure(bg="#ffffff" if theme_mode == "light" else "#1a1d22")
+        self.apply_theme(get_theme_palette(theme_mode))
         self.on_save = on_save
 
         self.vars = {
@@ -453,6 +481,10 @@ class SettingsDialog(tk.Toplevel):
 
         self.bind("<Escape>", lambda _e: self.destroy())
         self.refresh_language()
+
+    def apply_theme(self, palette: dict[str, str]) -> None:
+        """Update the native window background when the OS theme changes."""
+        self.configure(bg=palette["bg_card"])
 
     def refresh_language(self) -> None:
         """Describe the purpose of this function."""
@@ -568,6 +600,10 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.canvas.configure(bg=canvas_bg)
         self._apply_breadcrumb_style()
         if changed and self._initialized:
+            self._theme_generation += 1
+            self._cancel_timers()
+            self._clear_tile_cache(clear_pil=True)
+            self.canvas.delete("all")
             if self.view_mode == "folders" and self._folder_groups:
                 self._render_folder_grid()
             elif self.view_mode == "grid" and self.image_files:
@@ -1622,9 +1658,9 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self, gen: int, mode: str, idx: int, pil_img: Image.Image
     ) -> None:
         """Describe the purpose of this function."""
-        self._inflight_indices.discard(idx)
         if gen != self._load_gen or mode != self.view_mode:
             return
+        self._inflight_indices.discard(idx)
         self._pil_thumbs[idx] = pil_img
         if mode == "folders" and idx < len(self._folder_groups):
             self._draw_folder_tile(idx)
@@ -1877,7 +1913,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         """Describe the purpose of this function."""
         if not items:
             return
-        menu = tk.Menu(self.canvas, tearoff=0)
+        menu = self._create_context_menu()
         for label, callback in items:
             menu.add_command(label=str(label), command=callback)
         try:
@@ -2024,6 +2060,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.alpha_value_var = tk.StringVar(value="0.65")
         ttk.Scale(
             p_row,
+            style="TagRatio.Horizontal.TScale",
             from_=0.0,
             to=1.0,
             orient=tk.HORIZONTAL,
@@ -2555,7 +2592,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self._status_is_idle = False
         self.status_var.set(f"[{hit + 1}/{len(self.result_items)}] {raw_line}")
 
-        menu = tk.Menu(self.canvas, tearoff=0)
+        menu = self._create_context_menu()
         menu.add_command(
             label=t("picker.ctx_find_similar"),
             command=lambda q=str(target_path): self.set_query_and_search(q),
