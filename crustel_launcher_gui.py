@@ -98,6 +98,7 @@ class SingleWindowLauncher(tk.Tk):
         """Describe the purpose of this function."""
         self._active_theme_mode = mode
         pal = apply_ttk_theme(self, mode)
+        self._apply_menu_theme(pal)
         for pane_attr in ("viewer_pane", "picker_pane", "classifier_pane"):
             pane = getattr(self, pane_attr, None)
             if pane is not None and hasattr(pane, "apply_theme"):
@@ -142,9 +143,11 @@ class SingleWindowLauncher(tk.Tk):
         self._refresh_top_bar_texts()
 
     def _build_menu(self) -> None:
-        """Create the File and Help menus."""
-        self.menu_bar = tk.Menu(self)
-        self.file_menu = tk.Menu(self.menu_bar, tearoff=0)
+        """Create a themed in-window menu bar with File and Help menus."""
+        self.menu_bar = ttk.Frame(self, style="MenuBar.TFrame")
+        self.menu_bar.pack(side=tk.TOP, fill=tk.X)
+
+        self.file_menu = tk.Menu(self, tearoff=0)
         self.file_menu.add_command(
             label=t("common.reload_images"),
             command=lambda: self.viewer_pane.reload(None),
@@ -153,19 +156,50 @@ class SingleWindowLauncher(tk.Tk):
         self.file_menu.add_command(
             label=t("common.settings"), command=self._open_settings_dialog
         )
-        self.menu_bar.add_cascade(menu=self.file_menu, label=t("menu.file"))
+        self.file_menu_button = ttk.Menubutton(
+            self.menu_bar,
+            text=t("menu.file"),
+            menu=self.file_menu,
+            style="MenuBar.TMenubutton",
+        )
+        self.file_menu_button.pack(side=tk.LEFT)
 
-        self.help_menu = tk.Menu(self.menu_bar, tearoff=0)
-        self.menu_bar.add_cascade(menu=self.help_menu, label=t("menu.help"))
+        self.help_menu = tk.Menu(self, tearoff=0)
         self.help_menu.add_command(
             label=t("menu.about"), command=self._show_about_dialog
         )
-        self.configure(menu=self.menu_bar)
+        self.help_menu_button = ttk.Menubutton(
+            self.menu_bar,
+            text=t("menu.help"),
+            menu=self.help_menu,
+            style="MenuBar.TMenubutton",
+        )
+        self.help_menu_button.pack(side=tk.LEFT)
+        self._apply_menu_theme(get_theme_palette(self._active_theme_mode))
+
+    def _apply_menu_theme(self, palette: dict[str, str]) -> None:
+        """Apply the active palette to Tk's native menu widgets."""
+        menu_options = {
+            "background": palette["bg_card"],
+            "foreground": palette["fg_main"],
+            "activebackground": palette["bg_hover"],
+            "activeforeground": palette["fg_main"],
+            "disabledforeground": palette["fg_disabled"],
+            "borderwidth": 0,
+            "activeborderwidth": 0,
+            "relief": tk.FLAT,
+        }
+        for menu in (
+            getattr(self, "file_menu", None),
+            getattr(self, "help_menu", None),
+        ):
+            if menu is not None:
+                menu.configure(**menu_options)
 
     def _refresh_menu_texts(self) -> None:
         """Update menu labels after the display language changes."""
-        self.menu_bar.entryconfigure(0, label=t("menu.file"))
-        self.menu_bar.entryconfigure(1, label=t("menu.help"))
+        self.file_menu_button.config(text=t("menu.file"))
+        self.help_menu_button.config(text=t("menu.help"))
         self.file_menu.entryconfigure(0, label=t("common.reload_images"))
         self.file_menu.entryconfigure(2, label=t("common.settings"))
         self.help_menu.entryconfigure(0, label=t("menu.about"))
