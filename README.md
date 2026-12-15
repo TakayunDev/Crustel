@@ -1,4 +1,5 @@
 # Crustel 画像管理・類似検索・カテゴリ分け ランチャー
+[日本語](README.md) | [English](README.en.md)
 
 Crustel のスクリーンショットや画像を管理するためのシングルウィンドウ GUI ランチャーです。
 フォルダ単位／タイル一覧／単体表示のビューア、類似画像検索（`find_similar_images.py` 連携）、2階層カテゴリ分類（`cluster_2tier.py` / `cluster_2tier.py` 連携）、パンくずナビゲーション、JP / EN 多言語切替、OS テーマ（ダーク／ライト）自動追従に対応しています。
