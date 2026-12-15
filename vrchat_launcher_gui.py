@@ -151,10 +151,10 @@ class SingleWindowLauncher(tk.Tk):
 
     def _apply_settings_to_panes(self, reload_viewer: bool = False) -> None:
         """Describe the purpose of this function."""
-        out_path = Path(self.settings.out_path())
+        db_path = Path(self.settings.db_path())
         if hasattr(self.classifier_pane, "_populate_tree"):
-            if out_path.exists():
-                self.classifier_pane._populate_tree(out_path)
+            if db_path.exists():
+                self.classifier_pane._populate_tree(db_path)
             elif hasattr(self.classifier_pane, "tree"):
                 self.classifier_pane.tree.delete(
                     *self.classifier_pane.tree.get_children()
@@ -194,7 +194,9 @@ class SingleWindowLauncher(tk.Tk):
             get_db_path=self.settings.db_path,
             get_out_dir=self.settings.out_path,
             on_done_callback=None,
-            on_select_folder=self.viewer_pane.show_folder_path,
+            on_select_folder=lambda paths: self.viewer_pane.show_search_results(
+                [("[分類]", path) for path in paths]
+            ),
         )
         v_split.add(self.classifier_pane, weight=2)
 

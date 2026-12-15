@@ -12,10 +12,10 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+import numpy as np
 from PIL import Image, ImageTk
 
 from app_logic import (
-    collect_two_tier_tree,
     estimate_progress_from_line,
     get_tile_colors,
     make_thumbnail_pil,
@@ -2556,8 +2556,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self.on_done_callback = on_done_callback
         self.on_select_folder = on_select_folder
         self.after_id: str | None = None
-        self._tree_paths: dict[str, Path] = {}
-        self._last_opened_path: Path | None = None
+        self._tree_paths: dict[str, list[Path]] = {}
         self._suppress_select: bool = False
         self._status_is_idle = True
 
@@ -2620,18 +2619,11 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
 
     def _open_tree_item(self, item_id: str) -> None:
         """Describe the purpose of this function."""
-        folder_path = self._tree_paths.get(item_id)
-        if folder_path is None or not folder_path.exists():
+        image_paths = self._tree_paths.get(item_id)
+        if not image_paths:
             return
-        try:
-            resolved = folder_path.resolve()
-        except Exception:
-            resolved = folder_path
-        if resolved == self._last_opened_path:
-            return
-        self._last_opened_path = resolved
         if self.on_select_folder is not None:
-            self.on_select_folder(folder_path)
+            self.on_select_folder(image_paths)
 
     def _on_tree_select(self, _event=None) -> None:
         """Describe the purpose of this function."""
@@ -2680,7 +2672,6 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self._update_progress(5.0, t("classifier.prep_progress"))
         self.tree.delete(*self.tree.get_children())
         self._tree_paths.clear()
-        self._last_opened_path = None
 
         db_path = self.get_db_path()
         dry_run = self.dry_run_var.get()
@@ -2714,7 +2705,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
                 self.after(
                     0,
                     lambda: self._on_done(
-                        out_dir, returncode, stdout_text, stderr_out
+                        Path(db_path), returncode, stdout_text, stderr_out
                     ),
                 )
             except Exception as e:
@@ -2745,19 +2736,47 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self.status_var.set(t("common.error"))
         messagebox.showerror(t("common.exec_error"), err_msg)
 
-    def _populate_tree(self, out_dir: Path) -> None:
+    def _populate_tree(self, db_path: Path) -> None:
         """Describe the purpose of this function."""
         self.tree.delete(*self.tree.get_children())
         self._tree_paths.clear()
-        self._last_opened_path = None
-        for top, top_count, sub_items in collect_two_tier_tree(out_dir):
-            parent_id = self.tree.insert(
-                "", tk.END, text=top.name, values=(f"{top_count:,}",), open=True
-            )
-            self._tree_paths[parent_id] = top
+        if not db_path.exists():
+            return
+        try:
+            with np.load(db_path, allow_pickle=False) as data:
+                required = ("files", "top_labels", "sub_labels")
+                if any(key not in data for key in required):
+                    return
+                files = [Path(value) for value in data["files"].tolist()]
+                top_labels = data["top_labels"].tolist()
+                sub_labels = data["sub_labels"].tolist()
+        except (OSError, ValueError, KeyError):
+            return
 
-            for sub, sub_count in sub_items:
+        grouped: dict[str, dict[str, list[Path]]] = {}
+        for path, top_label, sub_label in zip(files, top_labels, sub_labels):
+            if not path.is_file():
+                continue
+            grouped.setdefault(str(top_label), {}).setdefault(str(sub_label), []).append(
+                path
+            )
+
+        for top_label in sorted(grouped, key=str.lower):
+            sub_items = grouped[top_label]
+            parent_id = self.tree.insert(
+                "",
+                tk.END,
+                text=top_label,
+                values=(f"{sum(map(len, sub_items.values())):,}",),
+                open=True,
+            )
+            self._tree_paths[parent_id] = [
+                path for paths in sub_items.values() for path in paths
+            ]
+
+            for sub_label in sorted(sub_items, key=str.lower):
+                paths = sub_items[sub_label]
                 sub_id = self.tree.insert(
-                    parent_id, tk.END, text=sub.name, values=(f"{sub_count:,}",)
+                    parent_id, tk.END, text=sub_label, values=(f"{len(paths):,}",)
                 )
-                self._tree_paths[sub_id] = sub
+                self._tree_paths[sub_id] = paths

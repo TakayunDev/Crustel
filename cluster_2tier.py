@@ -968,6 +968,10 @@ def save_cache(
     )
 
 
+
+
+
+
 def main(
     image_dir: Path | str,
     cache_file: Path | str,
@@ -1111,6 +1115,8 @@ def main(
         print(f"DBへ階層分類結果を保存しました: {cache_file}", flush=True)
 
     print("階層振り分けが完了しました。", flush=True)
+
+
 
 
 if __name__ == "__main__":
