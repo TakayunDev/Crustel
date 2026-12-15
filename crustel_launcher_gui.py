@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import tkinter as tk
 from tkinter import ttk
 
@@ -11,10 +12,19 @@ from theme_manager import ThemeWatcher, apply_ttk_theme
 from ui_panes import ClassifierPane, PickerPane, SettingsDialog, ViewerPane
 
 
+def _resource_path(relative_path: str) -> Path:
+    """Resolve a bundled resource path in source and PyInstaller builds."""
+    bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return bundle_dir / relative_path
+
+
 class SingleWindowLauncher(tk.Tk):
     def __init__(self) -> None:
         """Describe the purpose of this function."""
         super().__init__()
+        icon_path = _resource_path("assets/crustel.ico")
+        self.iconbitmap(str(icon_path))
+        self.iconbitmap(default=str(icon_path))
         self.geometry("1520x940")
         self.minsize(1060, 700)
 

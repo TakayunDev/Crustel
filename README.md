@@ -107,6 +107,9 @@ Crustel画像分類/
    作業用フォルダ（例: `D:\Documents\Crustel画像分類`）を作成し、以下のファイルとフォルダを配置します。
 
    * `crustel_launcher_gui.py`
+   * `assets` folder (window icon)
+
+   * `assets` ????
 
    * `config_manager.py`
 

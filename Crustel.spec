@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('locales', 'locales'), ('cluster_2tier.py', '.'), ('find_similar_images.py', '.')]
+datas = [('locales', 'locales'), ('assets', 'assets'), ('cluster_2tier.py', '.'), ('find_similar_images.py', '.')]
 binaries = []
 hiddenimports = ['config_manager', 'app_logic', 'i18n_manager', 'theme_manager', 'ui_panes']
 tmp_ret = collect_all('PIL')
