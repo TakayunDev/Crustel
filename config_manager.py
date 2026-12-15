@@ -60,8 +60,20 @@ def normalize_lang_code(raw: str | None) -> str:
     if not raw:
         return "ja"
     low = raw.strip().lower()
+    if low in ("ja", "jp", "ja-jp"):
+        return "ja"
     if low in ("en", "en-us", "en-gb"):
         return "en"
+    if low in ("zh-hant", "zh-tw", "zh-hk", "zh-mo"):
+        return "zh-hant"
+    if low in ("zh", "zh-cn", "zh-hans", "zh-sg"):
+        return "zh"
+    if low in ("ko", "ko-kr"):
+        return "ko"
+    if low in ("de", "de-de", "de-at", "de-ch"):
+        return "de"
+    if low in ("fr", "fr-fr", "fr-ca", "fr-be", "fr-ch"):
+        return "fr"
     return "ja"
 
 

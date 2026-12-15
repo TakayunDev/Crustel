@@ -11,6 +11,16 @@ from i18n_manager import get_language, set_language, t
 from theme_manager import ThemeWatcher, apply_ttk_theme
 from ui_panes import ClassifierPane, PickerPane, SettingsDialog, ViewerPane
 
+LANGUAGE_NAMES = {
+    "ja": "日本語",
+    "en": "English",
+    "zh": "简体中文",
+    "zh-hant": "繁體中文",
+    "ko": "한국어",
+    "de": "Deutsch",
+    "fr": "Français",
+}
+
 
 def _resource_path(relative_path: str) -> Path:
     """Resolve a bundled resource path in source and PyInstaller builds."""
@@ -82,13 +92,13 @@ class SingleWindowLauncher(tk.Tk):
         self.lang_lbl = ttk.Label(lang_box, text="", style="TopBar.TLabel")
         self.lang_lbl.pack(side=tk.LEFT, padx=(0, 4))
 
-        self.lang_var = tk.StringVar(value="EN" if get_language() == "en" else "JP")
+        self.lang_var = tk.StringVar(value=LANGUAGE_NAMES[get_language()])
         self.lang_combo = ttk.Combobox(
             lang_box,
             textvariable=self.lang_var,
             state="readonly",
-            width=5,
-            values=["JP", "EN"],
+            width=9,
+            values=list(LANGUAGE_NAMES.values()),
         )
         self.lang_combo.pack(side=tk.LEFT)
         self.lang_combo.bind("<<ComboboxSelected>>", self._on_lang_selected)
@@ -103,9 +113,12 @@ class SingleWindowLauncher(tk.Tk):
     def _on_lang_selected(self, _event=None) -> None:
         """Describe the purpose of this function."""
         chosen = self.lang_var.get().strip().lower()
-        target_lang = "en" if chosen == "en" else "ja"
+        target_lang = next(
+            (code for code, name in LANGUAGE_NAMES.items() if name.lower() == chosen),
+            "ja",
+        )
         active = set_language(target_lang)
-        self.lang_var.set("EN" if active == "en" else "JP")
+        self.lang_var.set(LANGUAGE_NAMES[active])
         self.settings.lang = active
         save_settings(self.settings)
 

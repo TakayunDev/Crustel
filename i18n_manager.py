@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable
 
 
-SUPPORTED_LANGS = ("ja", "en")
+SUPPORTED_LANGS = ("ja", "en", "zh", "zh-hant", "ko", "de", "fr")
 LOCALES_DIR = Path(__file__).resolve().parent / "locales"
 
 _current_lang: str = "ja"
@@ -22,6 +22,16 @@ def normalize_lang(lang: str | None) -> str:
         return "ja"
     if lower in ("en", "en-us", "en-gb"):
         return "en"
+    if lower in ("zh-hant", "zh-tw", "zh-hk", "zh-mo"):
+        return "zh-hant"
+    if lower in ("zh", "zh-cn", "zh-hans", "zh-sg"):
+        return "zh"
+    if lower in ("ko", "ko-kr"):
+        return "ko"
+    if lower in ("de", "de-de", "de-at", "de-ch"):
+        return "de"
+    if lower in ("fr", "fr-fr", "fr-ca", "fr-be", "fr-ch"):
+        return "fr"
     return "ja"
 
 

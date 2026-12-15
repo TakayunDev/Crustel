@@ -9,7 +9,8 @@ Crustel is a Windows app for browsing images, finding similar images, and automa
 - Browse images as tiles or one at a time
 - Find similar images from a reference image
 - Categorize images automatically and view the results as a tree
-- Japanese and English interface, with Windows light and dark theme support
+- Japanese, English, Simplified and Traditional Chinese, Korean, German, and French interface
+- Windows light and dark theme support
 
 Categorization uses the pretrained WD-ViT Tagger v3 to predict tags and scores, then applies built-in rules. The first level separates characters from scenery or other images. The second level prioritizes seasonal events such as Christmas, Halloween, New Year, summer, and cherry blossoms. If no event rule matches, it sorts by outfit, such as kimono, maid, swimsuit, or school uniform. Similar search combines the tag features with visual features, which it calculates and caches on the first search.
 
@@ -45,12 +46,12 @@ Crustel/
 ├── ui_panes.py              # Viewer, similar search, and classifier panes
 ├── app_logic.py             # Image processing and subprocesses
 ├── config_manager.py        # Settings and paths
-├── i18n_manager.py          # Japanese and English strings
+├── i18n_manager.py          # Language switching
 ├── theme_manager.py         # Windows theme support
 ├── cluster_2tier.py         # Tag prediction and two-level categorization
 ├── find_similar_images.py   # Similar image search
 ├── assets/                  # App icons
-├── locales/                 # Japanese and English UI text
+├── locales/                 # UI text in seven languages
 ├── README.md
 ├── README.en.md
 └── LICENSE
