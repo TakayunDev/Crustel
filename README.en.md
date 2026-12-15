@@ -76,4 +76,4 @@ python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\
 
 ## License
 
-Crustel is licensed under the [Apache License 2.0](LICENSE). Dependencies and model files may have separate licenses.
+Crustel is licensed under the [Apache License 2.0](LICENSE).

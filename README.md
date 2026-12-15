@@ -76,4 +76,4 @@ python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\
 
 ## ライセンス
 
-Crustel は [Apache License 2.0](LICENSE) のもとで公開しています。依存ライブラリやモデルには、別のライセンスが適用される場合があります。
+Crustel は [Apache License 2.0](LICENSE) で公開しています。
