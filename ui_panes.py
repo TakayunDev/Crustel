@@ -1982,6 +1982,8 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         """Describe the purpose of this function."""
         self.configure(text=t("picker.title"))
         self.query_lbl.config(text=t("picker.query_label"))
+        self.alpha_lbl.config(text=t("picker.alpha_label"))
+        self.top_lbl.config(text=t("picker.top_label"))
         self.choose_btn.config(text=t("common.select"))
         self.run_btn.config(text=t("picker.run"))
         self.view_all_btn.config(text=t("picker.view_all_left"))
@@ -2016,15 +2018,33 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         p_row = ttk.Frame(self)
         p_row.pack(fill=tk.X, pady=(0, 4))
 
-        ttk.Label(p_row, text="alpha:").pack(side=tk.LEFT)
-        self.alpha_var = tk.StringVar(value="0.65")
-        ttk.Entry(p_row, textvariable=self.alpha_var, width=6).pack(
-            side=tk.LEFT, padx=(2, 10)
+        self.alpha_lbl = ttk.Label(p_row, text="")
+        self.alpha_lbl.pack(side=tk.LEFT)
+        self.alpha_var = tk.DoubleVar(value=0.65)
+        self.alpha_value_var = tk.StringVar(value="0.65")
+        ttk.Scale(
+            p_row,
+            from_=0.0,
+            to=1.0,
+            orient=tk.HORIZONTAL,
+            variable=self.alpha_var,
+            command=self._on_alpha_change,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 2))
+        ttk.Label(p_row, textvariable=self.alpha_value_var, width=4).pack(
+            side=tk.LEFT, padx=(0, 10)
         )
 
-        ttk.Label(p_row, text="top:").pack(side=tk.LEFT)
+        self.top_lbl = ttk.Label(p_row, text="")
+        self.top_lbl.pack(side=tk.LEFT)
         self.top_var = tk.StringVar(value="20")
-        ttk.Entry(p_row, textvariable=self.top_var, width=6).pack(
+        ttk.Spinbox(
+            p_row,
+            textvariable=self.top_var,
+            from_=1,
+            to=1000,
+            increment=1,
+            width=5,
+        ).pack(
             side=tk.LEFT, padx=(2, 8)
         )
 
@@ -2084,6 +2104,12 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.canvas.bind("<Button-2>", self._on_canvas_right_click)
         self.canvas.bind("<Control-Button-1>", self._on_ctrl_click)
         self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
+
+    def _on_alpha_change(self, value: str) -> None:
+        """Keep the tag weight and its displayed value at two decimals."""
+        alpha = round(float(value), 2)
+        self.alpha_var.set(alpha)
+        self.alpha_value_var.set(f"{alpha:.2f}")
 
     def shutdown(self) -> None:
         """Describe the purpose of this function."""
@@ -2168,7 +2194,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.result_items.clear()
         self.result_paths.clear()
 
-        alpha = self.alpha_var.get().strip() or "0.65"
+        alpha = f"{self.alpha_var.get():.2f}"
         top = self.top_var.get().strip() or "20"
         root_img_dir = Path(self.get_img_dir())
 

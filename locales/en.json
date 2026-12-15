@@ -55,6 +55,8 @@
   "viewer.count_suffix": "{count:,} imgs",
   "picker.title": "Similarity Picker",
   "picker.query_label": "Query/Img:",
+  "picker.alpha_label": "Tag weight:",
+  "picker.top_label": "Results:",
   "picker.choose_dialog_title": "Select Reference Image",
   "picker.file_type_images": "Image Files",
   "picker.file_type_all": "All Files",
