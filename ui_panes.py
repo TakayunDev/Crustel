@@ -384,9 +384,28 @@ class ThemedTileCanvasMixin:
         total_rows = (total_items + cols - 1) // cols
         top_y = self.canvas.canvasy(0)
         bot_y = self.canvas.canvasy(max(1, self.canvas.winfo_height()))
-        first_row = max(0, int(top_y // cell_h) - LAZY_ROW_BUFFER)
-        last_row = min(total_rows - 1, int(bot_y // cell_h) + LAZY_ROW_BUFFER)
-        return list(range(first_row * cols, min(total_items, (last_row + 1) * cols)))
+        first_visible = max(0, min(total_rows - 1, int(top_y // cell_h)))
+        last_visible = max(
+            first_visible, min(total_rows - 1, int(bot_y // cell_h))
+        )
+        visible = list(
+            range(
+                first_visible * cols,
+                min(total_items, (last_visible + 1) * cols),
+            )
+        )
+        before_start = max(0, first_visible - LAZY_ROW_BUFFER) * cols
+        before_end = first_visible * cols
+        after_start = min(total_items, (last_visible + 1) * cols)
+        after_end = min(
+            total_items,
+            (last_visible + 1 + LAZY_ROW_BUFFER) * cols,
+        )
+        return (
+            visible
+            + list(range(before_start, before_end))
+            + list(range(after_start, after_end))
+        )
 
     def _submit_lazy_thumbnails(
         self,

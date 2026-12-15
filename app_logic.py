@@ -156,13 +156,15 @@ def get_tile_colors(theme_mode: str) -> dict[str, object]:
 def make_thumbnail_pil(path: Path, size: int, pad_rgb: tuple[int, int, int]) -> Image.Image:
     """Describe the purpose of this function."""
     try:
-        if not path.exists():
-            raise FileNotFoundError(f"Not found: {path}")
         with Image.open(path) as img:
             if img.format == "JPEG":
                 img.draft("RGB", (size * 2, size * 2))
+            img.thumbnail(
+                (size, size),
+                Image.Resampling.BILINEAR,
+                reducing_gap=3.0,
+            )
             rgb = img.convert("RGB")
-            rgb.thumbnail((size, size), Image.Resampling.BILINEAR)
 
             tile = Image.new("RGB", (size, size), pad_rgb)
             ox = (size - rgb.width) // 2
@@ -182,13 +184,15 @@ def scan_images_and_groups(
     root_dir: Path,
 ) -> tuple[list[Path], dict[Path, str], list[tuple[str, list[Path]]]]:
     """Describe the purpose of this function."""
-    files = sorted(
-        [
-            p
-            for p in root_dir.rglob("*")
-            if p.is_file() and p.suffix.lower() in IMAGE_EXTS
-        ]
-    )
+    files: list[Path] = []
+    for directory, _, names in os.walk(root_dir):
+        base = Path(directory)
+        files.extend(
+            base / name
+            for name in names
+            if os.path.splitext(name)[1].lower() in IMAGE_EXTS
+        )
+    files.sort()
     rel_folders: dict[Path, str] = {}
     grouped: dict[str, list[Path]] = {}
     for p in files:
