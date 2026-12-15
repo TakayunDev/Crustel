@@ -35,7 +35,6 @@ DEFAULT_CACHE_DIR = _get_windows_cache_dir()
 DEFAULT_IMG_DIR = PICTURES_DIR
 DEFAULT_DB_PATH = DEFAULT_CACHE_DIR / "image_features.npz"
 DEFAULT_PICK_OUT_DIR = DEFAULT_CACHE_DIR / "similar_picked"
-DEFAULT_OUT_DIR = DEFAULT_CACHE_DIR / "clustered_2tier"
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 THUMB_SIZE = 148
@@ -71,8 +70,6 @@ class LauncherSettings:
     img_dir: str
     cache_dir: str
     db_name: str
-    pick_out_name: str
-    out_name: str
     lang: str = "ja"
 
     @classmethod
@@ -82,8 +79,6 @@ class LauncherSettings:
             img_dir=str(DEFAULT_IMG_DIR),
             cache_dir=str(DEFAULT_CACHE_DIR),
             db_name=DEFAULT_DB_PATH.name,
-            pick_out_name=DEFAULT_PICK_OUT_DIR.name,
-            out_name=DEFAULT_OUT_DIR.name,
             lang="ja",
         )
 
@@ -94,10 +89,6 @@ class LauncherSettings:
             img_dir=self.img_dir.strip() or d.img_dir,
             cache_dir=self.cache_dir.strip() or d.cache_dir,
             db_name=normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name),
-            pick_out_name=normalize_entry_name(
-                self.pick_out_name, DEFAULT_PICK_OUT_DIR.name
-            ),
-            out_name=normalize_entry_name(self.out_name, DEFAULT_OUT_DIR.name),
             lang=normalize_lang_code(self.lang),
         )
 
@@ -108,8 +99,6 @@ class LauncherSettings:
             "img_dir": n.img_dir,
             "cache_dir": n.cache_dir,
             "db_name": n.db_name,
-            "pick_out_name": n.pick_out_name,
-            "out_name": n.out_name,
             "lang": n.lang,
         }
 
@@ -124,15 +113,8 @@ class LauncherSettings:
         return str(self.cache_path() / name)
 
     def pick_out_path(self) -> str:
-        """Describe the purpose of this function."""
-        name = normalize_entry_name(self.pick_out_name, DEFAULT_PICK_OUT_DIR.name)
-        return str(self.cache_path() / name)
-
-    def out_path(self) -> str:
-        """Describe the purpose of this function."""
-        name = normalize_entry_name(self.out_name, DEFAULT_OUT_DIR.name)
-        return str(self.cache_path() / name)
-
+        """Return the fixed folder used for copied similarity results."""
+        return str(self.cache_path() / DEFAULT_PICK_OUT_DIR.name)
 
 def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
     """Describe the purpose of this function."""
@@ -163,22 +145,6 @@ def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
             d.db_name = normalize_entry_name(db_name, DEFAULT_DB_PATH.name)
         elif isinstance(db_path_raw, str) and db_path_raw.strip():
             d.db_name = Path(db_path_raw.strip()).name
-
-        pick_name = data.get("pick_out_name")
-        pick_dir_raw = data.get("pick_out_dir")
-        if isinstance(pick_name, str) and pick_name.strip():
-            d.pick_out_name = normalize_entry_name(
-                pick_name, DEFAULT_PICK_OUT_DIR.name
-            )
-        elif isinstance(pick_dir_raw, str) and pick_dir_raw.strip():
-            d.pick_out_name = Path(pick_dir_raw.strip()).name
-
-        out_name = data.get("out_name")
-        out_dir_raw = data.get("out_dir")
-        if isinstance(out_name, str) and out_name.strip():
-            d.out_name = normalize_entry_name(out_name, DEFAULT_OUT_DIR.name)
-        elif isinstance(out_dir_raw, str) and out_dir_raw.strip():
-            d.out_name = Path(out_dir_raw.strip()).name
 
         lang_raw = data.get("lang")
         if isinstance(lang_raw, str) and lang_raw.strip():

@@ -380,7 +380,6 @@ def run_similar_search_process(
 
 def run_classify_process(
     img_dir: Path,
-    out_dir: Path,
     db_path: str,
     dry_run: bool,
     on_line: Callable[[str, int], None],
@@ -391,8 +390,6 @@ def run_classify_process(
         str(CLASSIFY_SCRIPT),
         "--input",
         str(img_dir),
-        "--output",
-        str(out_dir),
         "--db",
         db_path,
     ]

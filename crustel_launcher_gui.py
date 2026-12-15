@@ -203,7 +203,6 @@ class SingleWindowLauncher(tk.Tk):
             v_split,
             get_img_dir=lambda: self.settings.img_dir,
             get_db_path=self.settings.db_path,
-            get_out_dir=self.settings.out_path,
             on_done_callback=None,
             on_select_folder=lambda paths: self.viewer_pane.show_search_results(
                 [("[分類]", path) for path in paths]

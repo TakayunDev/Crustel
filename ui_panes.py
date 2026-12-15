@@ -27,7 +27,6 @@ from config_manager import (
     CLASSIFY_SCRIPT,
     DEFAULT_DB_PATH,
     DEFAULT_IMG_DIR,
-    DEFAULT_OUT_DIR,
     DEFAULT_PICK_OUT_DIR,
     FRAME_CHUNK_SIZE,
     IMAGE_EXTS,
@@ -407,7 +406,7 @@ class SettingsDialog(tk.Toplevel):
     ) -> None:
         """Describe the purpose of this function."""
         super().__init__(parent)
-        self.geometry("640x270")
+        self.geometry("640x250")
         self.minsize(540, 250)
         self.transient(parent)
         self.grab_set()
@@ -420,8 +419,6 @@ class SettingsDialog(tk.Toplevel):
             "img_dir": tk.StringVar(value=initial_settings.img_dir),
             "cache_dir": tk.StringVar(value=initial_settings.cache_dir),
             "db_name": tk.StringVar(value=initial_settings.db_name),
-            "pick_out_name": tk.StringVar(value=initial_settings.pick_out_name),
-            "out_name": tk.StringVar(value=initial_settings.out_name),
         }
 
         f = ttk.Frame(self, padding=16)
@@ -435,11 +432,7 @@ class SettingsDialog(tk.Toplevel):
             f, 1, "settings.cache_dir", "cache_dir", DEFAULT_DB_PATH.parent, pady=(0, 6)
         )
 
-        subs = [
-            ("settings.db_name", "db_name"),
-            ("settings.pick_out_name", "pick_out_name"),
-            ("settings.out_name", "out_name"),
-        ]
+        subs = [("settings.db_name", "db_name")]
         self._sub_labels: list[tuple[ttk.Label, str]] = []
         for r, (i18n_key, key) in enumerate(subs, start=2):
             lbl = ttk.Label(f, text="", style="Muted.TLabel")
@@ -450,7 +443,7 @@ class SettingsDialog(tk.Toplevel):
             )
 
         btns = ttk.Frame(f)
-        btns.grid(row=5, column=0, columnspan=3, sticky=tk.E, pady=(14, 0))
+        btns.grid(row=3, column=0, columnspan=3, sticky=tk.E, pady=(14, 0))
         self.btn_cancel = ttk.Button(btns, text="", command=self.destroy)
         self.btn_cancel.pack(side=tk.RIGHT, padx=(8, 0))
         self.btn_save = ttk.Button(
@@ -512,8 +505,6 @@ class SettingsDialog(tk.Toplevel):
                 img_dir=self.vars["img_dir"].get(),
                 cache_dir=self.vars["cache_dir"].get(),
                 db_name=self.vars["db_name"].get(),
-                pick_out_name=self.vars["pick_out_name"].get(),
-                out_name=self.vars["out_name"].get(),
             ).normalized()
             self.on_save(updated)
         self.destroy()
@@ -1967,7 +1958,9 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         super().__init__(parent, text="", padding=6)
         self.get_img_dir = get_img_dir
         self.get_db_path = get_db_path
-        self.get_pick_out_dir = get_pick_out_dir or (lambda: str(DEFAULT_PICK_OUT_DIR))
+        self.get_pick_out_dir = get_pick_out_dir or (
+            lambda: str(DEFAULT_PICK_OUT_DIR)
+        )
         self.on_open_in_viewer = on_open_in_viewer
         self.on_open_results_in_viewer = on_open_results_in_viewer
 
@@ -2475,9 +2468,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
                 t("common.unselected"), t("picker.select_copy_target")
             )
             return
-        out_dir = Path(
-            self.get_pick_out_dir().strip() or str(DEFAULT_PICK_OUT_DIR)
-        )
+        out_dir = Path(self.get_pick_out_dir())
         out_dir.mkdir(parents=True, exist_ok=True)
         copied = 0
         for idx in targets:
@@ -2544,7 +2535,6 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         parent: tk.Misc,
         get_img_dir,
         get_db_path,
-        get_out_dir=None,
         on_done_callback=None,
         on_select_folder=None,
     ) -> None:
@@ -2552,7 +2542,6 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         super().__init__(parent, text="", padding=6)
         self.get_img_dir = get_img_dir
         self.get_db_path = get_db_path
-        self.get_out_dir = get_out_dir or (lambda: str(DEFAULT_OUT_DIR))
         self.on_done_callback = on_done_callback
         self.on_select_folder = on_select_folder
         self.after_id: str | None = None
@@ -2662,7 +2651,6 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             return
 
         img_dir = Path(self.get_img_dir())
-        out_dir = Path(self.get_out_dir().strip() or str(DEFAULT_OUT_DIR))
         if not img_dir.exists():
             messagebox.showwarning(
                 t("common.error"),
@@ -2702,7 +2690,6 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             try:
                 returncode, stdout_text, stderr_out = run_classify_process(
                     img_dir=img_dir,
-                    out_dir=out_dir,
                     db_path=db_path,
                     dry_run=dry_run,
                     on_line=handle_line,

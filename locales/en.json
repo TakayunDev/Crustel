@@ -29,8 +29,6 @@
   "settings.img_dir": "Image Folder:",
   "settings.cache_dir": "Cache Folder:",
   "settings.db_name": "  └ Feature DB Name:",
-  "settings.pick_out_name": "  └ Pick Output Name:",
-  "settings.out_name": "  └ Category Output Name:",
   "viewer.title": "Image Viewer",
   "viewer.back_folders": "← Folders",
   "viewer.hierarchy": "Folder:",

@@ -29,8 +29,6 @@
   "settings.img_dir": "画像フォルダ:",
   "settings.cache_dir": "キャッシュ保存先:",
   "settings.db_name": "  └ 特徴DB名:",
-  "settings.pick_out_name": "  └ 類似保存先名:",
-  "settings.out_name": "  └ カテゴリ出力先名:",
   "viewer.title": "画像ビューア",
   "viewer.back_folders": "← フォルダ一覧",
   "viewer.hierarchy": "階層:",

@@ -34,6 +34,7 @@ Crustel のスクリーンショットや画像を管理するためのシング
 ```
 Crustel画像分類/
 ├── crustel_launcher_gui.py        # エントリポイント・メインウィンドウ
+|-- assets/crustel.ico # window icon
 ├── config_manager.py             # 設定の読込・保存・パス解決
 ├── app_logic.py                  # 画像スキャン・サムネイル生成・サブプロセス実行・ツリー集計
 ├── i18n_manager.py               # 多言語カタログ読込・t() 翻訳関数・切替通知
@@ -41,7 +42,7 @@ Crustel画像分類/
 ├── ui_panes.py                   # 設定ダイアログ・ViewerPane・PickerPane・ClassifierPane
 ├── find_similar_images.py        # 類似画像検索スクリプト（外部連携）
 ├── cluster_2tier.py       # 2階層カテゴリ分類スクリプト（環境により cluster_2tier.py）
-├── crustel_launcher_settings.json # ユーザー設定保存ファイル（保存時に生成）
+|-- crustel_launcher_settings.json # user settings (generated)
 ├── locales/
 │   ├── ja.json                   # 日本語メッセージ定義
 │   └── en.json                   # 英語メッセージ定義
@@ -109,8 +110,6 @@ Crustel画像分類/
    * `crustel_launcher_gui.py`
    * `assets` folder (window icon)
 
-   * `assets` ????
-
    * `config_manager.py`
 
    * `app_logic.py`
@@ -138,11 +137,11 @@ Crustel画像分類/
    python crustel_launcher_gui.py
    ```
 
-   起動後、左上の **設定** ボタンから画像フォルダ・キャッシュ保存先・特徴 DB 名・類似保存先名・カテゴリ出力先名を指定して **保存** すると、`crustel_launcher_settings.json` が自動生成されます。
+   起動後、左上の **設定** ボタンから画像フォルダー、キャッシュ保存先、特徴 DB 名を設定して **保存** します。
 
 ## 使い方
 
-1. 左上の **設定** ボタンから対象フォルダや出力先名を設定します。
+1. 設定画面で画像フォルダーとキャッシュ保存先を設定します。
 
 2. 左側の **画像ビューア** でフォルダやタイルを選択・ダブルクリックして閲覧します（パンくずリンクや「戻る／進む」で階層移動可能）。
 
