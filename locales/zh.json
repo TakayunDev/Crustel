@@ -40,7 +40,7 @@
   "viewer.preparing": "准备中...",
   "viewer.collecting": "正在扫描图片...",
   "viewer.no_history_back": "没有更早的记录",
-  "viewer.no_history_forward": "没有更新的记录",
+  "viewer.no_history_forward": "没有更晚的记录",
   "viewer.no_images": "没有符合条件的图片",
   "viewer.no_folders": "没有可显示的文件夹",
   "viewer.folder_status": "[文件夹 {idx}/{total}] {label}（{count} 张图片）",

@@ -54,7 +54,7 @@
   "viewer.candidate_badge": "Candidate",
   "viewer.count_suffix": "{count:,} imgs",
   "picker.title": "Similarity Picker",
-  "picker.query_label": "Query/Img:",
+  "picker.query_label": "Reference image:",
   "picker.alpha_label": "Tag weight:",
   "picker.top_label": "Results:",
   "picker.choose_dialog_title": "Select Reference Image",
