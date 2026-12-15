@@ -2220,7 +2220,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
                 t("common.missing_input"), t("picker.enter_query_msg")
             )
             return
-        if not SIMILAR_SCRIPT.exists():
+        if not getattr(sys, "frozen", False) and not SIMILAR_SCRIPT.exists():
             messagebox.showerror(
                 t("common.error"),
                 t("common.script_not_found", path=SIMILAR_SCRIPT),
@@ -2750,7 +2750,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self, on_success=None, *, force_full: bool = False
     ) -> None:
         """Describe the purpose of this function."""
-        if not CLASSIFY_SCRIPT.exists():
+        if not getattr(sys, "frozen", False) and not CLASSIFY_SCRIPT.exists():
             messagebox.showerror(
                 t("common.error"),
                 t("common.script_not_found", path=CLASSIFY_SCRIPT),
