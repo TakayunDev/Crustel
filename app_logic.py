@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,67 @@ from PIL import Image, ImageDraw
 from config_manager import CLASSIFY_SCRIPT, IMAGE_EXTS, SIMILAR_SCRIPT
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+_PROCESS_GROUP_FLAGS = (
+    subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+)
+_ACTIVE_PROCESSES: set[subprocess.Popen] = set()
+_PROCESS_LOCK = threading.Lock()
+_SHUTTING_DOWN = False
+
+
+def _register_process(proc: subprocess.Popen) -> None:
+    """Track a child process, stopping it immediately if shutdown has started."""
+    with _PROCESS_LOCK:
+        should_stop = _SHUTTING_DOWN
+        if not should_stop:
+            _ACTIVE_PROCESSES.add(proc)
+    if should_stop:
+        _terminate_process_tree(proc)
+
+
+def _unregister_process(proc: subprocess.Popen) -> None:
+    """Remove a completed child process from the active process set."""
+    with _PROCESS_LOCK:
+        _ACTIVE_PROCESSES.discard(proc)
+
+
+def _terminate_process_tree(proc: subprocess.Popen) -> None:
+    """Stop a child process and any subprocesses it started."""
+    if proc.poll() is not None:
+        return
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                creationflags=_CREATE_NO_WINDOW,
+                check=False,
+            )
+            if proc.poll() is None:
+                proc.kill()
+        else:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def stop_child_processes() -> None:
+    """Stop all active child process trees during application shutdown."""
+    global _SHUTTING_DOWN
+    with _PROCESS_LOCK:
+        _SHUTTING_DOWN = True
+        processes = list(_ACTIVE_PROCESSES)
+    for proc in processes:
+        _terminate_process_tree(proc)
 
 
 def _get_python_executable() -> str:
@@ -228,8 +290,10 @@ def run_similar_search_process(
         errors="replace",
         bufsize=1,
         env=_build_child_env(),
-        creationflags=_CREATE_NO_WINDOW,
+        creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
+        start_new_session=sys.platform != "win32",
     )
+    _register_process(proc)
 
     name_index: dict[str, Path] | None = None
 
@@ -305,9 +369,12 @@ def run_similar_search_process(
     t_out.start()
     t_err.start()
 
-    returncode = proc.wait()
-    t_out.join(timeout=2.0)
-    t_err.join(timeout=2.0)
+    try:
+        returncode = proc.wait()
+    finally:
+        _unregister_process(proc)
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
     return parsed, returncode, "\n".join(stderr_lines)
 
 
@@ -341,8 +408,10 @@ def run_classify_process(
         errors="replace",
         bufsize=1,
         env=_build_child_env(),
-        creationflags=_CREATE_NO_WINDOW,
+        creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
+        start_new_session=sys.platform != "win32",
     )
+    _register_process(proc)
 
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
@@ -370,9 +439,12 @@ def run_classify_process(
     t_out.start()
     t_err.start()
 
-    returncode = proc.wait()
-    t_out.join(timeout=2.0)
-    t_err.join(timeout=2.0)
+    try:
+        returncode = proc.wait()
+    finally:
+        _unregister_process(proc)
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
     return returncode, "\n".join(stdout_lines), "\n".join(stderr_lines)
 
 

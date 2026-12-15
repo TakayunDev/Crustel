@@ -4,6 +4,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
+from app_logic import stop_child_processes
 from config_manager import LauncherSettings, load_settings, save_settings
 from i18n_manager import get_language, set_language, t
 from theme_manager import ThemeWatcher, apply_ttk_theme
@@ -206,6 +207,7 @@ class SingleWindowLauncher(tk.Tk):
 
     def _on_close(self) -> None:
         """Describe the purpose of this function."""
+        stop_child_processes()
         if hasattr(self, "_theme_watcher"):
             self._theme_watcher.stop()
         self.viewer_pane.shutdown()
