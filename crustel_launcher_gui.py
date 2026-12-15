@@ -255,6 +255,9 @@ class SingleWindowLauncher(tk.Tk):
             style="MenuBar.TMenubutton",
         )
         self.help_menu_button.pack(side=tk.LEFT)
+        self.bind("<Alt-f>", lambda _: self.file_menu_button.event_generate("<<Invoke>>"))
+        self.bind("<Alt-h>", lambda _: self.help_menu_button.event_generate("<<Invoke>>"))
+        self.bind("<F10>", lambda _: self.file_menu_button.event_generate("<<Invoke>>"))
         self._apply_menu_theme(get_theme_palette(self._active_theme_mode))
 
     def _apply_menu_theme(self, palette: dict[str, str]) -> None:

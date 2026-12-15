@@ -247,16 +247,20 @@ def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
     style.configure("TFrame", background=pal["bg_card"])
     style.configure("TopBar.TFrame", background=pal["bg_app"])
     style.configure("MenuBar.TFrame", background=pal["bg_app"])
+    # A flat menu heading without the dropdown indicator or button border.
+    style.layout("MenuBar.TMenubutton", [
+        ("Menubutton.padding", {
+            "sticky": "nswe",
+            "children": [("Menubutton.label", {"sticky": "nswe"})],
+        }),
+    ])
     style.configure(
         "MenuBar.TMenubutton",
         background=pal["bg_app"],
         foreground=pal["fg_main"],
-        bordercolor=pal["bg_app"],
-        lightcolor=pal["bg_app"],
-        darkcolor=pal["bg_app"],
-        padding=(10, 5),
-        relief="flat",
-        arrowcolor=pal["fg_sub"],
+        font="TkMenuFont",
+        padding=(7, 2),
+        anchor="center",
     )
     style.map(
         "MenuBar.TMenubutton",
@@ -265,7 +269,6 @@ def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
             ("active", pal["bg_hover"]),
         ],
         foreground=[("disabled", pal["fg_disabled"])],
-        arrowcolor=[("disabled", pal["fg_disabled"])],
     )
     style.configure("TLabel", background=pal["bg_card"], foreground=pal["fg_main"])
     style.configure(
