@@ -2563,6 +2563,11 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self._build_ui()
         self.refresh_language()
 
+    def apply_theme(self, mode: str, _canvas_bg: str = "") -> None:
+        """Update the classifier log colors for the active theme."""
+        self._theme_mode = mode
+        self._apply_command_log_theme()
+
     def refresh_language(self) -> None:
         """Describe the purpose of this function."""
         self.configure(text=t("classifier.title"))

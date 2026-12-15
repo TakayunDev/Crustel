@@ -39,7 +39,7 @@ class SingleWindowLauncher(tk.Tk):
         """Describe the purpose of this function."""
         self._active_theme_mode = mode
         pal = apply_ttk_theme(self, mode)
-        for pane_attr in ("viewer_pane", "picker_pane"):
+        for pane_attr in ("viewer_pane", "picker_pane", "classifier_pane"):
             pane = getattr(self, pane_attr, None)
             if pane is not None and hasattr(pane, "apply_theme"):
                 pane.apply_theme(mode, pal["canvas_bg"])
