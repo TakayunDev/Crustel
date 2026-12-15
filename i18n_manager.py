@@ -14,6 +14,7 @@ _listeners: list[Callable[[str], None]] = []
 
 
 def normalize_lang(lang: str | None) -> str:
+    """Describe the purpose of this function."""
     if not lang:
         return "ja"
     lower = lang.strip().lower()
@@ -25,6 +26,7 @@ def normalize_lang(lang: str | None) -> str:
 
 
 def _load_catalog(lang: str) -> dict[str, str]:
+    """Describe the purpose of this function."""
     norm = normalize_lang(lang)
     if norm in _catalogs:
         return _catalogs[norm]
@@ -46,6 +48,7 @@ def _load_catalog(lang: str) -> dict[str, str]:
 
 
 def set_language(lang: str) -> str:
+    """Describe the purpose of this function."""
     global _current_lang
     norm = normalize_lang(lang)
     _load_catalog("ja")
@@ -60,20 +63,24 @@ def set_language(lang: str) -> str:
 
 
 def get_language() -> str:
+    """Describe the purpose of this function."""
     return _current_lang
 
 
 def register_language_listener(callback: Callable[[str], None]) -> None:
+    """Describe the purpose of this function."""
     if callback not in _listeners:
         _listeners.append(callback)
 
 
 def unregister_language_listener(callback: Callable[[str], None]) -> None:
+    """Describe the purpose of this function."""
     if callback in _listeners:
         _listeners.remove(callback)
 
 
 def t(key: str, **kwargs: object) -> str:
+    """Describe the purpose of this function."""
     active_map = _load_catalog(_current_lang)
     fallback_map = _load_catalog("ja")
     template = active_map.get(key)

@@ -62,6 +62,7 @@ class ProgressMixin:
 
     @staticmethod
     def _format_mmss(seconds: float) -> str:
+        """Describe the purpose of this function."""
         total_sec = max(0, int(round(seconds)))
         hours, rem = divmod(total_sec, 3600)
         minutes, secs = divmod(rem, 60)
@@ -70,15 +71,18 @@ class ProgressMixin:
         return f"{minutes:02d}:{secs:02d}"
 
     def _format_eta(self, seconds: float) -> str:
+        """Describe the purpose of this function."""
         return f"ETA {self._format_mmss(seconds)}"
 
     def _reset_eta_timer(self) -> None:
+        """Describe the purpose of this function."""
         self._progress_start_time: float | None = None
         self._phase_start_time: float | None = None
         self._in_model_load_phase: bool = False
         self._last_eta_text: str = ""
 
     def _init_progress_ui(self, parent: tk.Misc, before_widget: tk.Misc) -> None:
+        """Describe the purpose of this function."""
         self._progress_value: float = 0.0
         self._progress_before = before_widget
         self._reset_eta_timer()
@@ -135,6 +139,7 @@ class ProgressMixin:
         self._apply_command_log_theme()
 
     def _apply_command_log_theme(self) -> None:
+        """Describe the purpose of this function."""
         if not hasattr(self, "command_log_text"):
             return
         is_light = getattr(self, "_theme_mode", "dark") == "light"
@@ -149,6 +154,7 @@ class ProgressMixin:
         )
 
     def _clear_command_log(self) -> None:
+        """Describe the purpose of this function."""
         if not hasattr(self, "command_log_text"):
             return
         self.command_log_text.configure(state=tk.NORMAL)
@@ -177,6 +183,7 @@ class ProgressMixin:
         self.command_log_text.configure(state=tk.DISABLED)
 
     def _set_progress_visible(self, visible: bool) -> None:
+        """Describe the purpose of this function."""
         if visible:
             self._reset_eta_timer()
             self._clear_command_log()
@@ -217,6 +224,7 @@ class ProgressMixin:
 
     @classmethod
     def _is_model_load_log(cls, detail: str, clamped: float) -> bool:
+        """Describe the purpose of this function."""
         low = detail.lower()
         has_kw = any(kw in low for kw in cls._MODEL_LOAD_KEYWORDS)
         if has_kw and clamped < 100.0:
@@ -225,6 +233,7 @@ class ProgressMixin:
 
     @classmethod
     def _estimate_load_duration_from_log(cls, detail: str, elapsed: float) -> float:
+        """Describe the purpose of this function."""
         low = detail.lower()
         base_sec = 20.0 if any(kw in low for kw in cls._DOWNLOAD_KEYWORDS) else 10.0
         if elapsed >= base_sec:
@@ -232,6 +241,7 @@ class ProgressMixin:
         return base_sec
 
     def _update_progress(self, value: float, detail: str = "") -> None:
+        """Describe the purpose of this function."""
         clamped = max(0.0, min(100.0, value))
         now = time.monotonic()
         detail_clean = detail.strip()
@@ -290,6 +300,7 @@ class ThemedTileCanvasMixin:
     _executor: ThreadPoolExecutor
 
     def _init_tile_state(self, thumb_size: int, tile_pad: int) -> None:
+        """Describe the purpose of this function."""
         self._thumb_size = thumb_size
         self._tile_pad = tile_pad
         self._pil_thumbs: dict[int, Image.Image] = {}
@@ -301,9 +312,11 @@ class ThemedTileCanvasMixin:
         self._executor = ThreadPoolExecutor(max_workers=THUMB_WORKERS)
 
     def _tile_colors(self) -> dict[str, object]:
+        """Describe the purpose of this function."""
         return get_tile_colors(self._theme_mode)
 
     def _clear_tile_cache(self, *, clear_pil: bool = True) -> None:
+        """Describe the purpose of this function."""
         if clear_pil:
             self._pil_thumbs.clear()
         self._tk_thumbs.clear()
@@ -313,6 +326,7 @@ class ThemedTileCanvasMixin:
     def _calc_cell_metrics(
         self, min_width: int, label_height: int
     ) -> tuple[int, int, int]:
+        """Describe the purpose of this function."""
         cw = self.canvas.winfo_width()
         if cw <= 1:
             cw = max(min_width, self.winfo_width() - 28)
@@ -324,6 +338,7 @@ class ThemedTileCanvasMixin:
     def _hit_test_tagged_tile(
         self, event: tk.Event, tag_prefixes: tuple[str, ...]
     ) -> int | None:
+        """Describe the purpose of this function."""
         cx = self.canvas.canvasx(event.x)
         cy = self.canvas.canvasy(event.y)
         overlapping = self.canvas.find_overlapping(cx - 1, cy - 1, cx + 1, cy + 1)
@@ -343,6 +358,7 @@ class ThemedTileCanvasMixin:
     def _visible_row_indices(
         self, total_items: int, cols: int, cell_h: int
     ) -> list[int]:
+        """Describe the purpose of this function."""
         if total_items <= 0:
             return []
         total_rows = (total_items + cols - 1) // cols
@@ -359,6 +375,7 @@ class ThemedTileCanvasMixin:
         on_done_callback,
         context_tag: str,
     ) -> None:
+        """Describe the purpose of this function."""
         gen = self._load_gen
         pad_rgb = self._tile_colors()["pad_rgb"]
         for idx in indices:
@@ -374,6 +391,7 @@ class ThemedTileCanvasMixin:
                 ctx: str = context_tag,
                 pr=pad_rgb,
             ) -> None:
+                """Describe the purpose of this function."""
                 th = make_thumbnail_pil(p, self._thumb_size, pr)
                 self.after(0, lambda: on_done_callback(g, ctx, i, th))
 
@@ -387,6 +405,7 @@ class SettingsDialog(tk.Toplevel):
         initial_settings: LauncherSettings,
         on_save,
     ) -> None:
+        """Describe the purpose of this function."""
         super().__init__(parent)
         self.geometry("640x270")
         self.minsize(540, 250)
@@ -443,6 +462,7 @@ class SettingsDialog(tk.Toplevel):
         self.refresh_language()
 
     def refresh_language(self) -> None:
+        """Describe the purpose of this function."""
         self.title(t("settings.title"))
         self.lbl_img_dir.config(text=t("settings.img_dir"))
         self.lbl_cache_dir.config(text=t("settings.cache_dir"))
@@ -462,6 +482,7 @@ class SettingsDialog(tk.Toplevel):
         fallback_dir: Path,
         pady,
     ) -> tuple[ttk.Label, ttk.Button]:
+        """Describe the purpose of this function."""
         lbl = ttk.Label(parent, text="")
         lbl.grid(row=row, column=0, sticky=tk.W, pady=pady)
         ttk.Entry(parent, textvariable=self.vars[key]).grid(
@@ -476,6 +497,7 @@ class SettingsDialog(tk.Toplevel):
         return lbl, btn
 
     def _pick_directory(self, key: str, fallback_dir: Path) -> None:
+        """Describe the purpose of this function."""
         d = filedialog.askdirectory(
             parent=self,
             initialdir=self.vars[key].get() or str(fallback_dir) or str(Path.home()),
@@ -484,6 +506,7 @@ class SettingsDialog(tk.Toplevel):
             self.vars[key].set(d)
 
     def _save(self) -> None:
+        """Describe the purpose of this function."""
         if self.on_save:
             updated = LauncherSettings(
                 img_dir=self.vars["img_dir"].get(),
@@ -503,6 +526,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         get_img_dir,
         on_pick_similar=None,
     ) -> None:
+        """Describe the purpose of this function."""
         super().__init__(parent, text="", padding=6)
         self.get_img_dir = get_img_dir
         self.on_pick_similar = on_pick_similar
@@ -545,6 +569,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._start_mouse_side_button_poll()
 
     def apply_theme(self, mode: str, canvas_bg: str) -> None:
+        """Describe the purpose of this function."""
         changed = (self._theme_mode != mode) or (self._canvas_bg != canvas_bg)
         self._theme_mode = mode
         self._canvas_bg = canvas_bg
@@ -563,6 +588,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _apply_breadcrumb_style(self) -> None:
+        """Describe the purpose of this function."""
         style = ttk.Style(self)
         is_light = self._theme_mode == "light"
         self._bc_bar_bg = "#f8fafc" if is_light else "#16191f"
@@ -576,6 +602,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.breadcrumb_bar.configure(style="BreadcrumbBar.TFrame")
 
     def refresh_language(self) -> None:
+        """Describe the purpose of this function."""
         self.configure(text=t("viewer.title"))
         self.reload_btn.config(text=t("common.reload"))
         self.back_folders_btn.config(text=t("viewer.back_folders"))
@@ -605,6 +632,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.info_var.set(t("viewer.preparing"))
 
     def _sync_mode_button_text(self) -> None:
+        """Describe the purpose of this function."""
         if self.view_mode == "folders":
             self.mode_btn.config(text=t("viewer.to_tiles_mode"))
         elif self.view_mode == "grid":
@@ -613,6 +641,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.mode_btn.config(text=t("viewer.to_grid_mode"))
 
     def _build_ui(self) -> None:
+        """Describe the purpose of this function."""
         top_bar = ttk.Frame(self)
         top_bar.pack(fill=tk.X, pady=(0, 4))
 
@@ -714,6 +743,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _build_breadcrumb_nodes(self) -> list[tuple[str, object | None]]:
+        """Describe the purpose of this function."""
         nodes: list[tuple[str, object | None]] = []
         if self._folder_groups:
             nodes.append((t("viewer.bc_folders"), self.show_folder_grid))
@@ -747,6 +777,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         return nodes
 
     def _switch_to_grid_from_breadcrumb(self) -> None:
+        """Describe the purpose of this function."""
         if not self.image_files:
             return
         if self.view_mode != "grid":
@@ -755,6 +786,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._enter_mode(self._load_gen)
 
     def _jump_to_folder_label(self, folder_label: str) -> None:
+        """Describe the purpose of this function."""
         if not self.all_image_files:
             return
         matched = [
@@ -773,6 +805,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._apply_image_list(self._load_gen, matched, None, force_mode="grid")
 
     def _open_current_in_single(self) -> None:
+        """Describe the purpose of this function."""
         if not (0 <= self.current_idx < len(self.image_files)):
             return
         if self.view_mode != "single":
@@ -781,6 +814,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._enter_mode(self._load_gen)
 
     def _refresh_breadcrumb(self) -> None:
+        """Describe the purpose of this function."""
         if not hasattr(self, "breadcrumb_bar"):
             return
         for child in self.breadcrumb_bar.winfo_children():
@@ -849,6 +883,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 )
 
     def shutdown(self) -> None:
+        """Describe the purpose of this function."""
         self._load_gen += 1
         self._cancel_timers()
         if self._mouse_poll_timer is not None:
@@ -860,9 +895,11 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def _start_mouse_side_button_poll(self) -> None:
+        """Describe the purpose of this function."""
         self._poll_mouse_side_buttons()
 
     def _poll_mouse_side_buttons(self) -> None:
+        """Describe the purpose of this function."""
         self._mouse_poll_timer = None
         try:
             if not self.winfo_exists():
@@ -904,6 +941,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             pass
 
     def _cancel_timers(self) -> None:
+        """Describe the purpose of this function."""
         for timer in (self._lazy_timer, self._chunk_timer):
             if timer is not None:
                 self.after_cancel(timer)
@@ -911,11 +949,13 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._chunk_timer = None
 
     def start_initial_load(self) -> None:
+        """Describe the purpose of this function."""
         if not self._initialized:
             self._initialized = True
             self.after(30, lambda: self.reload(None))
 
     def _update_history_buttons(self) -> None:
+        """Describe the purpose of this function."""
         if hasattr(self, "back_btn"):
             self.back_btn.state(["!disabled"] if self._history_back else ["disabled"])
         if hasattr(self, "forward_btn"):
@@ -926,6 +966,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def _snapshot_state(
         self,
     ) -> tuple[str, str | None, list[Path], int, dict[Path, str]]:
+        """Describe the purpose of this function."""
         return (
             self.view_mode,
             self._current_folder_label,
@@ -935,6 +976,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         )
 
     def _push_history(self) -> None:
+        """Describe the purpose of this function."""
         if self.current_idx < 0 and self.view_mode != "folders":
             return
         snap = self._snapshot_state()
@@ -944,6 +986,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._update_history_buttons()
 
     def _sync_combo_to_folder(self, folder_label: str | None) -> None:
+        """Describe the purpose of this function."""
         all_text = t("common.all")
         if folder_label is None:
             self.folder_filter_var.set(all_text)
@@ -957,6 +1000,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def _restore_snapshot(
         self, snap: tuple[str, str | None, list[Path], int, dict[Path, str]]
     ) -> None:
+        """Describe the purpose of this function."""
         mode, folder_label, files, idx, badges = snap
         self._load_gen += 1
         gen = self._load_gen
@@ -985,6 +1029,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def navigate_back(self) -> None:
+        """Describe the purpose of this function."""
         if not self._history_back:
             self.info_var.set(t("viewer.no_history_back"))
             self._update_history_buttons()
@@ -995,6 +1040,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._restore_snapshot(prev_snap)
 
     def navigate_forward(self) -> None:
+        """Describe the purpose of this function."""
         if not self._history_forward:
             self.info_var.set(t("viewer.no_history_forward"))
             self._update_history_buttons()
@@ -1005,12 +1051,14 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._restore_snapshot(next_snap)
 
     def _rel_path_str(self, file_path: Path) -> str:
+        """Describe the purpose of this function."""
         try:
             return file_path.relative_to(self._root_folder).as_posix()
         except ValueError:
             return file_path.name
 
     def _rel_dir_str(self, file_path: Path) -> str:
+        """Describe the purpose of this function."""
         rel_str = self._rel_path_str(file_path)
         return (
             t("common.root_folder")
@@ -1019,6 +1067,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         )
 
     def reload(self, target_file: Path | None) -> None:
+        """Describe the purpose of this function."""
         self._initialized = True
         self._load_gen += 1
         gen = self._load_gen
@@ -1059,6 +1108,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         ).start()
 
     def _reset_render_state(self) -> None:
+        """Describe the purpose of this function."""
         self._clear_tile_cache(clear_pil=True)
         self._photo_ref = None
         self.canvas.delete("all")
@@ -1069,6 +1119,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         scanned: tuple[list[Path], dict[Path, str], list[tuple[str, list[Path]]]],
         target_file: Path | None,
     ) -> None:
+        """Describe the purpose of this function."""
         if gen != self._load_gen:
             return
 
@@ -1115,6 +1166,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def show_search_results(
         self, items: list[tuple[str, Path]], selected_idx: int = 0
     ) -> None:
+        """Describe the purpose of this function."""
         if not items:
             return
         self._push_history()
@@ -1144,6 +1196,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def show_folder_path(self, folder_path: Path) -> None:
+        """Describe the purpose of this function."""
         target_dir = Path(folder_path)
         if not target_dir.exists():
             self.info_var.set(t("common.folder_not_found", path=target_dir))
@@ -1188,6 +1241,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def show_folder_grid(self) -> None:
+        """Describe the purpose of this function."""
         if not self._folder_groups:
             return
         self._push_history()
@@ -1199,6 +1253,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _open_selected_folder(self) -> None:
+        """Describe the purpose of this function."""
         if self.view_mode != "folders" or not self._folder_groups:
             return
         self._push_history()
@@ -1212,6 +1267,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _on_folder_filter_changed(self, _event=None) -> None:
+        """Describe the purpose of this function."""
         if not self.all_image_files:
             return
         self._push_history()
@@ -1232,6 +1288,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _get_active_folder_filter(self) -> str | None:
+        """Describe the purpose of this function."""
         val = self.folder_filter_var.get()
         if not val or val in ("すべて", "All", t("common.all")):
             return None
@@ -1244,6 +1301,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         target_file: Path | None,
         force_mode: str = "grid",
     ) -> None:
+        """Describe the purpose of this function."""
         self.image_files = files
         if not files:
             self.current_idx = -1
@@ -1270,6 +1328,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def focus_file(self, target_file: Path) -> None:
+        """Describe the purpose of this function."""
         if not self.all_image_files:
             self.reload(target_file)
             return
@@ -1291,6 +1350,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def toggle_view_mode(self) -> None:
+        """Describe the purpose of this function."""
         if self.view_mode == "folders":
             self._open_selected_folder()
             return
@@ -1302,6 +1362,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _enter_mode(self, gen: int) -> None:
+        """Describe the purpose of this function."""
         self._cancel_timers()
         self._reset_render_state()
         self.canvas.configure(bg=self._canvas_bg)
@@ -1332,6 +1393,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _update_scrollbar(self) -> None:
+        """Describe the purpose of this function."""
         has_items = (self.view_mode == "folders" and bool(self._folder_groups)) or (
             self.view_mode == "grid" and bool(self.image_files)
         )
@@ -1342,10 +1404,12 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.v_scroll.pack_forget()
 
     def _on_scrollbar(self, *args) -> None:
+        """Describe the purpose of this function."""
         self.canvas.yview(*args)
         self._schedule_lazy_load()
 
     def _calc_grid_layout(self) -> tuple[int, int, int]:
+        """Describe the purpose of this function."""
         return self._calc_cell_metrics(min_width=240, label_height=38)
 
     def _draw_tile_box_and_thumb(
@@ -1361,6 +1425,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         sel_bg: str,
         sel_border: str,
     ) -> None:
+        """Describe the purpose of this function."""
         tc = self._tile_colors()
         self.canvas.create_rectangle(
             x0 - 2,
@@ -1393,6 +1458,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             )
 
     def _render_folder_grid(self) -> None:
+        """Describe the purpose of this function."""
         if not self._folder_groups:
             self.info_var.set(t("viewer.no_folders"))
             self._refresh_breadcrumb()
@@ -1413,6 +1479,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._schedule_lazy_load(delay_ms=10)
 
     def _draw_folder_tile(self, idx: int) -> None:
+        """Describe the purpose of this function."""
         if idx < 0 or idx >= len(self._folder_groups):
             return
         tc = self._tile_colors()
@@ -1463,6 +1530,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         )
 
     def _update_folder_status(self) -> None:
+        """Describe the purpose of this function."""
         if not self._folder_groups:
             return
         idx = max(0, min(self._selected_folder_idx, len(self._folder_groups) - 1))
@@ -1479,6 +1547,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _start_chunked_grid_render(self, gen: int) -> None:
+        """Describe the purpose of this function."""
         cols, cell_w, cell_h = self._calc_grid_layout()
         self._cols = cols
         rows = (len(self.image_files) + cols - 1) // cols
@@ -1500,6 +1569,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def _render_remaining_chunks(
         self, gen: int, next_idx: int, skip_range: tuple[int, int]
     ) -> None:
+        """Describe the purpose of this function."""
         self._chunk_timer = None
         if gen != self._load_gen or self.view_mode != "grid":
             return
@@ -1523,6 +1593,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             )
 
     def _schedule_lazy_load(self, delay_ms: int = 50) -> None:
+        """Describe the purpose of this function."""
         if self.view_mode not in {"folders", "grid"}:
             return
         if self._lazy_timer is not None:
@@ -1530,6 +1601,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._lazy_timer = self.after(delay_ms, self._run_lazy_load)
 
     def _run_lazy_load(self) -> None:
+        """Describe the purpose of this function."""
         self._lazy_timer = None
         if self.view_mode not in {"folders", "grid"}:
             return
@@ -1558,6 +1630,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def _on_lazy_thumb_done(
         self, gen: int, mode: str, idx: int, pil_img: Image.Image
     ) -> None:
+        """Describe the purpose of this function."""
         self._inflight_indices.discard(idx)
         if gen != self._load_gen or mode != self.view_mode:
             return
@@ -1568,6 +1641,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._draw_single_tile(idx)
 
     def _draw_single_tile(self, idx: int) -> None:
+        """Describe the purpose of this function."""
         if idx < 0 or idx >= len(self.image_files):
             return
         tc = self._tile_colors()
@@ -1623,6 +1697,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         )
 
     def _scroll_to_current_tile(self) -> None:
+        """Describe the purpose of this function."""
         if self.current_idx not in self._tile_coords:
             return
         _, y0, _, _ = self._tile_coords[self.current_idx]
@@ -1636,9 +1711,11 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._schedule_lazy_load(delay_ms=20)
 
     def _hit_test_tile(self, event: tk.Event) -> int | None:
+        """Describe the purpose of this function."""
         return self._hit_test_tagged_tile(event, ("tile_", "ftile_"))
 
     def _on_canvas_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         self.canvas.focus_set()
         hit = self._hit_test_tile(event)
         if hit is None:
@@ -1660,6 +1737,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._update_status_label()
 
     def _on_canvas_double_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         hit = self._hit_test_tile(event)
         if hit is None:
             return
@@ -1675,6 +1753,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._refresh_breadcrumb()
 
     def _on_mousewheel(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         if self.view_mode in {"folders", "grid"}:
             steps = int(-1 * (event.delta / 120)) if event.delta else 0
             if steps != 0:
@@ -1682,6 +1761,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 self._schedule_lazy_load()
 
     def _render_single(self) -> None:
+        """Describe the purpose of this function."""
         if not (0 <= self.current_idx < len(self.image_files)):
             return
         self.canvas.configure(bg=self._canvas_bg)
@@ -1723,6 +1803,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._refresh_breadcrumb()
 
     def _update_status_label(self) -> None:
+        """Describe the purpose of this function."""
         if not (0 <= self.current_idx < len(self.image_files)):
             return
         p = self.image_files[self.current_idx]
@@ -1738,6 +1819,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def _on_configure(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         if event.widget is not self:
             return
         if self.view_mode == "folders" and self._folder_groups:
@@ -1759,6 +1841,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._render_single()
 
     def _on_arrow_key(self, delta: int) -> None:
+        """Describe the purpose of this function."""
         if self.view_mode == "single":
             if delta < 0:
                 self.prev_image()
@@ -1766,6 +1849,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 self.next_image()
 
     def prev_image(self) -> None:
+        """Describe the purpose of this function."""
         if not self.image_files:
             return
         prev = self.current_idx
@@ -1773,6 +1857,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._after_index_change(prev)
 
     def next_image(self) -> None:
+        """Describe the purpose of this function."""
         if not self.image_files:
             return
         prev = self.current_idx
@@ -1780,6 +1865,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._after_index_change(prev)
 
     def _after_index_change(self, prev: int) -> None:
+        """Describe the purpose of this function."""
         if self.view_mode == "single":
             self._render_single()
         elif self.view_mode == "grid":
@@ -1790,12 +1876,14 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._scroll_to_current_tile()
 
     def _trigger_similar_search(self) -> None:
+        """Describe the purpose of this function."""
         if not (0 <= self.current_idx < len(self.image_files)):
             return
         if self.on_pick_similar is not None:
             self.on_pick_similar(str(self.image_files[self.current_idx]))
 
     def _show_context_menu(self, event: tk.Event, items: list[tuple[str, object]]) -> None:
+        """Describe the purpose of this function."""
         if not items:
             return
         menu = tk.Menu(self.canvas, tearoff=0)
@@ -1810,6 +1898,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 pass
 
     def _on_canvas_right_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         self.canvas.focus_set()
 
         if self.view_mode == "folders":
@@ -1824,6 +1913,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self._update_folder_status()
 
             def _open_hit_folder() -> None:
+                """Describe the purpose of this function."""
                 self._selected_folder_idx = hit
                 self._open_selected_folder()
 
@@ -1873,6 +1963,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         on_open_in_viewer=None,
         on_open_results_in_viewer=None,
     ) -> None:
+        """Describe the purpose of this function."""
         super().__init__(parent, text="", padding=6)
         self.get_img_dir = get_img_dir
         self.get_db_path = get_db_path
@@ -1893,6 +1984,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.bind("<Configure>", self._on_configure)
 
     def refresh_language(self) -> None:
+        """Describe the purpose of this function."""
         self.configure(text=t("picker.title"))
         self.query_lbl.config(text=t("picker.query_label"))
         self.choose_btn.config(text=t("common.select"))
@@ -1904,6 +1996,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             self.status_var.set(t("common.waiting"))
 
     def apply_theme(self, mode: str, canvas_bg: str) -> None:
+        """Describe the purpose of this function."""
         changed = (self._theme_mode != mode) or (self._canvas_bg != canvas_bg)
         self._theme_mode = mode
         self._canvas_bg = canvas_bg
@@ -1913,6 +2006,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             self._render_result_grid()
 
     def _build_ui(self) -> None:
+        """Describe the purpose of this function."""
         q_row = ttk.Frame(self)
         q_row.pack(fill=tk.X, pady=(0, 4))
         self.query_lbl = ttk.Label(q_row, text="")
@@ -1997,6 +2091,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.canvas.bind("<Double-Button-1>", self._on_canvas_double_click)
 
     def shutdown(self) -> None:
+        """Describe the purpose of this function."""
         self._load_gen += 1
         if self._lazy_timer is not None:
             self.after_cancel(self._lazy_timer)
@@ -2004,14 +2099,17 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def set_query(self, text: str) -> None:
+        """Describe the purpose of this function."""
         self.query_var.set(text)
 
     def set_query_and_search(self, text: str) -> None:
+        """Describe the purpose of this function."""
         self.query_var.set(text)
         if str(self.run_btn["state"]) != "disabled":
             self._start_search()
 
     def _choose_file(self) -> None:
+        """Describe the purpose of this function."""
         selected = filedialog.askopenfilename(
             parent=self,
             title=t("picker.choose_dialog_title"),
@@ -2025,6 +2123,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             self.query_var.set(selected)
 
     def _reset_grid(self) -> None:
+        """Describe the purpose of this function."""
         self._clear_tile_cache(clear_pil=True)
         self.selected_idx = -1
         self.selected_indices.clear()
@@ -2032,6 +2131,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.canvas.configure(scrollregion=(0, 0, 0, 0))
 
     def _start_search(self) -> None:
+        """Describe the purpose of this function."""
         query = self.query_var.get().strip()
         if not query:
             messagebox.showwarning(
@@ -2065,6 +2165,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         root_img_dir = Path(self.get_img_dir())
 
         def handle_line(s: str, step_count: int, hit_count: int) -> None:
+            """Describe the purpose of this function."""
             pct = estimate_progress_from_line(s, step_count, self._progress_value)
             short_msg = s if len(s) <= 45 else s[:42] + "..."
             self.after(
@@ -2080,6 +2181,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             )
 
         def worker() -> None:
+            """Describe the purpose of this function."""
             try:
                 parsed, returncode, stderr_out = run_similar_search_process(
                     query=query,
@@ -2100,6 +2202,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
     def _on_done(
         self, parsed: list[tuple[str, Path]], returncode: int, stderr: str
     ) -> None:
+        """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
         self._set_progress_visible(False)
         self.result_items = list(parsed)
@@ -2122,15 +2225,18 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
                 )
 
     def _on_error(self, err_msg: str) -> None:
+        """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
         self._set_progress_visible(False)
         self.status_var.set(t("common.error"))
         messagebox.showerror(t("common.exec_error"), err_msg)
 
     def _calc_layout(self) -> tuple[int, int, int]:
+        """Describe the purpose of this function."""
         return self._calc_cell_metrics(min_width=220, label_height=34)
 
     def _render_result_grid(self) -> None:
+        """Describe the purpose of this function."""
         self._clear_tile_cache(clear_pil=False)
         self.canvas.delete("all")
         self.canvas.configure(bg=self._canvas_bg)
@@ -2158,11 +2264,13 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self._schedule_lazy_load(delay_ms=10)
 
     def _extract_badge(self, raw_line: str) -> str:
+        """Describe the purpose of this function."""
         if "]" in raw_line:
             return raw_line.split("]", 1)[0].strip() + "]"
         return raw_line[:22]
 
     def _draw_tile(self, idx: int) -> None:
+        """Describe the purpose of this function."""
         if idx < 0 or idx >= len(self.result_items):
             return
         tc = self._tile_colors()
@@ -2233,6 +2341,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         )
 
     def _schedule_lazy_load(self, delay_ms: int = 40) -> None:
+        """Describe the purpose of this function."""
         if not self.result_items:
             return
         if self._lazy_timer is not None:
@@ -2240,6 +2349,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self._lazy_timer = self.after(delay_ms, self._run_lazy_load)
 
     def _run_lazy_load(self) -> None:
+        """Describe the purpose of this function."""
         self._lazy_timer = None
         if not self.result_items:
             return
@@ -2253,6 +2363,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         )
 
     def _on_thumb_done(self, gen: int, _ctx: str, idx: int, pil_img: Image.Image) -> None:
+        """Describe the purpose of this function."""
         self._inflight_indices.discard(idx)
         if gen != self._load_gen or idx >= len(self.result_items):
             return
@@ -2260,10 +2371,12 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self._draw_tile(idx)
 
     def _on_scrollbar(self, *args) -> None:
+        """Describe the purpose of this function."""
         self.canvas.yview(*args)
         self._schedule_lazy_load()
 
     def _on_mousewheel(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         if self.result_items:
             steps = int(-1 * (event.delta / 120)) if event.delta else 0
             if steps != 0:
@@ -2271,9 +2384,11 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
                 self._schedule_lazy_load()
 
     def _hit_test_tile(self, event: tk.Event) -> int | None:
+        """Describe the purpose of this function."""
         return self._hit_test_tagged_tile(event, ("ptile_",))
 
     def _on_canvas_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         self.canvas.focus_set()
         hit = self._hit_test_tile(event)
         if hit is None:
@@ -2290,6 +2405,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.status_var.set(f"[{hit + 1}/{len(self.result_items)}] {raw_line}")
 
     def _on_ctrl_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         self.canvas.focus_set()
         hit = self._hit_test_tile(event)
         if hit is None:
@@ -2306,6 +2422,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         )
 
     def _on_canvas_double_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         hit = self._hit_test_tile(event)
         if hit is None:
             return
@@ -2315,6 +2432,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self._open_index(hit)
 
     def _get_target_indices(self) -> list[int]:
+        """Describe the purpose of this function."""
         if self.selected_indices:
             return sorted(
                 i for i in self.selected_indices if 0 <= i < len(self.result_paths)
@@ -2324,6 +2442,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         return []
 
     def _open_index(self, idx: int) -> None:
+        """Describe the purpose of this function."""
         if not (0 <= idx < len(self.result_paths)):
             return
         if self.on_open_results_in_viewer is not None and self.result_items:
@@ -2332,11 +2451,13 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             self.on_open_in_viewer(self.result_paths[idx])
 
     def _open_selected(self, _event=None) -> None:
+        """Describe the purpose of this function."""
         targets = self._get_target_indices()
         if targets:
             self._open_index(targets[0])
 
     def _open_all_results_in_viewer(self) -> None:
+        """Describe the purpose of this function."""
         if not self.result_items:
             messagebox.showinfo(
                 t("common.no_result"), t("picker.run_search_first")
@@ -2347,6 +2468,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             self.on_open_results_in_viewer(self.result_items, start_idx)
 
     def _copy_selected(self) -> None:
+        """Describe the purpose of this function."""
         targets = self._get_target_indices()
         if not targets:
             messagebox.showinfo(
@@ -2370,6 +2492,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         )
 
     def _on_configure(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         if event.widget is not self or not self.result_items:
             return
         new_cols, _, _ = self._calc_layout()
@@ -2379,6 +2502,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             self._schedule_lazy_load()
 
     def _on_canvas_right_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         self.canvas.focus_set()
         hit = self._hit_test_tile(event)
         if hit is None or not (0 <= hit < len(self.result_paths)):
@@ -2424,6 +2548,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         on_done_callback=None,
         on_select_folder=None,
     ) -> None:
+        """Describe the purpose of this function."""
         super().__init__(parent, text="", padding=6)
         self.get_img_dir = get_img_dir
         self.get_db_path = get_db_path
@@ -2440,6 +2565,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self.refresh_language()
 
     def refresh_language(self) -> None:
+        """Describe the purpose of this function."""
         self.configure(text=t("classifier.title"))
         self.dry_run_cb.config(text=t("classifier.dry_run"))
         self.run_btn.config(text=t("classifier.run"))
@@ -2449,6 +2575,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             self.status_var.set(t("common.waiting"))
 
     def _build_ui(self) -> None:
+        """Describe the purpose of this function."""
         opt_row = ttk.Frame(self)
         opt_row.pack(fill=tk.X, pady=(0, 4))
         self.dry_run_var = tk.BooleanVar(value=False)
@@ -2492,6 +2619,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self.tree.bind("<ButtonRelease-1>", self._on_tree_click)
 
     def _open_tree_item(self, item_id: str) -> None:
+        """Describe the purpose of this function."""
         folder_path = self._tree_paths.get(item_id)
         if folder_path is None or not folder_path.exists():
             return
@@ -2506,6 +2634,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             self.on_select_folder(folder_path)
 
     def _on_tree_select(self, _event=None) -> None:
+        """Describe the purpose of this function."""
         if self._suppress_select:
             return
         sel = self.tree.selection()
@@ -2513,6 +2642,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             self._open_tree_item(sel[0])
 
     def _on_tree_click(self, event: tk.Event) -> None:
+        """Describe the purpose of this function."""
         if self.tree.identify_element(event.x, event.y) == "indicator":
             return
         item_id = self.tree.identify_row(event.y)
@@ -2526,6 +2656,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self._open_tree_item(item_id)
 
     def _start_classify(self) -> None:
+        """Describe the purpose of this function."""
         if not CLASSIFY_SCRIPT.exists():
             messagebox.showerror(
                 t("common.error"),
@@ -2555,6 +2686,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         dry_run = self.dry_run_var.get()
 
         def handle_line(s: str, step_count: int) -> None:
+            """Describe the purpose of this function."""
             print(s, flush=True)
             self._append_command_log(s)
             pct = estimate_progress_from_line(s, step_count, self._progress_value)
@@ -2570,6 +2702,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
             )
 
         def worker() -> None:
+            """Describe the purpose of this function."""
             try:
                 returncode, stdout_text, stderr_out = run_classify_process(
                     img_dir=img_dir,
@@ -2592,6 +2725,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
     def _on_done(
         self, out_dir: Path, returncode: int, stdout: str, stderr: str
     ) -> None:
+        """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
         self._set_progress_visible(False)
         if returncode == 0:
@@ -2605,12 +2739,14 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
                 )
 
     def _on_error(self, err_msg: str) -> None:
+        """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
         self._set_progress_visible(False)
         self.status_var.set(t("common.error"))
         messagebox.showerror(t("common.exec_error"), err_msg)
 
     def _populate_tree(self, out_dir: Path) -> None:
+        """Describe the purpose of this function."""
         self.tree.delete(*self.tree.get_children())
         self._tree_paths.clear()
         self._last_opened_path = None

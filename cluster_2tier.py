@@ -685,6 +685,7 @@ COMPOSITE_CLOTHING_RULES = [
 ]
 
 
+    """Describe the purpose of this function."""
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="画像をWD-ViT-v3特徴量で2階層クラスタリングします（差分キャッシュ対応）。"
@@ -724,12 +725,14 @@ def parse_args() -> argparse.Namespace:
 
 
 def require_path(value: Path | str | None, name: str) -> Path:
+    """Describe the purpose of this function."""
     if value is None or str(value).strip() == "":
         raise ValueError(f"{name} は必ず指定してください。")
     return Path(value)
 
 
 def get_device() -> torch.device:
+    """Describe the purpose of this function."""
     if torch.cuda.is_available():
         dev = torch.device("cuda")
         print(f"使用デバイス: GPU ({torch.cuda.get_device_name(0)})")
@@ -740,6 +743,7 @@ def get_device() -> torch.device:
 
 
 def load_wd_tagger(repo_id: str, device: torch.device):
+    """Describe the purpose of this function."""
     print(f"モデルとタグ一覧をロード中: {repo_id}")
     model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True)
     model.eval().to(device)
@@ -756,6 +760,7 @@ def load_wd_tagger(repo_id: str, device: torch.device):
 
 
 def preprocess_image_wd(path: Path, transform) -> tuple[Path, torch.Tensor] | None:
+    """Describe the purpose of this function."""
     try:
         with Image.open(path) as img:
             rgba = img.convert("RGBA")
@@ -770,6 +775,7 @@ def preprocess_image_wd(path: Path, transform) -> tuple[Path, torch.Tensor] | No
 
 
 def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor | None]:
+    """Describe the purpose of this function."""
     valid_paths = []
     tensors = []
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
@@ -784,6 +790,7 @@ def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor |
 
 @torch.no_grad()
 def extract_wd_features(files: list[Path], device: torch.device):
+    """Describe the purpose of this function."""
     if not files:
         return [], np.empty((0, 0), dtype=np.float16), []
 
@@ -823,7 +830,9 @@ def extract_wd_features(files: list[Path], device: torch.device):
 
 
 def classify_subject(probs_row: np.ndarray, tag_to_idx: dict[str, int]) -> str:
+    """Describe the purpose of this function."""
     def score(name: str) -> float:
+        """Describe the purpose of this function."""
         idx = tag_to_idx.get(name)
         return float(probs_row[idx]) if idx is not None else 0.0
 
@@ -847,6 +856,7 @@ def classify_subject(probs_row: np.ndarray, tag_to_idx: dict[str, int]) -> str:
 
 
 def sanitize_name(name: str) -> str:
+    """Describe the purpose of this function."""
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
 
 
@@ -855,7 +865,9 @@ def evaluate_rule_list(
     tag_to_idx: dict[str, int],
     rules: list[dict],
 ) -> str | None:
+    """Describe the purpose of this function."""
     def val(t: str) -> float:
+        """Describe the purpose of this function."""
         idx = tag_to_idx.get(t)
         return float(probs_row[idx]) if idx is not None else 0.0
 
@@ -912,6 +924,7 @@ def evaluate_rule_list(
 def classify_event_or_clothing(
     probs_row: np.ndarray, tag_to_idx: dict[str, int]
 ) -> str:
+    """Describe the purpose of this function."""
     event_label = evaluate_rule_list(probs_row, tag_to_idx, SEASONAL_EVENT_RULES)
     if event_label is not None:
         return event_label
@@ -923,6 +936,7 @@ def classify_event_or_clothing(
 
 
 def link_or_copy(src: Path, dst: Path) -> None:
+    """Describe the purpose of this function."""
     if dst.exists():
         dst.unlink()
     try:
@@ -941,6 +955,7 @@ def scan_image_files(folder: Path) -> list[Path]:
     ]
 
 
+    """Describe the purpose of this function."""
 def save_cache(
     cache_path: Path, files: list[Path], probs_fp16: np.ndarray, tag_names: list[str]
 ) -> None:
@@ -960,6 +975,7 @@ def main(
     use_cache: bool = True,
     dry_run: bool = False,
 ):
+    """Describe the purpose of this function."""
     image_dir = require_path(image_dir, "--input (画像ディレクトリ)")
     out_dir = require_path(out_dir, "--output (出力ディレクトリ)")
     cache_file = require_path(cache_file, "--db (キャッシュファイル)")

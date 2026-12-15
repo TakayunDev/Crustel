@@ -17,6 +17,7 @@ _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 
 
 
 def _get_python_executable() -> str:
+    """Describe the purpose of this function."""
     if not getattr(sys, "frozen", False):
         return sys.executable
 
@@ -58,6 +59,7 @@ def _get_python_executable() -> str:
 
 
 def get_tile_colors(theme_mode: str) -> dict[str, object]:
+    """Describe the purpose of this function."""
     if theme_mode == "light":
         return {
             "pad_rgb": (226, 232, 240),
@@ -90,6 +92,7 @@ def get_tile_colors(theme_mode: str) -> dict[str, object]:
 
 
 def make_thumbnail_pil(path: Path, size: int, pad_rgb: tuple[int, int, int]) -> Image.Image:
+    """Describe the purpose of this function."""
     try:
         if not path.exists():
             raise FileNotFoundError(f"Not found: {path}")
@@ -116,6 +119,7 @@ def make_thumbnail_pil(path: Path, size: int, pad_rgb: tuple[int, int, int]) -> 
 def scan_images_and_groups(
     root_dir: Path,
 ) -> tuple[list[Path], dict[Path, str], list[tuple[str, list[Path]]]]:
+    """Describe the purpose of this function."""
     files = sorted(
         [
             p
@@ -142,6 +146,7 @@ def scan_images_and_groups(
 def estimate_progress_from_line(
     line: str, step_count: int, current_progress: float
 ) -> float:
+    """Describe the purpose of this function."""
     pct_match = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", line)
     if pct_match:
         return min(99.0, max(0.0, float(pct_match.group(1))))
@@ -164,6 +169,7 @@ def estimate_progress_from_line(
 
 
 def _build_child_env() -> dict[str, str]:
+    """Describe the purpose of this function."""
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
@@ -176,6 +182,7 @@ def _drain_stream_lines(
     on_line_callback: Callable[[str], None],
     collected: list[str],
 ) -> None:
+    """Describe the purpose of this function."""
     if stream is None:
         return
     try:
@@ -200,6 +207,7 @@ def run_similar_search_process(
     root_img_dir: Path,
     on_line: Callable[[str, int, int], None],
 ) -> tuple[list[tuple[str, Path]], int, str]:
+    """Describe the purpose of this function."""
     cmd = [
         _get_python_executable(),
         str(SIMILAR_SCRIPT),
@@ -226,6 +234,7 @@ def run_similar_search_process(
     name_index: dict[str, Path] | None = None
 
     def resolve_candidate(raw_path: str) -> Path:
+        """Describe the purpose of this function."""
         nonlocal name_index
         cleaned = raw_path.strip().strip('"').strip("'").strip()
         p = Path(cleaned)
@@ -252,6 +261,7 @@ def run_similar_search_process(
     lock = threading.Lock()
 
     def handle_stdout_line(s: str) -> None:
+        """Describe the purpose of this function."""
         nonlocal step_count
         with lock:
             step_count += 1
@@ -274,6 +284,7 @@ def run_similar_search_process(
         on_line(s, cur_step, cur_parsed_count)
 
     def handle_stderr_line(s: str) -> None:
+        """Describe the purpose of this function."""
         nonlocal step_count
         with lock:
             step_count += 1
@@ -307,6 +318,7 @@ def run_classify_process(
     dry_run: bool,
     on_line: Callable[[str, int], None],
 ) -> tuple[int, str, str]:
+    """Describe the purpose of this function."""
     cmd = [
         _get_python_executable(),
         str(CLASSIFY_SCRIPT),
@@ -338,6 +350,7 @@ def run_classify_process(
     lock = threading.Lock()
 
     def emit_line(s: str) -> None:
+        """Describe the purpose of this function."""
         nonlocal step_count
         with lock:
             step_count += 1
@@ -366,6 +379,7 @@ def run_classify_process(
 def collect_two_tier_tree(
     out_dir: Path,
 ) -> list[tuple[Path, int, list[tuple[Path, int]]]]:
+    """Describe the purpose of this function."""
     if not out_dir.exists():
         return []
     result: list[tuple[Path, int, list[tuple[Path, int]]]] = []

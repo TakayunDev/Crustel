@@ -12,6 +12,7 @@ from ui_panes import ClassifierPane, PickerPane, SettingsDialog, ViewerPane
 
 class SingleWindowLauncher(tk.Tk):
     def __init__(self) -> None:
+        """Describe the purpose of this function."""
         super().__init__()
         self.geometry("1520x940")
         self.minsize(1060, 700)
@@ -35,6 +36,7 @@ class SingleWindowLauncher(tk.Tk):
     def _on_os_theme_changed(
         self, mode: str, _pal: dict[str, str] | None = None
     ) -> None:
+        """Describe the purpose of this function."""
         self._active_theme_mode = mode
         pal = apply_ttk_theme(self, mode)
         for pane_attr in ("viewer_pane", "picker_pane"):
@@ -45,6 +47,7 @@ class SingleWindowLauncher(tk.Tk):
                 pane.canvas.configure(bg=pal["canvas_bg"])
 
     def _build_top_settings(self) -> None:
+        """Describe the purpose of this function."""
         bar = ttk.Frame(self, style="TopBar.TFrame", padding=(12, 8, 12, 4))
         bar.pack(fill=tk.X)
 
@@ -87,6 +90,7 @@ class SingleWindowLauncher(tk.Tk):
         self._refresh_top_bar_texts()
 
     def _on_lang_selected(self, _event=None) -> None:
+        """Describe the purpose of this function."""
         chosen = self.lang_var.get().strip().lower()
         target_lang = "en" if chosen == "en" else "ja"
         active = set_language(target_lang)
@@ -105,6 +109,7 @@ class SingleWindowLauncher(tk.Tk):
                 pane.refresh_language()
 
     def _refresh_top_bar_texts(self) -> None:
+        """Describe the purpose of this function."""
         if hasattr(self, "settings_btn"):
             self.settings_btn.config(text=t("common.settings"))
         if hasattr(self, "reload_images_btn"):
@@ -114,6 +119,7 @@ class SingleWindowLauncher(tk.Tk):
         self._refresh_summary()
 
     def _refresh_summary(self) -> None:
+        """Describe the purpose of this function."""
         if hasattr(self, "summary_var"):
             self.summary_var.set(
                 t(
@@ -125,6 +131,7 @@ class SingleWindowLauncher(tk.Tk):
             )
 
     def _open_settings_dialog(self) -> None:
+        """Describe the purpose of this function."""
         SettingsDialog(
             self,
             initial_settings=self.settings,
@@ -132,6 +139,7 @@ class SingleWindowLauncher(tk.Tk):
         )
 
     def _on_settings_saved(self, updated: LauncherSettings) -> None:
+        """Describe the purpose of this function."""
         prev_img_dir = self.settings.img_dir
         self.settings = updated.normalized()
         self.settings.lang = get_language()
@@ -142,6 +150,7 @@ class SingleWindowLauncher(tk.Tk):
         )
 
     def _apply_settings_to_panes(self, reload_viewer: bool = False) -> None:
+        """Describe the purpose of this function."""
         out_path = Path(self.settings.out_path())
         if hasattr(self.classifier_pane, "_populate_tree"):
             if out_path.exists():
@@ -155,6 +164,7 @@ class SingleWindowLauncher(tk.Tk):
             self.viewer_pane.reload(None)
 
     def _build_main_layout(self) -> None:
+        """Describe the purpose of this function."""
         h_split = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         h_split.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
 
@@ -189,9 +199,11 @@ class SingleWindowLauncher(tk.Tk):
         v_split.add(self.classifier_pane, weight=2)
 
     def _set_similar_query(self, query_text: str) -> None:
+        """Describe the purpose of this function."""
         self.picker_pane.set_query_and_search(query_text)
 
     def _on_close(self) -> None:
+        """Describe the purpose of this function."""
         if hasattr(self, "_theme_watcher"):
             self._theme_watcher.stop()
         self.viewer_pane.shutdown()

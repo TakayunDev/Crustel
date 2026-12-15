@@ -279,6 +279,7 @@ class ThemeWatcher:
     """OSテーマの変化を定期監視し、変化時にコールバックへ (mode, palette) を渡す。"""
 
     def __init__(self, root: tk.Misc, on_change, interval_ms: int = 1500) -> None:
+        """Describe the purpose of this function."""
         self.root = root
         self.on_change = on_change
         self.interval_ms = interval_ms
@@ -286,6 +287,7 @@ class ThemeWatcher:
         self._last_mode: str | None = None
 
     def start(self, initial_apply: bool = True) -> None:
+        """Describe the purpose of this function."""
         mode = detect_os_theme()
         self._last_mode = mode
         if initial_apply and self.on_change is not None:
@@ -293,6 +295,7 @@ class ThemeWatcher:
         self._schedule()
 
     def _schedule(self) -> None:
+        """Describe the purpose of this function."""
         self.stop()
         try:
             if self.root.winfo_exists():
@@ -301,6 +304,7 @@ class ThemeWatcher:
             self._timer = None
 
     def _poll(self) -> None:
+        """Describe the purpose of this function."""
         self._timer = None
         try:
             if not self.root.winfo_exists():
@@ -315,6 +319,7 @@ class ThemeWatcher:
             pass
 
     def stop(self) -> None:
+        """Describe the purpose of this function."""
         if self._timer is not None:
             try:
                 self.root.after_cancel(self._timer)

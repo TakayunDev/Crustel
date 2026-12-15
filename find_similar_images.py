@@ -17,12 +17,14 @@ VISUAL_DIM = 536  # 24 (color) + 256 (layout) + 256 (edge)
 
 
 def l2_normalize_np(mat: np.ndarray) -> np.ndarray:
+    """Describe the purpose of this function."""
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms = np.where(norms == 0, 1.0, norms)
     return mat / norms
 
 
 def format_seconds(sec: float) -> str:
+    """Describe the purpose of this function."""
     sec_int = max(0, int(sec))
     m, s = divmod(sec_int, 60)
     h, m = divmod(m, 60)
@@ -32,6 +34,7 @@ def format_seconds(sec: float) -> str:
 
 
 def print_progress(done: int, total: int, start_time: float, bar_width: int = 24) -> None:
+    """Describe the purpose of this function."""
     if total <= 0:
         return
     ratio = min(1.0, done / total)
@@ -58,6 +61,7 @@ def print_progress(done: int, total: int, start_time: float, bar_width: int = 24
 
 
 def load_tag_db(cache_path: Path) -> tuple[list[Path], np.ndarray]:
+    """Describe the purpose of this function."""
     if not cache_path.exists():
         raise FileNotFoundError(f"キャッシュDBが見つかりません: {cache_path}")
 
@@ -68,6 +72,7 @@ def load_tag_db(cache_path: Path) -> tuple[list[Path], np.ndarray]:
 
 
 def _read_resized_rgb(args: tuple[int, str]) -> tuple[int, np.ndarray | None]:
+    """Describe the purpose of this function."""
     idx, path_str = args
     try:
         with Image.open(path_str) as img:
@@ -83,6 +88,7 @@ def _read_resized_rgb(args: tuple[int, str]) -> tuple[int, np.ndarray | None]:
 def _extract_batch_gpu(
     batch_imgs: list[np.ndarray], device: torch.device
 ) -> torch.Tensor:
+    """Describe the purpose of this function."""
     x = torch.from_numpy(np.stack(batch_imgs, axis=0)).to(
         device=device, dtype=torch.float32
     )  # (B, 64, 64, 3)
@@ -137,6 +143,7 @@ def load_or_build_visual_db(
     batch_size: int = 512,
     rebuild: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Describe the purpose of this function."""
     n = len(files)
     cached_map: dict[str, np.ndarray] = {}
 
@@ -172,6 +179,7 @@ def load_or_build_visual_db(
         )
 
         def producer() -> None:
+            """Describe the purpose of this function."""
             batch_indices: list[int] = []
             batch_imgs: list[np.ndarray] = []
             read_in_batch = 0
@@ -228,6 +236,7 @@ def load_or_build_visual_db(
 
 
 def find_query_indices(query: str, files: list[Path]) -> list[int]:
+    """Describe the purpose of this function."""
     q = query.strip()
     if not q:
         return []
@@ -268,6 +277,7 @@ def search_hybrid(
     top_k: int = 20,
     min_sim: float = 0.0,
 ) -> list[tuple[float, float, float, Path]]:
+    """Describe the purpose of this function."""
     t_mat = torch.from_numpy(norm_tag_feats).to(device=device, dtype=torch.float32)
     tag_sims_t = t_mat @ t_mat[query_idx]
 
@@ -314,6 +324,7 @@ def search_hybrid(
 def export_results(
     results: list[tuple[float, float, float, Path]], out_dir: Path, query_path: Path
 ) -> None:
+    """Describe the purpose of this function."""
     target_dir = out_dir / f"similar_to_{query_path.stem}"
     if target_dir.exists():
         shutil.rmtree(target_dir)
@@ -342,6 +353,7 @@ def run_once(
     min_sim: float,
     out_dir: Path | None,
 ) -> None:
+    """Describe the purpose of this function."""
     matched = find_query_indices(query, files)
     if not matched:
         print(f"一致するファイルが見つかりませんでした: {query}")
@@ -382,6 +394,7 @@ def run_once(
 
 
 def main() -> None:
+    """Describe the purpose of this function."""
     parser = argparse.ArgumentParser(
         description="既存タグ特徴DB＋GPU視覚特徴（色・構図・エッジ）で類似画像を検索します。"
     )

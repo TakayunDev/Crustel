@@ -7,12 +7,14 @@ from pathlib import Path
 
 
 def _get_windows_pictures_dir() -> Path:
+    """Describe the purpose of this function."""
     user_profile = os.environ.get("USERPROFILE")
     base_home = Path(user_profile).expanduser() if user_profile else Path.home()
     return base_home / "Pictures"
 
 
 def _get_windows_cache_dir() -> Path:
+    """Describe the purpose of this function."""
     local_app_data = os.environ.get("LOCALAPPDATA")
     base_local = (
         Path(local_app_data).expanduser()
@@ -47,6 +49,7 @@ VK_XBUTTON2 = 0x06
 
 
 def normalize_entry_name(raw: str, fallback: str) -> str:
+    """Describe the purpose of this function."""
     s = (raw or "").strip().strip("/\\")
     if not s:
         return fallback
@@ -54,6 +57,7 @@ def normalize_entry_name(raw: str, fallback: str) -> str:
 
 
 def normalize_lang_code(raw: str | None) -> str:
+    """Describe the purpose of this function."""
     if not raw:
         return "ja"
     low = raw.strip().lower()
@@ -73,6 +77,7 @@ class LauncherSettings:
 
     @classmethod
     def defaults(cls) -> LauncherSettings:
+        """Describe the purpose of this function."""
         return cls(
             img_dir=str(DEFAULT_IMG_DIR),
             cache_dir=str(DEFAULT_CACHE_DIR),
@@ -83,6 +88,7 @@ class LauncherSettings:
         )
 
     def normalized(self) -> LauncherSettings:
+        """Describe the purpose of this function."""
         d = self.defaults()
         return LauncherSettings(
             img_dir=self.img_dir.strip() or d.img_dir,
@@ -96,6 +102,7 @@ class LauncherSettings:
         )
 
     def to_dict(self) -> dict[str, str]:
+        """Describe the purpose of this function."""
         n = self.normalized()
         return {
             "img_dir": n.img_dir,
@@ -107,23 +114,28 @@ class LauncherSettings:
         }
 
     def cache_path(self) -> Path:
+        """Describe the purpose of this function."""
         raw = self.cache_dir.strip()
         return Path(raw) if raw else DEFAULT_CACHE_DIR
 
     def db_path(self) -> str:
+        """Describe the purpose of this function."""
         name = normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name)
         return str(self.cache_path() / name)
 
     def pick_out_path(self) -> str:
+        """Describe the purpose of this function."""
         name = normalize_entry_name(self.pick_out_name, DEFAULT_PICK_OUT_DIR.name)
         return str(self.cache_path() / name)
 
     def out_path(self) -> str:
+        """Describe the purpose of this function."""
         name = normalize_entry_name(self.out_name, DEFAULT_OUT_DIR.name)
         return str(self.cache_path() / name)
 
 
 def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
+    """Describe the purpose of this function."""
     d = LauncherSettings.defaults()
     if not settings_file.exists():
         return d
@@ -179,6 +191,7 @@ def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
 def save_settings(
     settings: LauncherSettings, settings_file: Path = SETTINGS_FILE
 ) -> None:
+    """Describe the purpose of this function."""
     try:
         settings_file.write_text(
             json.dumps(settings.to_dict(), ensure_ascii=False, indent=2),
