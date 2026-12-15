@@ -413,13 +413,51 @@ def run_classify_process(
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
     step_count = 0
+    stage_rank = 0
     lock = threading.Lock()
+
+    def get_classify_stage(line: str) -> int | None:
+        """Map classifier output to its major processing stage."""
+        low = line.lower()
+        if any(
+            marker in low
+            for marker in ("使用デバイス", "dbから読み込み中", "差分検知")
+        ):
+            return 1
+        if any(
+            marker in low
+            for marker in ("モデルとタグ一覧をロード中", "loading model", "download")
+        ):
+            return 2
+        if any(
+            marker in low
+            for marker in ("タグ特徴抽出", "feature extraction")
+        ):
+            return 3
+        if any(
+            marker in low
+            for marker in ("階層振り分け", "categorizing")
+        ):
+            return 4
+        if any(
+            marker in low
+            for marker in (
+                "特徴量dbを保存中",
+                "dbへ階層分類結果を保存",
+                "saving feature database",
+            )
+        ):
+            return 5
+        return None
 
     def emit_line(s: str) -> None:
         """Describe the purpose of this function."""
-        nonlocal step_count
+        nonlocal step_count, stage_rank
         with lock:
-            step_count += 1
+            detected_stage = get_classify_stage(s)
+            if detected_stage is not None and detected_stage > stage_rank:
+                stage_rank = detected_stage
+                step_count = stage_rank
             cur_step = step_count
         on_line(s, cur_step)
 

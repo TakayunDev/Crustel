@@ -1021,6 +1021,7 @@ def main(
                 sub_labels = data["sub_labels"].tolist()
                 tier_paths = data["tier_paths"].tolist()
                 if not dry_run:
+                    print("特徴量DBを保存中...", flush=True)
                     save_cache(
                         cache_file,
                         files,
@@ -1103,6 +1104,7 @@ def main(
             pbar.update(1)
 
     if not dry_run and (use_cache or recomputed_features or not cache_file.exists()):
+        print("特徴量DBを保存中...", flush=True)
         save_cache(
             cache_file,
             files,
