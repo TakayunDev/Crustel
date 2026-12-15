@@ -2,7 +2,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
-import shutil
 from huggingface_hub import hf_hub_download
 import numpy as np
 import pandas as pd
@@ -685,10 +684,10 @@ COMPOSITE_CLOTHING_RULES = [
 ]
 
 
-    """Describe the purpose of this function."""
 def parse_args() -> argparse.Namespace:
+    """Describe the purpose of this function."""
     parser = argparse.ArgumentParser(
-        description="画像をWD-ViT-v3特徴量で2階層クラスタリングします（差分キャッシュ対応）。"
+        description="画像をWD-ViT-v3特徴量で2階層クラスタリングし、結果をDBに保存します。"
     )
     parser.add_argument(
         "--input",
@@ -701,20 +700,21 @@ def parse_args() -> argparse.Namespace:
         "--output",
         dest="out_dir",
         type=Path,
-        required=True,
-        help="[必須] 分類結果の出力先ディレクトリのパス",
+        required=False,
+        default=None,
+        help="[任意] 参照・互換用の出力パス（実ファイル作成は行いません）",
     )
     parser.add_argument(
         "--db",
         dest="cache_file",
         type=Path,
         required=True,
-        help="[必須] 特徴量DB/キャッシュ(.npz)ファイルのパス",
+        help="[必須] 特徴量・階層分類DB(.npz)ファイルのパス",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="ファイルの作成・変更を行わずにシミュレーション実行する",
+        help="DB更新を行わずにシミュレーション実行する",
     )
     parser.add_argument(
         "--no-cache",
@@ -735,16 +735,16 @@ def get_device() -> torch.device:
     """Describe the purpose of this function."""
     if torch.cuda.is_available():
         dev = torch.device("cuda")
-        print(f"使用デバイス: GPU ({torch.cuda.get_device_name(0)})")
+        print(f"使用デバイス: GPU ({torch.cuda.get_device_name(0)})", flush=True)
     else:
         dev = torch.device("cpu")
-        print("使用デバイス: CPU")
+        print("使用デバイス: CPU", flush=True)
     return dev
 
 
 def load_wd_tagger(repo_id: str, device: torch.device):
     """Describe the purpose of this function."""
-    print(f"モデルとタグ一覧をロード中: {repo_id}")
+    print(f"モデルとタグ一覧をロード中: {repo_id}", flush=True)
     model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True)
     model.eval().to(device)
 
@@ -935,17 +935,8 @@ def classify_event_or_clothing(
     return clothing_label if clothing_label is not None else "other_outfit"
 
 
-def link_or_copy(src: Path, dst: Path) -> None:
-    """Describe the purpose of this function."""
-    if dst.exists():
-        dst.unlink()
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
-
-
 def scan_image_files(folder: Path) -> list[Path]:
+    """Describe the purpose of this function."""
     if not folder.exists():
         raise FileNotFoundError(f"ディレクトリが見つかりません: {folder}")
     return [
@@ -955,42 +946,51 @@ def scan_image_files(folder: Path) -> list[Path]:
     ]
 
 
-    """Describe the purpose of this function."""
 def save_cache(
-    cache_path: Path, files: list[Path], probs_fp16: np.ndarray, tag_names: list[str]
+    cache_path: Path,
+    files: list[Path],
+    probs_fp16: np.ndarray,
+    tag_names: list[str],
+    top_labels: list[str],
+    sub_labels: list[str],
+    tier_paths: list[str],
 ) -> None:
+    """Describe the purpose of this function."""
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         cache_path,
         files=np.array([str(p) for p in files]),
         X=probs_fp16,
         tag_names=np.array(tag_names),
+        top_labels=np.array(top_labels),
+        sub_labels=np.array(sub_labels),
+        tier_paths=np.array(tier_paths),
     )
 
 
 def main(
     image_dir: Path | str,
-    out_dir: Path | str,
     cache_file: Path | str,
+    out_dir: Path | str | None = None,
     use_cache: bool = True,
     dry_run: bool = False,
 ):
     """Describe the purpose of this function."""
     image_dir = require_path(image_dir, "--input (画像ディレクトリ)")
-    out_dir = require_path(out_dir, "--output (出力ディレクトリ)")
-    cache_file = require_path(cache_file, "--db (キャッシュファイル)")
+    cache_file = require_path(cache_file, "--db (DB/キャッシュファイル)")
 
     if dry_run:
-        print("[DRY-RUN] ファイルの作成・キャッシュ更新は行いません。")
+        print("[DRY-RUN] DBの保存・更新は行いません。", flush=True)
 
     device = get_device()
     current_files = scan_image_files(image_dir)
     if not current_files:
-        print("対象の画像ファイルが見つかりませんでした。")
+        print("対象の画像ファイルが見つかりませんでした。", flush=True)
         return
 
+    recomputed_features = False
     if use_cache and cache_file.exists():
-        print(f"キャッシュから読み込み中: {cache_file}")
+        print(f"DBから読み込み中: {cache_file}", flush=True)
         data = np.load(cache_file, allow_pickle=False)
         cached_files = [Path(s) for s in data["files"].tolist()]
         cached_probs_fp16 = data["X"].astype(np.float16)
@@ -1009,11 +1009,30 @@ def main(
         new_files = [p for p in current_files if p not in cached_set]
 
         if removed_count == 0 and len(new_files) == 0:
-            print(f"差分なし: キャッシュ済み {len(cached_files)} 枚を使用します。")
+            print(f"差分なし: DB登録済み {len(cached_files)} 枚を使用します。", flush=True)
             files = cached_files
             probs_fp16 = cached_probs_fp16
+            if "top_labels" in data and "sub_labels" in data and "tier_paths" in data:
+                top_labels = data["top_labels"].tolist()
+                sub_labels = data["sub_labels"].tolist()
+                tier_paths = data["tier_paths"].tolist()
+                if not dry_run:
+                    save_cache(
+                        cache_file,
+                        files,
+                        probs_fp16,
+                        tag_names,
+                        top_labels,
+                        sub_labels,
+                        tier_paths,
+                    )
+                print(f"DBへ階層分類結果を保存しました: {cache_file}", flush=True)
+                return
         else:
-            print(f"差分検知: 新規追加 {len(new_files)} 枚 / 削除除外 {removed_count} 枚")
+            print(
+                f"差分検知: 新規追加 {len(new_files)} 枚 / 削除除外 {removed_count} 枚",
+                flush=True,
+            )
             kept_files = [cached_files[i] for i in keep_indices]
             kept_probs = (
                 cached_probs_fp16[keep_indices]
@@ -1025,6 +1044,7 @@ def main(
                 valid_new_files, new_probs_fp16, extracted_tags = extract_wd_features(
                     new_files, device
                 )
+                recomputed_features = True
                 if not tag_names and extracted_tags:
                     tag_names = extracted_tags
                 if valid_new_files:
@@ -1042,29 +1062,28 @@ def main(
                 probs_fp16 = kept_probs
 
             if len(files) == 0:
-                print("有効な画像ファイルが残っていません。")
+                print("有効な画像ファイルが残っていません。", flush=True)
                 return
 
             order = sorted(range(len(files)), key=lambda i: str(files[i]))
             files = [files[i] for i in order]
             probs_fp16 = probs_fp16[order]
-
-            if not dry_run:
-                save_cache(cache_file, files, probs_fp16, tag_names)
     else:
         valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device)
+        recomputed_features = True
         if not valid_files:
-            print("有効な画像ファイルが見つかりませんでした。")
+            print("有効な画像ファイルが見つかりませんでした。", flush=True)
             return
         order = sorted(range(len(valid_files)), key=lambda i: str(valid_files[i]))
         files = [valid_files[i] for i in order]
         probs_fp16 = probs_fp16[order]
 
-        if use_cache and not dry_run:
-            save_cache(cache_file, files, probs_fp16, tag_names)
-
     tag_to_idx = {name: i for i, name in enumerate(tag_names)}
     probs_f32 = probs_fp16.astype(np.float32)
+
+    top_labels: list[str] = []
+    sub_labels: list[str] = []
+    tier_paths: list[str] = []
 
     print(f"階層振り分けを開始します（対象: {len(files)} 枚）", flush=True)
     with tqdm(total=len(files), desc="階層振り分け", unit="枚") as pbar:
@@ -1072,14 +1091,24 @@ def main(
             row = probs_f32[idx]
             top_label = classify_subject(row, tag_to_idx)
             sub_label = classify_event_or_clothing(row, tag_to_idx)
-            dst_dir = out_dir / top_label / sub_label
-            dst_path = dst_dir / src_path.name
+            tier_path = f"{top_label}/{sub_label}/{src_path.name}"
 
-            if not dry_run:
-                dst_dir.mkdir(parents=True, exist_ok=True)
-                link_or_copy(src_path, dst_path)
-
+            top_labels.append(top_label)
+            sub_labels.append(sub_label)
+            tier_paths.append(tier_path)
             pbar.update(1)
+
+    if not dry_run and (use_cache or recomputed_features or not cache_file.exists()):
+        save_cache(
+            cache_file,
+            files,
+            probs_fp16,
+            tag_names,
+            top_labels,
+            sub_labels,
+            tier_paths,
+        )
+        print(f"DBへ階層分類結果を保存しました: {cache_file}", flush=True)
 
     print("階層振り分けが完了しました。", flush=True)
 
