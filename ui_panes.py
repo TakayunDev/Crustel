@@ -43,6 +43,7 @@ from config_manager import (
     LauncherSettings,
 )
 from i18n_manager import t
+from image_tags import load_image_tags
 from theme_manager import center_toplevel_on_parent, get_theme_palette
 
 
@@ -584,11 +585,16 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         parent: tk.Misc,
         get_img_dir,
         on_pick_similar=None,
+        get_db_path=None,
     ) -> None:
         """Describe the purpose of this function."""
         super().__init__(parent, text="", padding=6)
         self.get_img_dir = get_img_dir
         self.on_pick_similar = on_pick_similar
+        self.get_db_path = get_db_path
+        self._tag_index = None
+        self._tag_future = None
+        self._tag_timer = None
 
         self.all_image_files: list[Path] = []
         self.image_files: list[Path] = []
@@ -634,6 +640,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._canvas_bg = canvas_bg
         if hasattr(self, "canvas"):
             self.canvas.configure(bg=canvas_bg)
+        self._apply_tag_theme(mode)
         self._apply_breadcrumb_style()
         if changed and self._initialized:
             self._theme_generation += 1
@@ -667,6 +674,8 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def refresh_language(self) -> None:
         """Describe the purpose of this function."""
         self.configure(text=t("viewer.title"))
+        self.tag_label.configure(text=t("viewer.tags"))
+        self._show_tags()
         self.reload_btn.config(text=t("common.reload"))
         self.back_folders_btn.config(text=t("viewer.back_folders"))
         self.back_btn.config(text=t("common.back"))
@@ -780,6 +789,20 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         body = ttk.Frame(self)
         body.pack(fill=tk.BOTH, expand=True)
 
+        self._viewer_body = body
+        self.tag_bar = ttk.Frame(self)
+        self.tag_label = ttk.Label(self.tag_bar, style="Muted.TLabel")
+        self.tag_label.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
+        self.tag_text = tk.Text(
+            self.tag_bar, height=2, width=1, wrap=tk.WORD, state=tk.DISABLED,
+            font="TkDefaultFont", borderwidth=0, highlightthickness=0,
+        )
+        tag_scroll = ttk.Scrollbar(self.tag_bar, command=self.tag_text.yview)
+        self.tag_text.configure(yscrollcommand=tag_scroll.set)
+        tag_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tag_text.pack(fill=tk.X, expand=True)
+        self._apply_tag_theme(self._theme_mode)
+
         self.canvas = tk.Canvas(body, bg=self._canvas_bg, highlightthickness=0)
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
@@ -876,6 +899,56 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.view_mode = "single"
             self._enter_mode(self._load_gen)
 
+    def _apply_tag_theme(self, mode):
+        pal = get_theme_palette(mode)
+        self.tag_text.configure(bg=pal["bg_card"], fg=pal["fg_main"],
+                                selectbackground=pal["accent"], selectforeground="white")
+
+    def refresh_tags(self):
+        """Invalidate cached labels after classification or a DB change."""
+        if self._tag_timer is not None:
+            self.after_cancel(self._tag_timer)
+            self._tag_timer = None
+        if self._tag_future is not None:
+            self._tag_future.cancel()
+            self._tag_future = None
+        self._tag_index = None
+        self._show_tags()
+
+    def _poll_tags(self):
+        if not self._tag_future.done():
+            self._tag_timer = self.after(80, self._poll_tags)
+            return
+        self._tag_timer = None
+        try:
+            self._tag_index = self._tag_future.result()
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+            self._tag_index = {}
+        self._tag_future = None
+        self._show_tags()
+
+    def _show_tags(self):
+        if (not self.get_db_path or self.view_mode == "folders"
+                or not 0 <= self.current_idx < len(self.image_files)):
+            self.tag_bar.pack_forget()
+            return
+        if not self.tag_bar.winfo_manager():
+            self.tag_bar.pack(before=self._viewer_body, fill=tk.X, pady=(0, 4))
+        if self._tag_index is None:
+            if self._tag_future is None:
+                self._tag_future = self._executor.submit(load_image_tags, Path(self.get_db_path()))
+                self._tag_timer = self.after(80, self._poll_tags)
+            text = t("viewer.preparing")
+        else:
+            path = self.image_files[self.current_idx].absolute()
+            text = self._tag_index.get(path, t("viewer.tags_missing")) or "—"
+        if self.tag_text.get("1.0", "end-1c") != text:
+            self.tag_text.configure(state=tk.NORMAL)
+            self.tag_text.delete("1.0", tk.END)
+            self.tag_text.insert("1.0", text)
+            self.tag_text.yview_moveto(0)
+            self.tag_text.configure(state=tk.DISABLED)
+
     def _refresh_breadcrumb(self) -> None:
         """Describe the purpose of this function."""
         if not hasattr(self, "breadcrumb_bar"):
@@ -949,6 +1022,8 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         """Describe the purpose of this function."""
         self._load_gen += 1
         self._cancel_timers()
+        if self._tag_timer is not None:
+            self.after_cancel(self._tag_timer)
         if self._mouse_poll_timer is not None:
             try:
                 self.after_cancel(self._mouse_poll_timer)
@@ -1154,6 +1229,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.folder_combo.configure(values=[all_text])
             self.folder_filter_var.set(all_text)
             self.info_var.set(t("common.folder_not_found", path=folder))
+            self._show_tags()
             self._update_scrollbar()
             self._refresh_breadcrumb()
             return
@@ -1428,6 +1504,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         """Describe the purpose of this function."""
         self._cancel_timers()
         self._reset_render_state()
+        self._show_tags()
         self.canvas.configure(bg=self._canvas_bg)
         self.update_idletasks()
         self._sync_mode_button_text()
@@ -1829,6 +1906,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             return
         self.canvas.configure(bg=self._canvas_bg)
         path = self.image_files[self.current_idx]
+        self._show_tags()
         cw = max(200, self.canvas.winfo_width() - 16)
         ch = max(200, self.canvas.winfo_height() - 16)
 
@@ -1870,6 +1948,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         if not (0 <= self.current_idx < len(self.image_files)):
             return
         p = self.image_files[self.current_idx]
+        self._show_tags()
         rel_path = self._rel_path_str(p)
         self.info_var.set(
             t(
@@ -2841,6 +2920,8 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         if returncode == 0:
             self.status_var.set(t("common.done"))
             self._populate_tree(out_dir)
+            if self.on_done_callback is not None:
+                self.on_done_callback()
             if on_success is not None:
                 if zipfile.is_zipfile(out_dir):
                     on_success()

@@ -37,6 +37,8 @@
   "settings.img_dir": "이미지 폴더:",
   "settings.cache_dir": "캐시 폴더:",
   "settings.db_name": "  특징 DB 이름:",
+  "viewer.tags": "태그",
+  "viewer.tags_missing": "분류를 실행하면 태그가 표시됩니다.",
   "viewer.title": "이미지 뷰어",
   "viewer.back_folders": "← 폴더",
   "viewer.hierarchy": "폴더:",

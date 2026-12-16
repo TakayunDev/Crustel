@@ -37,6 +37,8 @@
   "settings.img_dir": "画像フォルダ:",
   "settings.cache_dir": "キャッシュ保存先:",
   "settings.db_name": "  └ 特徴DB名:",
+  "viewer.tags": "タグ",
+  "viewer.tags_missing": "カテゴリ分けを実行するとタグが表示されます。",
   "viewer.title": "画像ビューア",
   "viewer.back_folders": "← フォルダ一覧",
   "viewer.hierarchy": "階層:",

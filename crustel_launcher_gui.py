@@ -460,6 +460,7 @@ class SingleWindowLauncher(tk.Tk):
     def _apply_settings_to_panes(self, reload_viewer: bool = False) -> None:
         """Describe the purpose of this function."""
         db_path = Path(self.settings.db_path())
+        self.viewer_pane.refresh_tags()
         if hasattr(self.classifier_pane, "_populate_tree"):
             if db_path.exists():
                 self.classifier_pane._populate_tree(db_path)
@@ -479,6 +480,7 @@ class SingleWindowLauncher(tk.Tk):
         self.viewer_pane = ViewerPane(
             h_split,
             get_img_dir=lambda: self.settings.img_dir,
+            get_db_path=lambda: self.settings.db_path(),
             on_pick_similar=self._set_similar_query,
         )
         h_split.add(self.viewer_pane, weight=3)
@@ -489,7 +491,7 @@ class SingleWindowLauncher(tk.Tk):
         self.picker_pane = PickerPane(
             v_split,
             get_img_dir=lambda: self.settings.img_dir,
-            get_db_path=self.settings.db_path,
+            get_db_path=lambda: self.settings.db_path(),
             get_pick_out_dir=self.settings.pick_out_path,
             on_open_in_viewer=self.viewer_pane.focus_file,
             on_open_results_in_viewer=self.viewer_pane.show_search_results,
@@ -500,8 +502,8 @@ class SingleWindowLauncher(tk.Tk):
         self.classifier_pane = ClassifierPane(
             v_split,
             get_img_dir=lambda: self.settings.img_dir,
-            get_db_path=self.settings.db_path,
-            on_done_callback=None,
+            get_db_path=lambda: self.settings.db_path(),
+            on_done_callback=self.viewer_pane.refresh_tags,
             on_select_folder=lambda paths: self.viewer_pane.show_search_results(
                 [("[分類]", path) for path in paths]
             ),

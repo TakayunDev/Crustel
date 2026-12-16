@@ -37,6 +37,8 @@
   "settings.img_dir": "Bilderordner:",
   "settings.cache_dir": "Cache-Ordner:",
   "settings.db_name": "  Name der Merkmalsdatenbank:",
+  "viewer.tags": "Tags",
+  "viewer.tags_missing": "Kategorisierung starten, um Tags anzuzeigen.",
   "viewer.title": "Bildbetrachter",
   "viewer.back_folders": "← Ordnerübersicht",
   "viewer.hierarchy": "Ordner:",

@@ -37,6 +37,8 @@
   "settings.img_dir": "圖片資料夾：",
   "settings.cache_dir": "快取資料夾：",
   "settings.db_name": "  特徵資料庫名稱：",
+  "viewer.tags": "標籤",
+  "viewer.tags_missing": "執行分類後即可查看標籤。",
   "viewer.title": "圖片瀏覽器",
   "viewer.back_folders": "← 資料夾",
   "viewer.hierarchy": "資料夾：",

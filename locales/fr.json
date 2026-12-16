@@ -37,6 +37,8 @@
   "settings.img_dir": "Dossier d’images :",
   "settings.cache_dir": "Dossier du cache :",
   "settings.db_name": "  Nom de la base de caractéristiques :",
+  "viewer.tags": "Tags",
+  "viewer.tags_missing": "Lancez la catégorisation pour afficher les tags.",
   "viewer.title": "Visionneuse d’images",
   "viewer.back_folders": "← Dossiers",
   "viewer.hierarchy": "Dossier :",
