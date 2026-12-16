@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import ctypes
-import os
 import shlex
 import shutil
-import subprocess
 import sys
 import threading
 import time
-import webbrowser
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -44,7 +41,8 @@ from config_manager import (
     LauncherSettings,
 )
 from i18n_manager import t
-from image_metadata import WORLD_ID, image_world_ids, read_image_metadata
+import image_actions
+from image_metadata import read_image_metadata
 from image_tags import DISPLAY_LIMIT, load_image_tags, matching_images
 from theme_manager import center_toplevel_on_parent, get_theme_palette
 
@@ -295,18 +293,11 @@ class ProgressMixin:
             self._append_command_log(f"[{pct_text}] {detail_clean}")
 
 
-def _open_world_page(world_id: str):
-    if WORLD_ID.fullmatch(world_id):
-        webbrowser.open(f"https://vrchat.com/home/world/{world_id.lower()}")
-
-
-def _world_menu_items(path: Path):
-    ids = image_world_ids(path)
-    for world_id in ids:
-        label = t("common.open_world")
-        if len(ids) > 1:
-            label += f" ({world_id})"
-        yield label, lambda wid=world_id: _open_world_page(wid)
+def _run_image_action(parent, callback):
+    try:
+        callback()
+    except Exception as exc:
+        messagebox.showerror(t("common.error"), str(exc), parent=parent)
 
 
 class ThemedTileCanvasMixin:
@@ -355,16 +346,9 @@ class ThemedTileCanvasMixin:
             activeborderwidth=0,
         )
 
-    def _open_file_location(self, path: Path) -> None:
-        """Reveal the clicked image in Windows Explorer."""
-        try:
-            target = Path(path).absolute()
-            target.stat()
-            explorer = Path(os.environ["SystemRoot"]) / "explorer.exe"
-            # Explorer expects the quoted path immediately after the comma.
-            subprocess.Popen(f'"{explorer}" /select,"{target}"', executable=str(explorer))
-        except OSError as exc:
-            messagebox.showerror(t("common.open_location"), str(exc), parent=self)
+    def _image_menu_items(self, path):
+        for label, callback in image_actions.menu_items(path):
+            yield label, lambda fn=callback: _run_image_action(self, fn)
 
     def _clear_tile_cache(self, *, clear_pil: bool = True) -> None:
         """Describe the purpose of this function."""
@@ -618,34 +602,38 @@ class ImageMetadataBar(ttk.Frame):
         )
         scroll = ttk.Scrollbar(self.details, command=self.text.yview)
         self.text.configure(yscrollcommand=scroll.set)
-        self.text.tag_bind("world", "<Enter>", lambda _: self.text.configure(cursor="hand2"))
-        self.text.tag_bind("world", "<Leave>", lambda _: self.text.configure(cursor=""))
-        self.text.tag_bind("world", "<ButtonRelease-1>", self._open_world)
-        self.text.tag_bind("world", "<Button-3>", self._open_world)
+        self._links = {}
+        self.text.tag_bind("link", "<Enter>", lambda _: self.text.configure(cursor="hand2"))
+        self.text.tag_bind("link", "<Leave>", lambda _: self.text.configure(cursor=""))
+        self.text.tag_bind("link", "<ButtonRelease-1>", self._activate_link)
+        self.text.tag_bind("link", "<Button-3>", self._activate_link)
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.text.pack(fill=tk.X, expand=True)
 
     def apply_theme(self, palette):
-        self.text.tag_configure("world", foreground=palette["accent"], underline=True)
+        self.text.tag_configure("link", foreground=palette["accent"], underline=True)
         self.text.configure(bg=palette["bg_input"], fg=palette["fg_main"],
                             selectbackground=palette["accent"], selectforeground="white")
 
-    def _open_world(self, event):
+    def _activate_link(self, event):
         if event.num == 1 and self.text.tag_ranges(tk.SEL):
             return
         index = f"@{event.x},{event.y}"
-        span = self.text.tag_prevrange("world", f"{index} +1c")
-        if not span or not self.text.compare(index, "<", span[1]):
-            return
-        _open_world_page(self.text.get(*span))
+        for tag in self.text.tag_names(index):
+            if tag in self._links:
+                action, target = self._links[tag]
+                _run_image_action(self, lambda: action.run(self.path, target))
+                break
 
     def _insert_field(self, key, value):
         self.text.insert(tk.END, f"\n{key}    ", ())
         start = 0
-        for match in WORLD_ID.finditer(value):
-            self.text.insert(tk.END, value[start:match.start()], ())
-            self.text.insert(tk.END, match.group(), ("world",))
-            start = match.end()
+        for left, right, action, target in image_actions.links(value):
+            tag = f"action_{len(self._links)}"
+            self._links[tag] = (action, target)
+            self.text.insert(tk.END, value[start:left], ())
+            self.text.insert(tk.END, value[left:right], ("link", tag))
+            start = right
         self.text.insert(tk.END, value[start:], ())
 
     def _toggle(self):
@@ -704,6 +692,7 @@ class ImageMetadataBar(ttk.Frame):
             if not fields:
                 lines.append(t("viewer.no_metadata"))
         self.summary.configure(text=summary)
+        self._links.clear()
         self.text.configure(state=tk.NORMAL, cursor="")
         self.text.delete("1.0", tk.END)
         self.text.insert("1.0", "\n".join(lines))
@@ -2267,8 +2256,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 t("viewer.ctx_find_similar"),
                 lambda: self.on_pick_similar(str(target_path)),
             ))
-        items.append((t("common.open_location"), lambda: self._open_file_location(target_path)))
-        items.extend(_world_menu_items(target_path))
+        items.extend(self._image_menu_items(target_path))
         self._show_context_menu(event, items)
 
 
@@ -2893,11 +2881,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             label=t("picker.open_in_viewer"),
             command=lambda idx=hit: self._open_index(idx),
         )
-        menu.add_command(
-            label=t("common.open_location"),
-            command=lambda: self._open_file_location(target_path),
-        )
-        for label, callback in _world_menu_items(target_path):
+        for label, callback in self._image_menu_items(target_path):
             menu.add_command(label=label, command=callback)
         try:
             menu.tk_popup(event.x_root, event.y_root)

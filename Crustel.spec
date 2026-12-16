@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 from PyInstaller.config import CONF
 
 project_dir = Path(SPECPATH)
@@ -25,6 +25,7 @@ build_commit_file.write_text(build_commit, encoding='utf-8')
 datas = [('locales', 'locales'), ('assets', 'assets'), ('LICENSE', '.'), ('app_version.json', '.'), (str(build_commit_file), '.')]
 binaries = []
 hiddenimports = [
+    *collect_submodules('image_actions'),
     'config_manager',
     'app_logic',
     'i18n_manager',

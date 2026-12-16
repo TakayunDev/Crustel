@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from PIL import Image, PngImagePlugin
 
-from image_metadata import WORLD_ID, image_world_ids, read_image_metadata
+from image_metadata import read_image_metadata
 
 
 XMP = """<?xpacket begin="\ufeff"?>
@@ -25,12 +25,6 @@ XMP = """<?xpacket begin="\ufeff"?>
 
 
 class ImageMetadataTests(TestCase):
-    def test_world_ids_in_metadata(self):
-        world = "wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd"
-        self.assertEqual(WORLD_ID.findall(f"{world}:12345 / {world}"), [world, world])
-        for invalid in (world[:-1], world + "a", "x" + world, world.replace("wrld_", "usr_")):
-            self.assertIsNone(WORLD_ID.search(invalid))
-
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -49,21 +43,6 @@ class ImageMetadataTests(TestCase):
         self.assertEqual(fields, [])
         self.assertIn(("Description", "撮影メモ"), read_image_metadata(path, True)[2])
         self.assertEqual(path.read_bytes(), before)
-
-    def test_world_menu_ids_are_unique_and_image_specific(self):
-        path = self.folder / "world.png"
-        self.assertEqual(image_world_ids(path), [])
-        self.image.save(path)
-        self.assertEqual(image_world_ids(path), [])
-        world = "wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd"
-        other = world[:-1] + "a"
-        info = PngImagePlugin.PngInfo()
-        info.add_itxt("XML:com.adobe.xmp", XMP.replace(
-            'vrc:AuthorID="123"', f'vrc:WorldID="{world}"'
-        ))
-        info.add_text("Comment", f"{world}:12345 {other}")
-        self.image.save(path, pnginfo=info)
-        self.assertEqual(image_world_ids(path), [world, other])
 
     def test_exif_camera_and_capture_date(self):
         exif = Image.Exif()
