@@ -75,6 +75,8 @@
   "viewer.to_tiles_mode": "Vue en vignettes",
   "viewer.to_similar": "Rechercher des images similaires",
   "viewer.preparing": "Préparation...",
+  "viewer.image_loading": "Chargement…",
+  "viewer.image_failed": "Échec du chargement",
   "viewer.collecting": "Analyse des images...",
   "viewer.no_history_back": "Aucun élément précédent dans l’historique",
   "viewer.no_history_forward": "Aucun élément suivant dans l’historique",

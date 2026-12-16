@@ -75,6 +75,8 @@
   "viewer.to_tiles_mode": "타일 보기",
   "viewer.to_similar": "유사 이미지 찾기",
   "viewer.preparing": "준비 중...",
+  "viewer.image_loading": "불러오는 중…",
+  "viewer.image_failed": "불러오기 실패",
   "viewer.collecting": "이미지 검색 중...",
   "viewer.no_history_back": "이전 기록이 없습니다",
   "viewer.no_history_forward": "다음 기록이 없습니다",

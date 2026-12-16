@@ -75,6 +75,8 @@
   "viewer.to_tiles_mode": "圖磚檢視",
   "viewer.to_similar": "尋找相似圖片",
   "viewer.preparing": "準備中...",
+  "viewer.image_loading": "載入中…",
+  "viewer.image_failed": "載入失敗",
   "viewer.collecting": "正在掃描圖片...",
   "viewer.no_history_back": "沒有較早的記錄",
   "viewer.no_history_forward": "沒有較新的記錄",

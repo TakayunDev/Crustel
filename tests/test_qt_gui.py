@@ -112,6 +112,18 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: paths[0] in model.icons)
         self.assertFalse(model.icons[paths[0]].isNull())
 
+    def test_single_image_loading_failure_and_recovery(self):
+        view = self.viewer
+        self.files[0].write_bytes(b"invalid image")
+        view.open_at(0)
+        self.assertEqual(view.photo.status, "loading")
+        view.photo.grab()
+        self.wait_for(lambda: view.photo.status == "failed")
+        view.move_image(1)
+        self.assertEqual(view.photo.status, "loading")
+        self.wait_for(lambda: view.photo.status is None)
+        self.assertTrue(view.photo.scene().items())
+
     def test_viewer_tags_history_metadata_and_single_image(self):
         view = self.viewer
         self.wait_for(lambda: len(view.grid.images.icons) == 3)

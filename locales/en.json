@@ -75,6 +75,8 @@
   "viewer.to_tiles_mode": "Tile View",
   "viewer.to_similar": "Find Similar",
   "viewer.preparing": "Preparing...",
+  "viewer.image_loading": "Loading…",
+  "viewer.image_failed": "Load failed",
   "viewer.collecting": "Scanning images...",
   "viewer.no_history_back": "No earlier history",
   "viewer.no_history_forward": "No later history",

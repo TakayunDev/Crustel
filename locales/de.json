@@ -75,6 +75,8 @@
   "viewer.to_tiles_mode": "Kachelansicht",
   "viewer.to_similar": "Ähnliche Bilder suchen",
   "viewer.preparing": "Vorbereitung...",
+  "viewer.image_loading": "Wird geladen…",
+  "viewer.image_failed": "Ladefehler",
   "viewer.collecting": "Bilder werden erfasst...",
   "viewer.no_history_back": "Kein vorheriger Eintrag im Verlauf",
   "viewer.no_history_forward": "Kein nächster Eintrag im Verlauf",

@@ -370,11 +370,16 @@ class ViewerPane(QGroupBox):
 
         self.metadata_job = self.tasks.run(partial(read_image_metadata, path, expanded), loaded, failed)
         if self.mode == "single":
-            self.photo.scene().clear()
+            def photo_failed(exc):
+                if token == self.detail_id:
+                    self.photo.show_status(failed=True)
+                    failed(exc)
+
+            self.photo.show_status()
             self.photo_job = self.tasks.run(
                 partial(decode, path),
                 lambda image: self.photo.show_image(image) if token == self.detail_id else None,
-                failed)
+                photo_failed)
 
     def _open_link(self, url):
         index = int(url.path())

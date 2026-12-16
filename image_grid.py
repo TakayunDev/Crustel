@@ -4,11 +4,32 @@ from functools import partial
 
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate,
+    QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle,
 )
+
+from i18n_manager import t
+
+
+def draw_status(painter, rect, palette, failed, selected=False):
+    """Draw in viewport coordinates so zoom and image dimensions don't affect the hint."""
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    x, y = rect.center().x(), rect.center().y() - 11
+    color = palette.highlightedText().color() if selected else palette.text().color()
+    painter.setPen(QPen(color if selected or failed else palette.link().color(), 3, Qt.SolidLine, Qt.RoundCap))
+    if failed:
+        painter.drawLine(x-6, y-6, x+6, y+6)
+        painter.drawLine(x-6, y+6, x+6, y-6)
+    else:
+        painter.drawArc(x-10, y-10, 20, 20, 60*16, 285*16)
+    painter.setPen(color)
+    message = t("viewer.image_failed" if failed else "viewer.image_loading")
+    painter.drawText(QRect(rect.left(), y+16, rect.width(), 40),
+                     Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, message)
+    painter.restore()
 
 
 def decode(path, size=None):
@@ -53,7 +74,8 @@ class ImageList(QAbstractListModel):
             return None
         if path in self.icons:
             self.icons.move_to_end(path)
-            return self.icons[path]
+            if not self.icons[path].isNull():
+                return self.icons[path]
         return QIcon(self.placeholder)
 
     def request(self, index):
@@ -86,6 +108,14 @@ class ThumbnailDelegate(QStyledItemDelegate):
         # Layout and size queries also read DecorationRole, even for off-screen rows.
         index.model().request(index)
         super().paint(painter, option, index)
+        model = index.model()
+        path = model.items[index.row()][1]
+        icon = model.icons.get(path)
+        if icon is None or icon.isNull():
+            rect = option.rect
+            area = QRect(rect.left(), rect.top(), rect.width(), model.size)
+            draw_status(painter, area, option.palette, icon is not None,
+                        bool(option.state & QStyle.State_Selected))
 
 
 class ImageGrid(QListView):
@@ -140,8 +170,21 @@ class Photo(QGraphicsView):
         self.setDragMode(QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.zoom = 0
+        self.status = None
+
+    def show_status(self, failed=False):
+        self.scene().clear()
+        self.status = "failed" if failed else "loading"
+        self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.status:
+            with QPainter(self.viewport()) as painter:
+                draw_status(painter, self.viewport().rect(), self.palette(), self.status == "failed")
 
     def show_image(self, image):
+        self.status = None
         self.scene().clear()
         item = self.scene().addPixmap(QPixmap.fromImage(image))
         item.setTransformationMode(Qt.SmoothTransformation)

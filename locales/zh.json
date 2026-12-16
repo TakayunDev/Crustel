@@ -75,6 +75,8 @@
   "viewer.to_tiles_mode": "平铺视图",
   "viewer.to_similar": "查找相似图片",
   "viewer.preparing": "准备中...",
+  "viewer.image_loading": "加载中…",
+  "viewer.image_failed": "加载失败",
   "viewer.collecting": "正在扫描图片...",
   "viewer.no_history_back": "没有更早的记录",
   "viewer.no_history_forward": "没有更晚的记录",
