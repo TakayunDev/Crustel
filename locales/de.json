@@ -54,6 +54,8 @@
   "settings.img_dir": "Bilderordner:",
   "settings.cache_dir": "Cache-Ordner:",
   "settings.db_name": "  Name der Merkmalsdatenbank:",
+  "settings.tag_model": "Modell für Tags",
+  "settings.tag_model_hint": "Die Ergebnisse werden pro Modell gespeichert. Starte die Kategorisierung, um ein neues Modell herunterzuladen.",
   "viewer.metadata": "Metadaten",
   "viewer.modified": "Geändert",
   "viewer.no_metadata": "Keine eingebetteten Metadaten zum Anzeigen.",

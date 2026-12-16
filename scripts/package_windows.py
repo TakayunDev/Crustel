@@ -11,6 +11,8 @@ def package(dist: Path, version: str):
     root = dist / "Crustel"
     exe = root / "Crustel.exe"
     internal = root / "_internal"
+    if not (root / "tag_models.json").is_file():
+        raise FileNotFoundError("tag_models.json")
     if json.loads((internal / "app_version.json").read_text("utf-8"))["version"] != version:
         raise ValueError("Bundle version does not match app_version.json")
     for name in ("licenses.json", "LICENSE", "build_commit.txt", "locales/ja.json", "assets/crustel.ico"):

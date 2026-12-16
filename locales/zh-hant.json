@@ -54,6 +54,8 @@
   "settings.img_dir": "圖片資料夾：",
   "settings.cache_dir": "快取資料夾：",
   "settings.db_name": "  特徵資料庫名稱：",
+  "settings.tag_model": "標籤模型",
+  "settings.tag_model_hint": "各模型的分析結果會分開儲存。初次使用時，請執行分類以下載模型。",
   "viewer.metadata": "中繼資料",
   "viewer.modified": "修改時間",
   "viewer.no_metadata": "沒有可顯示的內嵌中繼資料。",

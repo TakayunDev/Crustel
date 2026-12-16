@@ -444,7 +444,7 @@ class SingleWindowLauncher(tk.Tk):
                     "top.summary",
                     img_dir=self.settings.img_dir,
                     cache_dir=self.settings.cache_path(),
-                    db_name=self.settings.db_name,
+                    db_name=Path(self.settings.db_path()).name,
                 )
             )
 
@@ -459,12 +459,16 @@ class SingleWindowLauncher(tk.Tk):
     def _on_settings_saved(self, updated: LauncherSettings) -> None:
         """Describe the purpose of this function."""
         prev_img_dir = self.settings.img_dir
+        prev_db = self.settings.db_path()
         self.settings = updated.normalized()
         self.settings.lang = get_language()
         save_settings(self.settings)
         self._refresh_summary()
+        db_changed = self.settings.db_path() != prev_db
+        if db_changed:
+            self.picker_pane.clear_results()
         self._apply_settings_to_panes(
-            reload_viewer=(self.settings.img_dir != prev_img_dir)
+            reload_viewer=(db_changed or self.settings.img_dir != prev_img_dir)
         )
         self.tutorial.settings_saved()
 
@@ -514,6 +518,7 @@ class SingleWindowLauncher(tk.Tk):
 
         self.classifier_pane = ClassifierPane(
             v_split,
+            get_tag_model=lambda: self.settings.tag_model,
             get_img_dir=lambda: self.settings.img_dir,
             get_db_path=lambda: self.settings.db_path(),
             on_done_callback=self.viewer_pane.refresh_tags,

@@ -39,6 +39,7 @@ from config_manager import (
     VK_XBUTTON1,
     VK_XBUTTON2,
     LauncherSettings,
+    TAG_MODELS,
 )
 from i18n_manager import t
 import image_actions
@@ -469,8 +470,8 @@ class SettingsDialog(tk.Toplevel):
         """Describe the purpose of this function."""
         super().__init__(parent)
         self.withdraw()
-        self.geometry("640x250")
-        self.minsize(540, 250)
+        self.geometry("680x330")
+        self.minsize(580, 330)
         self.transient(parent)
 
         theme_mode = getattr(parent, "_active_theme_mode", "dark")
@@ -481,6 +482,7 @@ class SettingsDialog(tk.Toplevel):
             "img_dir": tk.StringVar(value=initial_settings.img_dir),
             "cache_dir": tk.StringVar(value=initial_settings.cache_dir),
             "db_name": tk.StringVar(value=initial_settings.db_name),
+            "tag_model": tk.StringVar(value=initial_settings.tag_model),
         }
 
         f = ttk.Frame(self, padding=16)
@@ -504,8 +506,17 @@ class SettingsDialog(tk.Toplevel):
                 row=r, column=1, sticky=tk.EW, padx=(8, 6), pady=3
             )
 
+        model_label = ttk.Label(f)
+        model_label.grid(row=3, column=0, sticky=tk.W, pady=(10, 4))
+        self._sub_labels.append((model_label, "settings.tag_model"))
+        ttk.Combobox(f, values=TAG_MODELS, state="readonly", textvariable=self.vars["tag_model"]).grid(
+            row=3, column=1, columnspan=2, sticky=tk.EW, padx=(8, 0), pady=(10, 4)
+        )
+        hint = ttk.Label(f, style="Muted.TLabel", wraplength=530)
+        hint.grid(row=4, column=0, columnspan=3, sticky=tk.W)
+        self._sub_labels.append((hint, "settings.tag_model_hint"))
         btns = ttk.Frame(f)
-        btns.grid(row=3, column=0, columnspan=3, sticky=tk.E, pady=(14, 0))
+        btns.grid(row=5, column=0, columnspan=3, sticky=tk.E, pady=(14, 0))
         self.btn_cancel = ttk.Button(btns, text="", command=self.destroy)
         self.btn_cancel.pack(side=tk.RIGHT, padx=(8, 0))
         self.btn_save = ttk.Button(
@@ -574,6 +585,7 @@ class SettingsDialog(tk.Toplevel):
                 img_dir=self.vars["img_dir"].get(),
                 cache_dir=self.vars["cache_dir"].get(),
                 db_name=self.vars["db_name"].get(),
+                tag_model=self.vars["tag_model"].get(),
             ).normalized()
             self.on_save(updated)
         self.destroy()
@@ -2494,6 +2506,13 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         self.canvas.delete("all")
         self.canvas.configure(scrollregion=(0, 0, 0, 0))
 
+    def clear_results(self) -> None:
+        self.result_items = []
+        self.result_paths = []
+        self._reset_grid()
+        self._status_is_idle = True
+        self.status_var.set(t("common.waiting"))
+
     def _start_search(self) -> None:
         """Describe the purpose of this function."""
         query = self.query_var.get().strip()
@@ -2570,7 +2589,7 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
                     on_line=handle_line,
                 )
                 self.after(
-                    0, lambda: self._on_done(parsed, returncode, stderr_out)
+                    0, lambda: self._on_done(parsed, returncode, stderr_out, db_path)
                 )
             except Exception as e:
                 self.after(0, lambda err=str(e): self._on_error(err))
@@ -2578,10 +2597,13 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_done(
-        self, parsed: list[tuple[str, Path]], returncode: int, stderr: str
+        self, parsed: list[tuple[str, Path]], returncode: int, stderr: str, db_path: str
     ) -> None:
         """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
+        if db_path != self.get_db_path():
+            self.clear_results()
+            return
         self.result_items = list(parsed)
         self.result_paths = [p for _, p in parsed]
 
@@ -2924,6 +2946,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         parent: tk.Misc,
         get_img_dir,
         get_db_path,
+        get_tag_model,
         on_done_callback=None,
         on_select_folder=None,
     ) -> None:
@@ -2931,6 +2954,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         super().__init__(parent, text="", padding=6)
         self.get_img_dir = get_img_dir
         self.get_db_path = get_db_path
+        self.get_tag_model = get_tag_model
         self.on_done_callback = on_done_callback
         self.on_select_folder = on_select_folder
         self.after_id: str | None = None
@@ -3058,6 +3082,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         self._tree_paths.clear()
 
         db_path = self.get_db_path()
+        tag_model = self.get_tag_model()
         dry_run = self.dry_run_var.get() and not force_full
 
         def handle_line(s: str, step_count: int) -> None:
@@ -3083,6 +3108,7 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
                     img_dir=img_dir,
                     db_path=db_path,
                     dry_run=dry_run,
+                    tag_model=tag_model,
                     on_line=handle_line,
                 )
                 self.after(
@@ -3108,6 +3134,9 @@ class ClassifierPane(ProgressMixin, ttk.LabelFrame):
         """Describe the purpose of this function."""
         self.run_btn.config(state=tk.NORMAL)
         self._set_progress_visible(False)
+        if out_dir != Path(self.get_db_path()):
+            self.status_var.set(t("common.waiting"))
+            return
         if returncode == 0:
             self.status_var.set(t("common.done"))
             self._populate_tree(out_dir)

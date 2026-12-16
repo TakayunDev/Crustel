@@ -14,10 +14,11 @@ from timm.data import create_transform, resolve_data_config
 import torch
 from tqdm import tqdm
 
+from config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
+
 # ==========================================
 # 設定（--input / --output / --db は実行時に必ず指定）
 # ==========================================
-MODEL_REPO = "SmilingWolf/wd-vit-tagger-v3"
 BATCH_SIZE = 64
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_WORKERS = min(16, (os.cpu_count() or 4) * 2)
@@ -690,7 +691,7 @@ COMPOSITE_CLOTHING_RULES = [
 def parse_args() -> argparse.Namespace:
     """Describe the purpose of this function."""
     parser = argparse.ArgumentParser(
-        description="画像をWD-ViT-v3特徴量で2階層クラスタリングし、結果をDBに保存します。"
+        description="画像をWDタグ特徴量で2階層クラスタリングし、結果をDBに保存します。"
     )
     parser.add_argument(
         "--input",
@@ -724,6 +725,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="キャッシュを使用せず毎回全件推論する",
     )
+    parser.add_argument("--tag-model", choices=TAG_MODELS, default=DEFAULT_TAG_MODEL)
     return parser.parse_args()
 
 
@@ -792,12 +794,12 @@ def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor |
 
 
 @torch.no_grad()
-def extract_wd_features(files: list[Path], device: torch.device, model_cache: Path):
+def extract_wd_features(files: list[Path], device: torch.device, model_cache: Path, repo_id: str):
     """Describe the purpose of this function."""
     if not files:
         return [], np.empty((0, 0), dtype=np.float16), []
 
-    model, transform, tag_names, general_mask = load_wd_tagger(MODEL_REPO, device, model_cache)
+    model, transform, tag_names, general_mask = load_wd_tagger(repo_id, device, model_cache)
     general_indices = np.where(general_mask)[0]
     general_tag_names = [tag_names[i] for i in general_indices]
 
@@ -806,7 +808,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
 
     use_amp = device.type == "cuda"
 
-    with tqdm(total=len(files), desc="WD-ViT-v3 タグ特徴抽出", unit="枚") as pbar:
+    with tqdm(total=len(files), desc=f"{repo_id} タグ特徴抽出", unit="枚") as pbar:
         for i in range(0, len(files), BATCH_SIZE):
             batch_paths = files[i : i + BATCH_SIZE]
             valid_paths, batch_tensor = load_batch(batch_paths, transform)
@@ -957,6 +959,7 @@ def save_cache(
     top_labels: list[str],
     sub_labels: list[str],
     tier_paths: list[str],
+    tag_model: str = DEFAULT_TAG_MODEL,
 ) -> None:
     """Only replace the DB after the entire archive has been written and closed."""
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -971,6 +974,7 @@ def save_cache(
                 files=np.array([str(p) for p in files]),
                 X=probs_fp16,
                 tag_names=np.array(tag_names),
+                tag_model=np.array(tag_model),
                 top_labels=np.array(top_labels),
                 sub_labels=np.array(sub_labels),
                 tier_paths=np.array(tier_paths),
@@ -980,9 +984,12 @@ def save_cache(
         tmp_path.unlink(missing_ok=True)
 
 
-def _load_features(cache_file: Path):
+def _load_features(cache_file: Path, tag_model: str = DEFAULT_TAG_MODEL):
     """Close the archive before replacing it on Windows."""
     with np.load(cache_file, allow_pickle=False) as data:
+        stored = data["tag_model"].item() if "tag_model" in data else LEGACY_TAG_MODEL
+        if stored != tag_model:
+            raise ValueError(f"Tag model mismatch: {stored} != {tag_model}")
         files = [Path(s) for s in data["files"].tolist()]
         probs = data["X"].astype(np.float16, copy=False)
         tags = data["tag_names"].tolist() if "tag_names" in data else None
@@ -997,6 +1004,7 @@ def main(
     out_dir: Path | str | None = None,
     use_cache: bool = True,
     dry_run: bool = False,
+    tag_model: str = DEFAULT_TAG_MODEL,
 ):
     """Describe the purpose of this function."""
     image_dir = require_path(image_dir, "--input (画像ディレクトリ)")
@@ -1017,7 +1025,7 @@ def main(
     if use_cache and cache_file.exists():
         print(f"DBから読み込み中: {cache_file}", flush=True)
         try:
-            cached = _load_features(cache_file)
+            cached = _load_features(cache_file, tag_model)
         except (zipfile.BadZipFile, EOFError, ValueError, KeyError, zlib.error) as exc:
             print(f"DBを読み込めないため特徴量を再計算します: {exc}", flush=True)
 
@@ -1025,7 +1033,7 @@ def main(
         cached_files, cached_probs_fp16, tag_names = cached
         if tag_names is None:
             csv_path = hf_hub_download(
-                repo_id=MODEL_REPO, filename="selected_tags.csv", cache_dir=model_cache
+                repo_id=tag_model, filename="selected_tags.csv", cache_dir=model_cache
             )
             tags_df = pd.read_csv(csv_path)
             tag_names = tags_df.loc[tags_df["category"] == 0, "name"].tolist()
@@ -1055,11 +1063,13 @@ def main(
 
             if new_files:
                 valid_new_files, new_probs_fp16, extracted_tags = extract_wd_features(
-                    new_files, device, model_cache
+                    new_files, device, model_cache, tag_model
                 )
                 recomputed_features = True
                 if not tag_names and extracted_tags:
                     tag_names = extracted_tags
+                elif valid_new_files and tag_names != extracted_tags:
+                    raise ValueError("Tag list changed. Rebuild the database with --no-cache.")
                 if valid_new_files:
                     files = kept_files + valid_new_files
                     probs_fp16 = (
@@ -1082,7 +1092,7 @@ def main(
             files = [files[i] for i in order]
             probs_fp16 = probs_fp16[order]
     else:
-        valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device, model_cache)
+        valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device, model_cache, tag_model)
         recomputed_features = True
         if not valid_files:
             print("有効な画像ファイルが見つかりませんでした。", flush=True)
@@ -1121,6 +1131,7 @@ def main(
             top_labels,
             sub_labels,
             tier_paths,
+            tag_model=tag_model,
         )
         print(f"DBへ階層分類結果を保存しました: {cache_file}", flush=True)
 
@@ -1135,6 +1146,7 @@ if __name__ == "__main__":
         image_dir=args.image_dir,
         out_dir=args.out_dir,
         cache_file=args.cache_file,
+        tag_model=args.tag_model,
         use_cache=not args.no_cache,
         dry_run=args.dry_run,
     )

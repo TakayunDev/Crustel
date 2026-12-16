@@ -54,6 +54,8 @@
   "settings.img_dir": "Dossier d’images :",
   "settings.cache_dir": "Dossier du cache :",
   "settings.db_name": "  Nom de la base de caractéristiques :",
+  "settings.tag_model": "Modèle de tags",
+  "settings.tag_model_hint": "Les résultats sont enregistrés par modèle. Lancez la classification pour télécharger un nouveau modèle.",
   "viewer.metadata": "Métadonnées",
   "viewer.modified": "Modifié le",
   "viewer.no_metadata": "Aucune métadonnée intégrée à afficher.",

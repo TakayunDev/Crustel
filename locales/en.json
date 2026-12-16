@@ -54,6 +54,8 @@
   "settings.img_dir": "Image Folder:",
   "settings.cache_dir": "Cache Folder:",
   "settings.db_name": "  └ Feature DB Name:",
+  "settings.tag_model": "Tagging model",
+  "settings.tag_model_hint": "Results are stored separately for each model. Run classification to download and use a new model.",
   "viewer.metadata": "Metadata",
   "viewer.modified": "Modified",
   "viewer.no_metadata": "No embedded metadata to display.",

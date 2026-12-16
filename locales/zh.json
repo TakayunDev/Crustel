@@ -54,6 +54,8 @@
   "settings.img_dir": "图片文件夹：",
   "settings.cache_dir": "缓存文件夹：",
   "settings.db_name": "  特征数据库名称：",
+  "settings.tag_model": "标签模型",
+  "settings.tag_model_hint": "每个模型的分析结果单独保存。首次使用时，请运行分类以下载模型。",
   "viewer.metadata": "元数据",
   "viewer.modified": "修改时间",
   "viewer.no_metadata": "没有可显示的嵌入式元数据。",

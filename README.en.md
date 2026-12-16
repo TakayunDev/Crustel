@@ -18,7 +18,7 @@ The first-launch tutorial opens in a separate window. It walks you through selec
 - Japanese, English, Simplified and Traditional Chinese, Korean, German, and French interface
 - Windows light and dark theme support
 
-Categorization uses the pretrained WD-ViT Tagger v3 to predict tags and scores, then applies built-in rules. The first level separates characters from scenery or other images. The second level prioritizes seasonal events such as Christmas, Halloween, New Year, summer, and cherry blossoms. If no event rule matches, it sorts by outfit, such as kimono, maid, swimsuit, or school uniform. Similar search combines the tag features with visual features, which it calculates and caches on the first search.
+Categorization uses the selected WD tagging model to predict tags and scores, then applies built-in rules. The first level separates characters from scenery or other images. The second level prioritizes seasonal events such as Christmas, Halloween, New Year, summer, and cherry blossoms. If no event rule matches, it sorts by outfit, such as kimono, maid, swimsuit, or school uniform. Similar search combines the tag features with visual features, which it calculates and caches on the first search.
 
 ## Requirements
 
@@ -73,7 +73,11 @@ The GUI runs these scripts for its categorization and search features. You can a
 
 ### Categorization (`cluster_2tier.py`)
 
-`cluster_2tier.py` uses WD-ViT Tagger v3 to predict tags, applies the built-in category rules, and saves the tag features and category labels to a database. The first run downloads the model and requires an internet connection.
+`cluster_2tier.py` uses the selected WD model to predict tags, applies the built-in category rules, and saves the tag features and category labels to a database. The first run downloads the model and requires an internet connection.
+
+Choose a tagging model in Settings, save, then run classification. The GUI keeps a separate database for each model. For CLI use, pass an option such as `--tag-model SmilingWolf/wd-swinv2-tagger-v3` and a distinct `--db` path per model.
+
+Edit [tag_models.json](tag_models.json) beside Crustel.exe in the Windows bundle, then restart. Add Hugging Face repository IDs for WD-compatible timm models with a `selected_tags.csv` matching the model output order. The first entry is the default. A saved selection takes precedence while it remains in the list.
 
 ```powershell
 python cluster_2tier.py --input "D:\Pictures\Images" --db "D:\Pictures\Images\Cache\image_features.npz"

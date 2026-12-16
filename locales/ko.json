@@ -54,6 +54,8 @@
   "settings.img_dir": "이미지 폴더:",
   "settings.cache_dir": "캐시 폴더:",
   "settings.db_name": "  특징 DB 이름:",
+  "settings.tag_model": "태그 모델",
+  "settings.tag_model_hint": "분석 결과는 모델별로 저장됩니다. 새 모델을 다운로드하려면 분류를 실행하세요.",
   "viewer.metadata": "메타데이터",
   "viewer.modified": "수정일",
   "viewer.no_metadata": "표시할 내장 메타데이터가 없습니다.",

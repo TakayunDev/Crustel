@@ -11,7 +11,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw
 
-from config_manager import IMAGE_EXTS
+from config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 _PROCESS_GROUP_FLAGS = (
@@ -351,6 +351,7 @@ def run_classify_process(
     db_path: str,
     dry_run: bool,
     on_line: Callable[[str, int], None],
+    tag_model: str = DEFAULT_TAG_MODEL,
 ) -> tuple[int, str, str]:
     """Describe the purpose of this function."""
     cmd = _get_worker_command(
@@ -359,6 +360,8 @@ def run_classify_process(
         str(img_dir),
         "--db",
         db_path,
+        "--tag-model",
+        tag_model,
     )
     if dry_run:
         cmd.append("--dry-run")

@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -100,3 +101,4 @@ coll = COLLECT(
     upx_exclude=[],
     name='Crustel',
 )
+shutil.copyfile(project_dir / "tag_models.json", Path(DISTPATH) / "Crustel" / "tag_models.json")

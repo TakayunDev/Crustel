@@ -48,6 +48,7 @@ def main(args: list[str] | None = None) -> None:
             image_dir=args.image_dir,
             out_dir=args.out_dir,
             cache_file=args.cache_file,
+            tag_model=args.tag_model,
             use_cache=not args.no_cache,
             dry_run=args.dry_run,
         )

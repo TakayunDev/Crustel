@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +30,31 @@ BASE_DIR = Path(__file__).resolve().parent
 SIMILAR_SCRIPT = BASE_DIR / "find_similar_images.py"
 CLASSIFY_SCRIPT = BASE_DIR / "cluster_2tier.py"
 SETTINGS_FILE = BASE_DIR / "crustel_launcher_settings.json"
+# Databases written before model selection always used this repository.
+LEGACY_TAG_MODEL = "SmilingWolf/wd-vit-tagger-v3"
+MODEL_CONFIG_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else BASE_DIR
+
+
+def load_tag_models(path: Path) -> tuple[str, ...]:
+    """Read ordered Hugging Face repository IDs shared by the GUI and worker."""
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        entries = []
+    models = []
+    if isinstance(entries, list):
+        for repo in entries:
+            if not isinstance(repo, str) or repo.count("/") != 1:
+                continue
+            if ".." in repo or "--" in repo or repo in models:
+                continue
+            if all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}", part) for part in repo.split("/")):
+                models.append(repo)
+    return tuple(models) or (LEGACY_TAG_MODEL,)
+
+
+TAG_MODELS = load_tag_models(MODEL_CONFIG_DIR / "tag_models.json")
+DEFAULT_TAG_MODEL = TAG_MODELS[0]
 
 PICTURES_DIR = _get_windows_pictures_dir()
 DEFAULT_CACHE_DIR = _get_windows_cache_dir()
@@ -83,6 +110,7 @@ class LauncherSettings:
     cache_dir: str
     db_name: str
     lang: str = "ja"
+    tag_model: str = DEFAULT_TAG_MODEL
 
     @classmethod
     def defaults(cls) -> LauncherSettings:
@@ -102,6 +130,7 @@ class LauncherSettings:
             cache_dir=self.cache_dir.strip() or d.cache_dir,
             db_name=normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name),
             lang=normalize_lang_code(self.lang),
+            tag_model=self.tag_model if self.tag_model in TAG_MODELS else DEFAULT_TAG_MODEL,
         )
 
     def to_dict(self) -> dict[str, str]:
@@ -112,6 +141,7 @@ class LauncherSettings:
             "cache_dir": n.cache_dir,
             "db_name": n.db_name,
             "lang": n.lang,
+            "tag_model": n.tag_model,
         }
 
     def cache_path(self) -> Path:
@@ -122,6 +152,10 @@ class LauncherSettings:
     def db_path(self) -> str:
         """Describe the purpose of this function."""
         name = normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name)
+        if self.tag_model in TAG_MODELS and self.tag_model != LEGACY_TAG_MODEL:
+            path = Path(name)
+            model_key = self.tag_model.replace("/", "--")
+            name = f"{path.stem}.{model_key}{path.suffix}"
         return str(self.cache_path() / name)
 
     def pick_out_path(self) -> str:
@@ -158,6 +192,7 @@ def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
         elif isinstance(db_path_raw, str) and db_path_raw.strip():
             d.db_name = Path(db_path_raw.strip()).name
 
+        d.tag_model = data.get("tag_model", DEFAULT_TAG_MODEL)
         lang_raw = data.get("lang")
         if isinstance(lang_raw, str) and lang_raw.strip():
             d.lang = normalize_lang_code(lang_raw)
