@@ -3,6 +3,7 @@ Pillow>=9.1
 numpy
 pandas
 timm
+torch
 torchvision
 huggingface_hub
 tqdm

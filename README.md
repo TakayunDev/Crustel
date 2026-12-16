@@ -84,3 +84,5 @@ python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\
 ## ライセンス
 
 Crustel は [Apache License 2.0](LICENSE) で公開しています。
+
+「ヘルプ → ライセンス一覧」で同梱ライブラリのライセンスを確認できます。exe 版はビルドのたびに、PyInstaller が収集したファイルとインストール済みパッケージの記録を照合して一覧を生成します。ライブラリを追加・削除したら `make build` で再ビルドしてください。Python 版では `requirements-build.txt` に記載されたインストール済みパッケージを表示します。

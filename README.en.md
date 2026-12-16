@@ -84,3 +84,5 @@ python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\
 ## License
 
 Crustel is licensed under the [Apache License 2.0](LICENSE).
+
+Open **Help → Licenses** to view bundled licenses. Each build matches the files collected by PyInstaller to installed package records. Run `make build` after adding or removing libraries to refresh the list. When running from source, Crustel lists installed packages declared in `requirements-build.txt`.

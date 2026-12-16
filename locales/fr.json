@@ -2,6 +2,7 @@
   "app.title": "Crustel",
   "menu.file": "Fichier",
   "menu.help": "Aide",
+  "menu.licenses": "Licences",
   "menu.about": "À propos de Crustel",
   "about.title": "À propos de Crustel",
   "about.version_commit": "Version : {version}    Commit : {commit}",

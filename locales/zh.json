@@ -2,6 +2,7 @@
   "app.title": "Crustel",
   "menu.file": "文件",
   "menu.help": "帮助",
+  "menu.licenses": "许可证列表",
   "menu.about": "关于 Crustel",
   "about.title": "关于 Crustel",
   "about.version_commit": "版本：{version}    提交：{commit}",

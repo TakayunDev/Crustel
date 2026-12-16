@@ -2,6 +2,7 @@
   "app.title": "Crustel",
   "menu.file": "파일",
   "menu.help": "도움말",
+  "menu.licenses": "라이선스 목록",
   "menu.about": "Crustel 정보",
   "about.title": "Crustel 정보",
   "about.version_commit": "버전: {version}    커밋: {commit}",

@@ -1,9 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
+import json
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
+from PyInstaller.config import CONF
 
 project_dir = Path(SPECPATH)
 try:
@@ -60,6 +63,13 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+sys.path.insert(0, str(project_dir))
+from license_catalog import collect_licenses
+
+sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
+catalog = Path(CONF["workpath"]) / "licenses.json"
+catalog.write_text(json.dumps(collect_licenses(sources), ensure_ascii=False), encoding="utf-8")
+a.datas.append((catalog.name, str(catalog), "DATA"))
 pyz = PYZ(a.pure)
 
 exe = EXE(

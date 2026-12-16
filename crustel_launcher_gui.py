@@ -248,6 +248,9 @@ class SingleWindowLauncher(tk.Tk):
         self.help_menu.add_command(
             label=t("menu.about"), command=self._show_about_dialog
         )
+        self.help_menu.add_command(
+            label=t("menu.licenses"), command=lambda: self._show_about_dialog(licenses=True)
+        )
         self.help_menu_button = ttk.Menubutton(
             self.menu_bar,
             text=t("menu.help"),
@@ -286,23 +289,24 @@ class SingleWindowLauncher(tk.Tk):
         self.file_menu.entryconfigure(0, label=t("common.reload_images"))
         self.file_menu.entryconfigure(2, label=t("common.settings"))
         self.help_menu.entryconfigure(0, label=t("menu.about"))
+        self.help_menu.entryconfigure(1, label=t("menu.licenses"))
 
-    def _show_about_dialog(self) -> None:
-        """Show Crustel details and the complete Apache 2.0 license."""
-        if self._about_dialog is not None:
-            try:
-                if self._about_dialog.winfo_exists():
-                    self._about_dialog.lift()
-                    self._about_dialog.focus_force()
-                    return
-            except tk.TclError:
-                self._about_dialog = None
+    def _show_about_dialog(self, licenses=False) -> None:
+        """Show the application details or browse the bundled licenses."""
+        attr = "_licenses_dialog" if licenses else "_about_dialog"
+        existing = getattr(self, attr, None)
+        if existing is not None and existing.winfo_exists():
+            existing.deiconify()
+            existing.lift()
+            existing.focus_force()
+            return
 
         dialog = tk.Toplevel(self)
         dialog.withdraw()
-        self._about_dialog = dialog
-        dialog.title(t("about.title"))
-        dialog.geometry("760x620")
+        setattr(self, attr, dialog)
+        dialog.title(t("menu.licenses" if licenses else "about.title"))
+        dialog.geometry("980x640" if licenses else "760x620")
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
         dialog.minsize(620, 460)
         dialog.transient(self)
 
@@ -312,9 +316,72 @@ class SingleWindowLauncher(tk.Tk):
         content.pack(fill=tk.BOTH, expand=True)
         ttk.Label(
             content,
-            text="Crustel",
+            text=t("menu.licenses") if licenses else "Crustel",
             font=("Yu Gothic UI", 14, "bold"),
         ).pack(anchor=tk.W)
+        if not licenses:
+            self._add_about_details(content)
+
+        license_frame = ttk.Frame(content)
+        license_frame.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        try:
+            body = _resource_path("LICENSE").read_text(encoding="utf-8")
+        except OSError as exc:
+            body = str(exc)
+        entries = {f"Crustel {APP_VERSION}": body}
+        if licenses:
+            if getattr(sys, "frozen", False):
+                try:
+                    entries.update(json.loads(_resource_path("licenses.json").read_text(encoding="utf-8")))
+                except (OSError, ValueError) as exc:
+                    entries["licenses.json"] = str(exc)
+            else:
+                from license_catalog import collect_licenses
+                entries.update(collect_licenses())
+            listing = ttk.Treeview(license_frame, show="tree", selectmode="browse")
+            listing.column("#0", width=235, stretch=False)
+            scroll = ttk.Scrollbar(license_frame, command=listing.yview)
+            listing.configure(yscrollcommand=scroll.set)
+            listing.pack(side=tk.LEFT, fill=tk.Y)
+            scroll.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
+            for name in entries:
+                listing.insert("", tk.END, text=name)
+
+        license_text = tk.Text(
+            license_frame, wrap=tk.WORD, font=("Consolas", 9), relief=tk.FLAT,
+            borderwidth=0, padx=10, pady=8, bg=palette["bg_input"],
+            fg=palette["fg_main"], selectbackground=palette["accent"],
+            selectforeground="#ffffff",
+        )
+        scrollbar = ttk.Scrollbar(license_frame, command=license_text.yview)
+        license_text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        license_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        def display(name):
+            license_text.configure(state=tk.NORMAL)
+            license_text.delete("1.0", tk.END)
+            license_text.insert("1.0", entries[name])
+            license_text.yview_moveto(0)
+            license_text.configure(state=tk.DISABLED)
+
+        if licenses:
+            def select_license(_event):
+                selected = listing.selection()
+                if selected:
+                    display(listing.item(selected[0], "text"))
+
+            listing.bind("<<TreeviewSelect>>", select_license)
+            first = listing.get_children()[0]
+            listing.selection_set(first)
+            listing.focus(first)
+            listing.focus_set()
+        else:
+            display(next(iter(entries)))
+        center_toplevel_on_parent(self, dialog)
+        dialog.deiconify()
+
+    def _add_about_details(self, content):
         ttk.Label(
             content,
             text=t(
@@ -329,38 +396,6 @@ class SingleWindowLauncher(tk.Tk):
             text=t("about.license_label"),
             style="Muted.TLabel",
         ).pack(anchor=tk.W, pady=(2, 8))
-
-        license_frame = ttk.Frame(content)
-        license_frame.pack(fill=tk.BOTH, expand=True)
-        license_text = tk.Text(
-            license_frame,
-            wrap=tk.WORD,
-            font=("Consolas", 9),
-            relief=tk.FLAT,
-            borderwidth=0,
-            padx=10,
-            pady=8,
-            bg=palette["bg_input"],
-            fg=palette["fg_main"],
-            insertbackground=palette["fg_main"],
-            selectbackground=palette["accent"],
-            selectforeground="#ffffff",
-        )
-        scrollbar = ttk.Scrollbar(
-            license_frame, orient=tk.VERTICAL, command=license_text.yview
-        )
-        license_text.configure(yscrollcommand=scrollbar.set)
-        license_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
-        try:
-            license_body = _resource_path("LICENSE").read_text(encoding="utf-8")
-        except OSError as exc:
-            license_body = str(exc)
-        license_text.insert("1.0", license_body)
-        license_text.configure(state=tk.DISABLED)
-        center_toplevel_on_parent(self, dialog)
-        dialog.deiconify()
 
     def _on_lang_selected(self, _event=None) -> None:
         """Describe the purpose of this function."""
