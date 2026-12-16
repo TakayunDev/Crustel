@@ -1,10 +1,10 @@
-"""Non-modal walkthrough with per-step reference images."""
+"""Window-modal walkthrough with per-step reference images."""
 
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QPlainTextEdit, QPushButton, QVBoxLayout
-from qt_support import button, label, row
+from PySide6.QtWidgets import QDialog, QPlainTextEdit, QVBoxLayout
+from qt_support import LogButton, button, label, row, stop_button
 
 from config_manager import DEFAULT_CACHE_DIR
 from i18n_manager import t
@@ -31,6 +31,7 @@ def step_text(step):
 class Tutorial(QDialog):
     def __init__(self, parent, settings):
         super().__init__(parent)
+        self.setWindowModality(Qt.WindowModal)
         self.resize(720, 520)
         self.index = 0
         self.heading = label(heading=True)
@@ -45,16 +46,16 @@ class Tutorial(QDialog):
         self.settings = button("", settings, True)
         self.settings.setMinimumHeight(42)
         self.classifier = parent.classifier
-        self.log_toggle = QPushButton()
-        self.log_toggle.setCheckable(True)
-        self.log_toggle.setAutoDefault(False)
+        self.log_toggle = LogButton()
         self.log_toggle.toggled.connect(self.refresh_log)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setDocument(self.classifier.log.document())
         self.log.textChanged.connect(self.follow_log)
-        self.run = button("", lambda: self.classifier.start(force_full=True), True)
+        self.run = button("", self.start_analysis, True)
         self.run.setMinimumHeight(42)
+        self.stop = stop_button(self.classifier.cancel)
+        self.analysis_actions = row(self.log_toggle, self.stop)
         self.analysis_status = label()
         self.analysis_status.setWordWrap(True)
         self.classifier.state_changed.connect(self.refresh_analysis)
@@ -67,11 +68,12 @@ class Tutorial(QDialog):
         layout.addWidget(self.folder_status)
         layout.addWidget(self.settings)
         layout.addWidget(self.run)
+        layout.addWidget(self.analysis_actions)
         layout.addWidget(self.analysis_status)
         layout.addWidget(self.preview, 1)
         layout.addWidget(self.log, 1)
         layout.addWidget(self.body)
-        layout.addWidget(row(self.log_toggle, None, self.previous, self.confirm, self.next, self.dismiss))
+        layout.addWidget(row(None, self.previous, self.confirm, self.next, self.dismiss))
         self.refresh_language()
 
     def show_first_run(self):
@@ -96,6 +98,8 @@ class Tutorial(QDialog):
             self.go(1)
 
     def go(self, index):
+        if self.navigation_locked():
+            return
         if self.index == 0 and index == 1 and not self.folder_exists():
             self.refresh_language()
             return
@@ -109,6 +113,10 @@ class Tutorial(QDialog):
         path = self.parent().settings.img_dir.strip()
         return bool(path) and Path(path).is_dir()
 
+    def start_analysis(self):
+        self.log_toggle.setChecked(True)
+        self.classifier.start(force_full=True)
+
     def follow_log(self):
         bar = self.log.verticalScrollBar()
         if bar.value() >= bar.maximum() - 1 and not self.log.textCursor().hasSelection():
@@ -117,22 +125,45 @@ class Tutorial(QDialog):
     def refresh_log(self):
         analysis = STEPS[self.index] == "analysis"
         show = analysis and self.log_toggle.isChecked()
-        self.log_toggle.setVisible(analysis)
+        self.analysis_actions.setVisible(analysis)
         self.log.setPlaceholderText(t("tutorial.analysis.empty_log"))
-        self.log_toggle.setText(t("tutorial.analysis.hide_log" if show else "tutorial.analysis.show_log"))
+        self.log_toggle.refresh_language()
         self.preview.setVisible(not show)
         self.log.setVisible(show)
         if show:
             bar = self.log.verticalScrollBar()
             bar.setValue(bar.maximum())
 
+    def navigation_locked(self):
+        return STEPS[self.index] == "analysis" and not self.classifier.run_btn.isEnabled()
+
+    def reject(self):
+        # QDialog handles Escape independently of the window's close event.
+        if not self.navigation_locked():
+            super().reject()
+
+    def closeEvent(self, event):
+        if self.navigation_locked():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
     def refresh_analysis(self):
         analysis = STEPS[self.index] == "analysis"
+        running = self.navigation_locked()
+        # The setup instructions mention skipping, which is unavailable during a run.
+        self.body.setVisible(not running)
+        self.previous.setEnabled(self.index > 0 and not running)
+        self.next.setEnabled(not running)
+        self.dismiss.setEnabled(not running)
+        self.stop.setVisible(running)
+        stopping = self.classifier.cancel_event.is_set()
+        self.stop.setEnabled(not stopping)
+        self.stop.setText(t("classifier.stopping") if stopping else "■  " + t("classifier.stop"))
         self.run.setVisible(analysis)
         self.analysis_status.hide()
         if not analysis:
             return
-        running = not self.classifier.run_btn.isEnabled()
         self.run.setEnabled(not running)
         self.run.setText(t("classifier.run"))
         if running:
@@ -165,6 +196,5 @@ class Tutorial(QDialog):
             self.confirm.setText(t("tutorial.folder.confirm"))
             self.confirm.setEnabled(exists)
         self.previous.setText(t("common.back"))
-        self.previous.setEnabled(self.index > 0)
         self.next.setText(t("common.done" if self.index == len(STEPS)-1 else "tutorial.next"))
         self.dismiss.setText(t("tutorial.close"))

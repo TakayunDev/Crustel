@@ -2,6 +2,7 @@
 from functools import partial
 from pathlib import Path
 import shutil
+from threading import Event
 import zipfile
 
 import numpy as np
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
 from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
 from i18n_manager import t
 from image_grid import ImageGrid
-from qt_support import button, image_menu, label, row
+from qt_support import LogButton, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -50,16 +51,16 @@ class WorkerPane(QGroupBox):
         self.log.hide()
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.log_btn = button("Log", lambda: self.log.setVisible(self.log_btn.isChecked()))
-        self.log_btn.setCheckable(True)
+        self.log_btn = LogButton()
+        self.log_btn.toggled.connect(self.log.setVisible)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(5)
         self.line.connect(self.on_line, Qt.QueuedConnection)
 
-    def add_progress(self):
+    def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
-        self.layout_box.addWidget(row(self.status, self.log_btn))
+        self.layout_box.addWidget(row(self.status, self.log_btn, *actions))
         self.layout_box.addWidget(self.log)
 
     def on_line(self, text, step):
@@ -102,6 +103,9 @@ class ClassifierPane(WorkerPane):
     def __init__(self, tasks):
         super().__init__(tasks)
         self.dry = QCheckBox()
+        self.cancel_event = Event()
+        self.stop_btn = stop_button(self.cancel)
+        self.state_changed.connect(self.refresh_stop)
         self.tree = QTreeWidget()
         self.tree.setColumnCount(2)
         self.tree.header().setStretchLastSection(False)
@@ -110,13 +114,15 @@ class ClassifierPane(WorkerPane):
         self.tree.itemClicked.connect(self.choose)
         self.layout_box.addWidget(row(self.dry, None, self.run_btn))
         self.layout_box.addWidget(self.tree, 1)
-        self.add_progress()
+        self.add_progress(self.stop_btn)
         self.generation = 0
         self.refresh_language()
 
     def refresh_language(self):
         self.setTitle(t("classifier.title"))
+        self.log_btn.refresh_language()
         self.run_btn.setText(t("classifier.run"))
+        self.refresh_stop()
         self.dry.setText(t("classifier.dry_run"))
         self.tree.setHeaderLabels([t("classifier.col_category"), t("classifier.col_count")])
 
@@ -150,16 +156,34 @@ class ClassifierPane(WorkerPane):
 
         self.tasks.run(partial(load_categories, Path(self.settings.db_path())), loaded, failed)
 
+    def refresh_stop(self):
+        stopping = self.cancel_event.is_set()
+        self.stop_btn.setVisible(not self.run_btn.isEnabled())
+        self.stop_btn.setEnabled(not stopping)
+        self.stop_btn.setText(t("classifier.stopping") if stopping else "■  " + t("classifier.stop"))
+
+    def cancel(self):
+        if not self.run_btn.isEnabled() and not self.cancel_event.is_set():
+            self.cancel_event.set()
+            self.state_changed.emit()
+
     def start(self, resume=None, *, force_full=False):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
         dry = self.dry.isChecked() and resume is None and not force_full
         db = settings.db_path()
+        self.cancel_event = Event()
         work = partial(run_classify_process, Path(settings.img_dir), db, dry,
-                       self.line.emit, settings.tag_model)
+                       self.line.emit, settings.tag_model, cancel_event=self.cancel_event)
 
         def done(result):
+            if result is None:
+                self.result_key = "classifier.stopped"
+                self.progress.setValue(0)
+                self.status.setText(t(self.result_key))
+                self.log.appendPlainText(t(self.result_key))
+                return
             code, output, errors = result
             if settings is not self.settings:
                 return
@@ -218,6 +242,7 @@ class PickerPane(WorkerPane):
 
     def refresh_language(self):
         self.setTitle(t("picker.title"))
+        self.log_btn.refresh_language()
         self.query.setPlaceholderText(t("picker.query_label"))
         self.browse.setToolTip(t("common.browse"))
         self.run_btn.setText(t("picker.run"))

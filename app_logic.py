@@ -287,8 +287,12 @@ def run_classify_process(
     dry_run: bool,
     on_line: Callable[[str, int], None],
     tag_model: str = DEFAULT_TAG_MODEL,
-) -> tuple[int, str, str]:
-    """Describe the purpose of this function."""
+    *,
+    cancel_event: threading.Event | None = None,
+) -> tuple[int, str, str] | None:
+    """Return None when this classification was cancelled."""
+    if cancel_event is not None and cancel_event.is_set():
+        return None
     cmd = _get_worker_command(
         "cluster_2tier",
         "--input",
@@ -380,6 +384,11 @@ def run_classify_process(
     t_err.start()
 
     try:
+        while cancel_event is not None and proc.poll() is None:
+            if cancel_event.wait(0.1) and proc.poll() is None:
+                _terminate_process_tree(proc)
+                proc.wait(timeout=5)
+                return None
         returncode = proc.wait()
     finally:
         _unregister_process(proc)

@@ -1,5 +1,6 @@
 """Exercise the real Qt widgets without a display, network or user profile."""
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -153,6 +154,25 @@ class QtGuiTests(TestCase):
         self.assertEqual(guide.log.toPlainText(), "")
         guide.close()
 
+    def test_tutorial_blocks_main_window_but_owns_settings_dialog(self):
+        guide = self.win.tutorial
+        guide.show()
+        self.assertIs(self.app.activeModalWidget(), guide)
+        opened = []
+
+        def close_settings():
+            dialog = self.app.activeModalWidget()
+            opened.append(dialog)
+            dialog.reject()
+
+        QTimer.singleShot(0, close_settings)
+        guide.settings.click()
+        self.assertIsInstance(opened[0], SettingsDialog)
+        self.assertIs(opened[0].parent(), guide)
+        self.assertIs(self.app.activeModalWidget(), guide)
+        guide.close()
+        self.assertIsNone(self.app.activeModalWidget())
+
     def test_optional_tutorial_classification(self):
         guide = self.win.tutorial
         pane = self.win.classifier
@@ -170,15 +190,89 @@ class QtGuiTests(TestCase):
             self.assertFalse(guide.run.isEnabled())
             self.assertFalse(pane.run_btn.isEnabled())
             guide.run.click()
+            guide.refresh_language()
+            self.assertFalse(guide.previous.isEnabled())
+            self.assertFalse(guide.next.isEnabled())
+            self.assertFalse(guide.dismiss.isEnabled())
+            guide.dismiss.click()
+            QTest.keyClick(guide, Qt.Key_Escape)
+            self.assertFalse(guide.close())
+            self.assertTrue(guide.isVisible())
+            guide.previous.click()
             guide.next.click()
-            self.assertEqual(guide.index, 2)
+            guide.go(2)
+            self.assertEqual(guide.index, 1)
+            self.assertTrue(guide.log.isVisible())
+            guide.log_toggle.click()
+            self.assertFalse(guide.log.isVisible())
+            guide.log_toggle.click()
+            self.assertTrue(guide.log.isVisible())
             self.wait_for(pane.run_btn.isEnabled)
             run.assert_called_once()
             self.assertFalse(run.call_args.args[2])
             self.assertTrue(pane.dry.isChecked())
-            guide.previous.click()
             self.assertTrue(guide.analysis_status.isVisible())
             self.assertTrue(guide.run.isEnabled())
+            self.assertTrue(guide.previous.isEnabled())
+            self.assertTrue(guide.dismiss.isEnabled())
+            guide.next.click()
+            self.assertEqual(guide.index, 2)
+        guide.close()
+
+    def test_cancel_classification_from_tutorial_and_restart(self):
+        guide = self.win.tutorial
+        pane = self.win.classifier
+        guide.setAttribute(Qt.WA_DontShowOnScreen)
+        guide.show()
+        guide.confirm.click()
+        db = Path(self.settings.db_path())
+        previous = db.read_bytes()
+        worker = [sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(30)"]
+        with patch("app_logic._get_worker_command", return_value=worker):
+            guide.run.click()
+            self.wait_for(lambda: "ready" in pane.log.toPlainText())
+            self.assertTrue(guide.stop.isVisible())
+            guide.stop.click()
+            self.assertFalse(guide.stop.isEnabled())
+            self.assertFalse(guide.dismiss.isEnabled())
+            self.wait_for(guide.dismiss.isEnabled)
+        self.assertEqual(db.read_bytes(), previous)
+        self.assertEqual(pane.result_key, "classifier.stopped")
+        self.assertTrue(guide.next.isEnabled())
+        self.assertFalse(guide.stop.isVisible())
+        with patch("analysis_panes.run_classify_process", return_value=(0, "", "")):
+            guide.run.click()
+            self.assertFalse(pane.cancel_event.is_set())
+            self.wait_for(guide.run.isEnabled)
+            self.assertEqual(pane.result_key, "common.done")
+        guide.close()
+
+    def test_main_cancel_does_not_resume_similarity_search(self):
+        pane = self.win.classifier
+        def wait_for_stop(*args, cancel_event):
+            if not cancel_event.wait(3):
+                raise TimeoutError("Cancellation was not requested")
+        with patch("analysis_panes.run_classify_process", side_effect=wait_for_stop):
+            pane.start(resume=lambda: self.fail("Unexpected automatic search"))
+            self.assertTrue(pane.stop_btn.isVisible())
+            pane.stop_btn.click()
+            self.wait_for(pane.run_btn.isEnabled)
+            self.assertEqual(pane.result_key, "classifier.stopped")
+            self.assertFalse(pane.stop_btn.isVisible())
+
+    def test_tutorial_unlocks_after_classification_failure(self):
+        guide = self.win.tutorial
+        guide.setAttribute(Qt.WA_DontShowOnScreen)
+        guide.show()
+        guide.confirm.click()
+        with patch("analysis_panes.run_classify_process", side_effect=OSError("failed")):
+            guide.run.click()
+            self.assertFalse(guide.next.isEnabled())
+            self.wait_for(guide.next.isEnabled)
+            self.assertTrue(guide.dismiss.isEnabled())
+            self.assertTrue(guide.run.isEnabled())
+            guide.previous.click()
+            self.assertEqual(guide.index, 0)
         guide.close()
 
     def test_settings_languages_tutorial_and_classification(self):

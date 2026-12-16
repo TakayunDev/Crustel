@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal, Qt
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
-                               QWidget, QMenu)
+                               QWidget, QMenu, QStyle)
 import image_actions
 from i18n_manager import t
 
@@ -60,6 +60,29 @@ def button(text, callback, primary=False):
     widget.setAutoDefault(False)
     widget.setProperty("primary", primary)
     widget.clicked.connect(lambda checked=False: callback())
+    return widget
+
+
+class LogButton(QPushButton):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("logButton")
+        self.setAutoDefault(False)
+        self.setCheckable(True)
+        self.setMinimumHeight(34)
+        self.setIcon(self.style().standardIcon(QStyle.SP_FileDialogDetailedView))
+        self.toggled.connect(self.refresh_language)
+        self.refresh_language()
+
+    def refresh_language(self):
+        key = "tutorial.analysis.hide_log" if self.isChecked() else "tutorial.analysis.show_log"
+        self.setText(t(key))
+
+
+def stop_button(callback):
+    widget = button("", callback)
+    widget.setObjectName("stopButton")
+    widget.setMinimumSize(100, 34)
     return widget
 
 

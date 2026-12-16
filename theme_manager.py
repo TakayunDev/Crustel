@@ -11,11 +11,12 @@ def apply_theme(app):
     else:
         bg, card, fg, muted, border, accent, hover = (
             "#f0f3f8", "#ffffff", "#182439", "#53647b", "#ccd5e2", "#245ac8", "#e5edfb")
+    link = "#91bcff" if dark else accent
     pal = QPalette()
     for role, color in {
         "Window": bg, "WindowText": fg, "Base": card, "AlternateBase": bg,
         "Text": fg, "Button": card, "ButtonText": fg, "Highlight": accent,
-        "HighlightedText": "#ffffff", "Link": "#91bcff" if dark else accent,
+        "HighlightedText": "#ffffff", "Link": link,
         "ToolTipBase": card, "ToolTipText": fg, "PlaceholderText": muted,
         "Light": border, "Mid": border, "Dark": border,
     }.items():
@@ -39,6 +40,13 @@ def apply_theme(app):
             color: white; background: {accent}; border-color: {accent}; font-weight: 600;
         }}
         QPushButton:disabled {{ background: {bg}; color: {muted}; border-color: {border}; }}
+        QPushButton#logButton:!checked {{
+            color: {link}; border: 1px solid {link}; font-weight: 600; padding: 5px 12px;
+        }}
+        QPushButton#stopButton:enabled {{
+            background: #bd3040; color: white; border-color: #bd3040; font-weight: 600;
+        }}
+        QPushButton#stopButton:hover:enabled {{ background: #a22032; }}
         QListView, QTreeView {{ border: none; border-radius: 6px; background: {bg}; }}
         QListView::item, QTreeView::item {{ padding: 4px; border-radius: 5px; }}
         QListView::item:hover, QTreeView::item:hover {{ background: {hover}; }}

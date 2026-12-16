@@ -207,7 +207,8 @@ class SingleWindowLauncher(QMainWindow):
         self.info.setToolTip(summary)
 
     def edit_settings(self):
-        dialog = SettingsDialog(self, self.settings)
+        owner = self.tutorial if self.tutorial.isVisible() else self
+        dialog = SettingsDialog(owner, self.settings)
         if dialog.exec() == QDialog.Accepted:
             updated = dialog.values()
             if updated != self.settings:
