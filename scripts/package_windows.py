@@ -2,9 +2,31 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
+
+
+def check_qt(root: Path):
+    """Check replaceable packages and initialize Qt without opening a window."""
+    for name in ("LGPL-3.0.txt", "GPL-3.0.txt", "Qt-LGPL.txt", "Qt-runtime.json"):
+        if not (root / "licenses" / name).is_file():
+            raise FileNotFoundError(name)
+    manifest = json.loads((root / "licenses" / "Qt-runtime.json").read_text("utf-8"))
+    names = {Path(file).name.lower() for file in manifest["files"]}
+    for name in ("qt6core.dll", "qt6gui.dll", "qt6widgets.dll", "qwindows.dll", "shiboken.pyd"):
+        if name not in names:
+            raise FileNotFoundError(name)
+    result = subprocess.run(
+        [root / "Crustel.exe", "--check-qt"], capture_output=True, timeout=60, check=True,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+    )
+    loaded = json.loads(result.stdout)
+    for module in ("PySide6", "shiboken6"):
+        expected = root / "_internal" / module / "__init__.py"
+        if not expected.is_file() or Path(loaded[module]).resolve() != expected.resolve():
+            raise RuntimeError(f"{module} was not loaded from its external directory")
 
 
 def package(dist: Path, version: str):
@@ -13,6 +35,7 @@ def package(dist: Path, version: str):
     internal = root / "_internal"
     if not (root / "tag_models.json").is_file():
         raise FileNotFoundError("tag_models.json")
+    check_qt(root)
     if json.loads((internal / "app_version.json").read_text("utf-8"))["version"] != version:
         raise ValueError("Bundle version does not match app_version.json")
     for name in ("licenses.json", "LICENSE", "build_commit.txt", "locales/ja.json", "assets/crustel.ico"):

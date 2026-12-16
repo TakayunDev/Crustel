@@ -27,8 +27,6 @@ def _get_windows_cache_dir() -> Path:
 
 
 BASE_DIR = Path(__file__).resolve().parent
-SIMILAR_SCRIPT = BASE_DIR / "find_similar_images.py"
-CLASSIFY_SCRIPT = BASE_DIR / "cluster_2tier.py"
 SETTINGS_FILE = BASE_DIR / "crustel_launcher_settings.json"
 # Databases written before model selection always used this repository.
 LEGACY_TAG_MODEL = "SmilingWolf/wd-vit-tagger-v3"
@@ -64,14 +62,6 @@ DEFAULT_DB_PATH = DEFAULT_CACHE_DIR / "image_features.npz"
 DEFAULT_PICK_OUT_DIR = DEFAULT_CACHE_DIR / "similar_picked"
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
-THUMB_SIZE = 148
-TILE_PAD = 10
-FRAME_CHUNK_SIZE = 60
-LAZY_ROW_BUFFER = 2
-THUMB_WORKERS = 6
-
-VK_XBUTTON1 = 0x05
-VK_XBUTTON2 = 0x06
 
 
 def normalize_entry_name(raw: str, fallback: str) -> str:

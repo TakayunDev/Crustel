@@ -24,14 +24,14 @@ Assets の `Crustel-v…-windows-x64-cpu.zip` をダウンロードし、ZIP 全
 
 - 64-bit Windows
 - exe版はPythonと推論用ライブラリを同梱しています。モデルとタグ一覧は初回利用時に、設定したキャッシュフォルダ内の `models` にダウンロードします。
-- ソースから起動する場合は、64-bit Python 3.11 以降（Tkinter を含むもの）が必要です。
+- ソースから起動する場合は、64-bit Python 3.11 以降と PySide6 Essentials が必要です。
 
 ## インストールと起動
 
 プロジェクトのフォルダーでコマンドを実行してください。パッケージのインストールと起動には、同じPython環境を使います。
 
 ```powershell
-python -m pip install --upgrade Pillow numpy pandas timm torchvision huggingface_hub tqdm
+python -m pip install --upgrade "PySide6-Essentials>=6.8,<7" Pillow numpy pandas timm torchvision huggingface_hub tqdm
 # PyTorch公式ページでWindowsとCPUまたはCUDAを選び、表示されたコマンドを実行
 python crustel_launcher_gui.py
 ```
@@ -50,12 +50,21 @@ python -m pip install -r requirements-build.txt
 make
 ```
 
+### Qt ライブラリの差し替えと配布
+
+Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。
+
+GitHub Actions の配布用 ZIP には `licenses/sources` に Qt と Qt for Python のソースアーカイブを含めます。手元で同じ構成を用意するには、未変更の公式 PySide6 Essentials を使い、ビルド後に `python scripts/qt_sources.py` を実行します。独自ビルドの配布時には変更を含む対応ソースとビルド手順を別途確認してください。
+
 ## ファイル構成
 
 ```text
 Crustel/
 ├── crustel_launcher_gui.py  # GUIの起動
-├── ui_panes.py              # ビューアー、類似ピックアップ、分類画面
+├── ui_panes.py              # ビューアーと画像の詳細表示
+├── image_grid.py            # サムネイルと単体表示
+├── analysis_panes.py        # 類似ピックアップと分類画面
+├── qt_support.py            # Qt共通部品とバックグラウンド処理
 ├── app_logic.py             # 画像処理と外部スクリプトの実行
 ├── config_manager.py        # 設定とパスの管理
 ├── i18n_manager.py          # 表示言語の切り替え

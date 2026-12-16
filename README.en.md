@@ -24,14 +24,14 @@ Categorization uses the selected WD tagging model to predict tags and scores, th
 
 - 64-bit Windows
 - The packaged app includes Python and the inference libraries. On first use, Crustel downloads the model and tag list to the `models` subfolder of the configured cache folder.
-- Running from source requires 64-bit Python 3.11 or later with Tkinter.
+- Running from source requires 64-bit Python 3.11 or later and PySide6 Essentials.
 
 ## Install and run
 
 Run these commands from the project folder, using the same Python installation for package installation and app startup:
 
 ```powershell
-python -m pip install --upgrade Pillow numpy pandas timm torchvision huggingface_hub tqdm
+python -m pip install --upgrade "PySide6-Essentials>=6.8,<7" Pillow numpy pandas timm torchvision huggingface_hub tqdm
 # Choose Windows and CPU or CUDA on the official PyTorch selector and run its command
 python crustel_launcher_gui.py
 ```
@@ -50,12 +50,21 @@ python -m pip install -r requirements-build.txt
 make
 ```
 
+### Replacing and distributing Qt libraries
+
+The Windows folder build uses Qt, PySide6 and Shiboken6 under LGPLv3. The Python modules, DLLs and plugins remain external to the executable. See the [replacement guide](licenses/Qt-LGPL.txt) and the bundled `licenses/Qt-runtime.json`. Close the app, back up the folder and replace `_internal/PySide6` and `_internal/shiboken6` with compatible builds in the same layout. Crustel does not need recompilation.
+
+GitHub Actions includes upstream Qt and Qt for Python archives in `licenses/sources` in the release ZIP. With unmodified official PySide6 Essentials wheels, run `python scripts/qt_sources.py` after building to prepare those archives locally. For customized libraries, verify that you supply matching sources, modifications and build instructions.
+
 ## Project files
 
 ```text
 Crustel/
 ├── crustel_launcher_gui.py  # Start the GUI
-├── ui_panes.py              # Viewer, similar search, and classifier panes
+├── ui_panes.py              # Viewer and image details
+├── image_grid.py            # Thumbnails and single-image view
+├── analysis_panes.py        # Similar search and classification
+├── qt_support.py            # Shared Qt controls and background tasks
 ├── app_logic.py             # Image processing and subprocesses
 ├── config_manager.py        # Settings and paths
 ├── i18n_manager.py          # Language switching

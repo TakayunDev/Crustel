@@ -986,7 +986,7 @@ def save_cache(
 
 def _load_features(cache_file: Path, tag_model: str = DEFAULT_TAG_MODEL):
     """Close the archive before replacing it on Windows."""
-    with np.load(cache_file, allow_pickle=False) as data:
+    with cache_file.open("rb") as stream, np.load(stream, allow_pickle=False) as data:
         stored = data["tag_model"].item() if "tag_model" in data else LEGACY_TAG_MODEL
         if stored != tag_model:
             raise ValueError(f"Tag model mismatch: {stored} != {tag_model}")

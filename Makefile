@@ -10,7 +10,7 @@ SPEC_FILE := $(APP_NAME).spec
 all: build
 
 check-deps:
-	$(PYTHON) -c "import PyInstaller, PIL.Image, numpy, pandas, timm, huggingface_hub, tqdm, torch, torchvision; print('Bundle dependencies OK:', torch.__version__, 'CUDA:', torch.cuda.is_available())"
+	$(PYTHON) -c "import PyInstaller, PySide6.QtWidgets, PIL.Image, numpy, pandas, timm, huggingface_hub, tqdm, torch, torchvision; print('Bundle dependencies OK:', torch.__version__, 'CUDA:', torch.cuda.is_available())"
 
 build: check-deps
 	$(PYTHON) -c "import sys; from PyInstaller.__main__ import run; sys.argv = ['pyinstaller', '--noconfirm', '--clean', '$(SPEC_FILE)']; run()"

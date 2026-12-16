@@ -1,9 +1,12 @@
 """Fit a local reference image or a localized diagram to the tutorial window."""
 
 from pathlib import Path
-import tkinter as tk
+from PySide6.QtCore import Qt, QPoint, QRect
+from PySide6.QtGui import QPainter, QPolygon, QColor, QPen
+from PySide6.QtWidgets import QWidget
+from PIL.ImageQt import ImageQt
 
-from PIL import Image, ImageOps, ImageTk
+from PIL import Image, ImageOps
 
 from i18n_manager import get_language, t
 
@@ -22,71 +25,73 @@ def load_preview(step, language):
     return None
 
 
-class TutorialPreview(tk.Canvas):
-    def __init__(self, parent):
-        super().__init__(parent, highlightthickness=0, width=1, height=1)
-        self.step = None
-        self.photo = None
-        self.timer = None
-        self.bind("<Configure>", self._schedule)
-
-    def apply_theme(self, palette):
-        self.palette = palette
-        self.configure(bg=palette["bg_app"])
-        self._schedule()
+class TutorialPreview(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(420, 175)
+        self.step = "folder"
+        self.source = None
 
     def show_step(self, step):
         self.step = step
-        self.source = load_preview(step, get_language())
-        self._schedule()
+        image = load_preview(step, get_language())
+        self.source = ImageQt(image).copy() if image else None
+        self.update()
 
-    def _schedule(self, _event=None):
-        if self.timer is not None:
-            self.after_cancel(self.timer)
-        self.timer = self.after(35, self._draw)
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            if self.source is not None:
+                size = self.source.size().scaled(self.size(), Qt.KeepAspectRatio)
+                target = QRect(QPoint(), size)
+                target.moveCenter(self.rect().center())
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                painter.drawImage(target, self.source)
+            else:
+                self._diagram(painter)
 
-    def _draw(self):
-        self.timer = None
-        w, h = self.winfo_width(), self.winfo_height()
-        if not self.step or min(w, h) < 2:
-            return
-        self.delete("all")
-        self.photo = None
-        if self.source is not None:
-            scaled = ImageOps.contain(self.source, (w, h), Image.Resampling.LANCZOS)
-            self.photo = ImageTk.PhotoImage(scaled, master=self)
-            self.create_image(w / 2, h / 2, image=self.photo)
-            return
-        self._diagram(w, h)
+    def _diagram(self, painter):
+        scale = min(self.width() / 660, self.height() / 270)
+        painter.translate((self.width() - 660 * scale) / 2, (self.height() - 270 * scale) / 2)
+        painter.scale(scale, scale)
+        painter.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        p = dict(bg_card=pal.base().color(), bg_btn_active=pal.mid().color(),
+                 bg_input=pal.window().color(), fg_sub=pal.text().color(),
+                 bg_btn=pal.alternateBase().color(), accent=pal.highlight().color())
 
-    def _diagram(self, width, height):
-        # Keep all six diagrams in the same coordinate system.
-        scale = min(width / 660, height / 270)
-        p = self.palette
+        def box(x, y, w, h, fill, border=None):
+            painter.setBrush(QColor(fill))
+            painter.setPen(QPen(border, 2) if border else Qt.NoPen)
+            painter.drawRect(x, y, w, h)
 
-        def box(x, y, w, h, fill, border=""):
-            self.create_rectangle(x, y, x + w, y + h, fill=fill, outline=border, width=2)
-
-        def label(x, y, text, size=15, bold=False, color=None, anchor="w"):
-            font = ("Yu Gothic UI", -max(9, round(size * scale)), "bold" if bold else "normal")
-            self.create_text(x, y, text=text, font=font, anchor=anchor, fill=color or p["fg_main"])
+        def label(x, y, text, size=15, bold=False, color=None, center=False):
+            font = painter.font()
+            font.setPixelSize(size)
+            font.setBold(bold)
+            painter.setFont(font)
+            painter.setPen(color or pal.text().color())
+            width = painter.fontMetrics().horizontalAdvance(text)
+            painter.drawText(int(x - width / 2 if center else x), y + size // 3, text)
 
         def button(x, y, w, text, active=False):
-            box(x, y, w, 38, p["bg_selected"] if active else p["bg_btn"],
-                p["accent"] if active else "")
-            label(x + w / 2, y + 19, text, 15, active, anchor="center")
+            box(x, y, w, 38, p["accent"] if active else p["bg_btn"])
+            label(x + w / 2, y + 19, text, 15, active, QColor("white") if active else None, True)
+
+        def polygon(points, fill, outline=None):
+            painter.setBrush(QColor(fill))
+            painter.setPen(QPen(QColor(outline), 2) if outline else Qt.NoPen)
+            painter.drawPolygon(QPolygon([QPoint(x, y) for x, y in points]))
 
         def pointer(x, y):
-            self.create_polygon(x, y, x + 4, y + 32, x + 11, y + 24, x + 19, y + 38,
-                                x + 26, y + 34, x + 18, y + 20, x + 30, y + 19,
-                                fill="#152235", outline="white", width=2)
+            polygon([(x, y), (x+3, y+33), (x+11, y+24), (x+19, y+38),
+                     (x+26, y+34), (x+18, y+20), (x+30, y+19)], "#152235", "white")
 
         def thumbnail(x, y):
             box(x, y, 136, 88, "#91caef")
-            self.create_oval(x + 91, y + 10, x + 115, y + 34, fill="#fff2b1", outline="")
-            self.create_polygon(x, y + 88, x + 54, y + 23, x + 136, y + 88, fill="#427292")
-            self.create_polygon(x, y + 88, x + 102, y + 43, x + 136, y + 70,
-                                x + 136, y + 88, fill="#297474")
+            painter.setBrush(QColor("#fff2b1"))
+            painter.drawEllipse(x+91, y+10, 24, 24)
+            polygon([(x, y+88), (x+54, y+23), (x+136, y+88)], "#427292")
+            polygon([(x, y+88), (x+102, y+43), (x+136, y+70), (x+136, y+88)], "#297474")
 
         step = self.step
         box(14, 12, 632, 246, p["bg_card"])
@@ -132,5 +137,3 @@ class TutorialPreview(tk.Canvas):
             label(52, 186, "XMP · xmp:CreateDate             2026-01-15 18:30")
             label(52, 214, "XMP · vrc:WorldDisplayName    Sunset Hills")
             pointer(203, 108)
-        self.scale("all", 0, 0, scale, scale)
-        self.move("all", (width - 660 * scale) / 2, (height - 270 * scale) / 2)

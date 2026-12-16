@@ -9,8 +9,6 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageDraw
-
 from config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -83,66 +81,6 @@ def _get_worker_command(worker_module: str, *args: str) -> list[str]:
         return [sys.executable, "--worker", worker_module, *args]
     worker_script = Path(__file__).resolve().with_name("crustel_worker.py")
     return [sys.executable, str(worker_script), worker_module, *args]
-
-
-def get_tile_colors(theme_mode: str) -> dict[str, object]:
-    """Describe the purpose of this function."""
-    if theme_mode == "light":
-        return {
-            "pad_rgb": (226, 232, 240),
-            "tile_bg": "#ffffff",
-            "tile_sel_bg": "#e0ecff",
-            "tile_border": "#cbd5e1",
-            "tile_sel_border": "#2563eb",
-            "folder_sel_bg": "#fef3c7",
-            "folder_sel_border": "#d97706",
-            "text_main": "#1e293b",
-            "text_sel": "#0f172a",
-            "text_sub": "#475569",
-            "text_hint": "#64748b",
-            "badge_fg": "#b45309",
-        }
-    return {
-        "pad_rgb": (36, 36, 36),
-        "tile_bg": "#1e1e1e",
-        "tile_sel_bg": "#252525",
-        "tile_border": "#2c2c2c",
-        "tile_sel_border": "#4ea8ff",
-        "folder_sel_bg": "#2b261b",
-        "folder_sel_border": "#f59f00",
-        "text_main": "#dddddd",
-        "text_sel": "#ffffff",
-        "text_sub": "#9aa5b1",
-        "text_hint": "#777777",
-        "badge_fg": "#ffe066",
-    }
-
-
-def make_thumbnail_pil(path: Path, size: int, pad_rgb: tuple[int, int, int]) -> Image.Image:
-    """Describe the purpose of this function."""
-    try:
-        with Image.open(path) as img:
-            if img.format == "JPEG":
-                img.draft("RGB", (size * 2, size * 2))
-            img.thumbnail(
-                (size, size),
-                Image.Resampling.BILINEAR,
-                reducing_gap=3.0,
-            )
-            rgb = img.convert("RGB")
-
-            tile = Image.new("RGB", (size, size), pad_rgb)
-            ox = (size - rgb.width) // 2
-            oy = (size - rgb.height) // 2
-            tile.paste(rgb, (ox, oy))
-            return tile
-    except Exception as e:
-        err_img = Image.new("RGB", (size, size), (60, 25, 25))
-        draw = ImageDraw.Draw(err_img)
-        reason = "Missing" if isinstance(e, FileNotFoundError) else "Load Error"
-        draw.text((12, size // 2 - 12), reason, fill=(245, 190, 190))
-        draw.text((8, size // 2 + 4), str(e)[:20], fill=(210, 160, 160))
-        return err_img
 
 
 def scan_images_and_groups(
@@ -244,6 +182,8 @@ def run_similar_search_process(
         query,
         "--db",
         db_path,
+        "--vis-db",
+        str(Path(db_path).with_name("visual_features.npz")),
         "--alpha",
         alpha,
         "--top",
@@ -300,18 +240,13 @@ def run_similar_search_process(
             cur_step = step_count
             cur_parsed_count = len(parsed)
 
-        lower = s.lower()
-        if any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".webp")):
-            raw_path = s.split("]: ", 1)[1].strip() if "]: " in s else s
-            for ext in (".png", ".jpg", ".jpeg", ".webp"):
-                pos = raw_path.lower().find(ext)
-                if pos != -1:
-                    candidate = raw_path[: pos + len(ext)]
-                    resolved = resolve_candidate(candidate)
-                    with lock:
-                        parsed.append((s, resolved))
-                        cur_parsed_count = len(parsed)
-                    break
+        # Only ranked results contain a score block. Log lines also mention image paths.
+        match = re.match(r"^\s*\d+\.\s+\[[^\]]+\]:?\s+(.+)$", s)
+        if match and Path(match[1]).suffix.lower() in IMAGE_EXTS:
+            resolved = resolve_candidate(match[1])
+            with lock:
+                parsed.append((s, resolved))
+                cur_parsed_count = len(parsed)
 
         on_line(s, cur_step, cur_parsed_count)
 
@@ -451,36 +386,3 @@ def run_classify_process(
         t_out.join(timeout=2.0)
         t_err.join(timeout=2.0)
     return returncode, "\n".join(stdout_lines), "\n".join(stderr_lines)
-
-
-def collect_two_tier_tree(
-    out_dir: Path,
-) -> list[tuple[Path, int, list[tuple[Path, int]]]]:
-    """Describe the purpose of this function."""
-    if not out_dir.exists():
-        return []
-    result: list[tuple[Path, int, list[tuple[Path, int]]]] = []
-    top_dirs = sorted(
-        [p for p in out_dir.iterdir() if p.is_dir()],
-        key=lambda p: p.name.lower(),
-    )
-    for top in top_dirs:
-        sub_dirs = sorted(
-            [p for p in top.iterdir() if p.is_dir()],
-            key=lambda p: p.name.lower(),
-        )
-        top_count = sum(
-            1
-            for fp in top.rglob("*")
-            if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
-        )
-        sub_items: list[tuple[Path, int]] = []
-        for sub in sub_dirs:
-            sub_count = sum(
-                1
-                for fp in sub.rglob("*")
-                if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
-            )
-            sub_items.append((sub, sub_count))
-        result.append((top, top_count, sub_items))
-    return result

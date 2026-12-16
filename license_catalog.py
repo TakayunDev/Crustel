@@ -39,7 +39,7 @@ def collect_licenses(sources=None):
     entries = {}
     for name, path in [
         (f"Python {platform.python_version()}", root / "LICENSE.txt"),
-        *((p.parent.name, p) for p in (root / "tcl").glob("*/license.terms")),
+        *((p.stem, p) for p in Path(__file__).with_name("licenses").glob("*.txt")),
     ]:
         if path.is_file():
             entries[name] = _read(path)
@@ -55,6 +55,9 @@ def collect_licenses(sources=None):
         if sources is not None and not any(Path(f.locate()) in sources for f in files):
             continue
         info = dist.metadata
+        if info["Name"].lower().replace("_", "-") in {"pyside6-essentials", "shiboken6"}:
+            entries[f"{info['Name']} {dist.version}"] = entries["Qt-LGPL"]
+            continue
         texts = []
         for f in files:
             label = _license_label(f)

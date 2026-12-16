@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 import json
+from importlib.metadata import version
+import platform
 import shutil
 import subprocess
 import sys
@@ -61,11 +63,15 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Keep the bindings' Python modules beside their replaceable native files.
+    module_collection_mode={'PySide6': 'py', 'shiboken6': 'py'},
+    excludes=['tkinter', 'PIL.ImageTk', 'PyQt5', 'PyQt6', 'PySide2'],
     noarchive=False,
     optimize=0,
 )
 sys.path.insert(0, str(project_dir))
+if any(name.split('.')[0] in {'PySide6', 'shiboken6'} for name, _, _ in a.pure):
+    raise RuntimeError("Qt bindings must not be embedded in the PYZ archive")
 from license_catalog import collect_licenses
 
 sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
@@ -102,3 +108,21 @@ coll = COLLECT(
     name='Crustel',
 )
 shutil.copyfile(project_dir / "tag_models.json", Path(DISTPATH) / "Crustel" / "tag_models.json")
+shutil.copytree(project_dir / "licenses", Path(DISTPATH) / "Crustel" / "licenses", dirs_exist_ok=True)
+bundle = Path(DISTPATH) / "Crustel"
+qt_files = sorted(
+    file.relative_to(bundle).as_posix()
+    for file in (bundle / "_internal").rglob("*")
+    if file.is_file() and (
+        file.relative_to(bundle / "_internal").parts[0].lower() in {"pyside6", "shiboken6"}
+        or file.name.lower().startswith(("qt6", "pyside6", "shiboken6"))
+    )
+)
+runtime = {
+    "Python": platform.python_version(),
+    "architecture": platform.machine(),
+    "PySide6-Essentials": version("PySide6-Essentials"),
+    "shiboken6": version("shiboken6"),
+    "files": qt_files,
+}
+(bundle / "licenses" / "Qt-runtime.json").write_text(json.dumps(runtime, indent=2), encoding="utf-8")

@@ -1,0 +1,95 @@
+"""Shared UI helpers and a GUI-thread dispatcher for background work."""
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal, Qt
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
+                               QWidget, QMenu)
+import image_actions
+from i18n_manager import t
+
+
+class Tasks(QObject):
+    completed = Signal(object, object, object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.closed = False
+        self.completed.connect(self._deliver, Qt.QueuedConnection)
+
+    def run(self, work, done, failed=None):
+        if self.closed:
+            return
+        future = self.pool.submit(work)
+        future.add_done_callback(partial(self._finish, done, failed))
+        return future
+
+    def _finish(self, done, failed, future):
+        if not self.closed and not future.cancelled():
+            self.completed.emit(done, failed, future)
+
+    def _deliver(self, done, failed, future):
+        if self.closed:
+            return
+        error = future.exception()
+        if error:
+            if failed:
+                failed(error)
+            else:
+                QMessageBox.warning(self.parent(), t("common.error"), str(error))
+        else:
+            done(future.result())
+
+    def stop(self):
+        self.closed = True
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+def label(text="", **properties):
+    widget = QLabel(text)
+    widget.setTextFormat(Qt.PlainText)
+    for key, value in properties.items():
+        widget.setProperty(key, value)
+    return widget
+
+
+def button(text, callback, primary=False):
+    widget = QPushButton(text)
+    widget.setAutoDefault(False)
+    widget.setProperty("primary", primary)
+    widget.clicked.connect(lambda checked=False: callback())
+    return widget
+
+
+def row(*items):
+    container = QWidget()
+    layout = QHBoxLayout(container)
+    layout.setContentsMargins(0, 0, 0, 0)
+    for item in items:
+        if item is None:
+            layout.addStretch()
+        else:
+            stretch = item.sizePolicy().horizontalPolicy() == QSizePolicy.Ignored
+            layout.addWidget(item, int(stretch))
+    return container
+
+
+def invoke(parent, callback):
+    try:
+        callback()
+    except Exception as exc:
+        QMessageBox.warning(parent, t("common.error"), str(exc))
+
+
+def image_menu(parent, position, path: Path, similar, extra=()):
+    menu = QMenu(parent)
+    for title, callback in extra:
+        menu.addAction(title, callback)
+    menu.addAction(t("viewer.ctx_find_similar"), lambda: similar(path))
+    menu.addSeparator()
+    for title, callback in image_actions.menu_items(path):
+        menu.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
+    menu.exec(position)
+    menu.deleteLater()

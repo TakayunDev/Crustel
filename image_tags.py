@@ -24,7 +24,7 @@ def matching_images(index: TagIndex, tag: str | tuple[str, ...], files: list[Pat
 
 def load_image_tags(db_path: Path) -> TagIndex:
     result = {}
-    with np.load(db_path, allow_pickle=False) as data:
+    with db_path.open("rb") as stream_file, np.load(stream_file, allow_pickle=False) as data:
         files = data["files"].tolist()
         names = data["tag_names"].tolist()
         # Crustel writes a C-order NPY array inside the compressed NPZ.

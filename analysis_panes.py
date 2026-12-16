@@ -1,0 +1,311 @@
+"""Qt controls for classification and similarity worker processes."""
+from functools import partial
+from pathlib import Path
+import shutil
+import zipfile
+
+import numpy as np
+from PySide6.QtCore import Signal, Qt
+from PySide6.QtWidgets import (
+    QCheckBox, QSlider, QFileDialog, QGroupBox, QHeaderView,
+    QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
+    QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+)
+
+from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
+from i18n_manager import t
+from image_grid import ImageGrid
+from qt_support import button, image_menu, label, row
+
+
+def load_categories(db):
+    grouped = {}
+    if db.exists():
+        with db.open("rb") as stream, np.load(stream, allow_pickle=False) as data:
+            if not {"files", "top_labels", "sub_labels"}.issubset(data.files):
+                return grouped
+            for name, top, sub in zip(data["files"].tolist(), data["top_labels"].tolist(),
+                                      data["sub_labels"].tolist(), strict=True):
+                path = Path(name)
+                if path.is_file():
+                    grouped.setdefault(top, {}).setdefault(sub, []).append(path)
+    return grouped
+
+
+class WorkerPane(QGroupBox):
+    line = Signal(str, int)
+    state_changed = Signal()
+
+    def __init__(self, tasks):
+        super().__init__()
+        self.tasks = tasks
+        self.result_key = None
+        self.layout_box = QVBoxLayout(self)
+        self.run_btn = button("", self.start, primary=True)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(1200)
+        self.log.setMaximumHeight(104)
+        self.log.setMinimumHeight(55)
+        self.log.hide()
+        self.status = label(muted=True)
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.log_btn = button("Log", lambda: self.log.setVisible(self.log_btn.isChecked()))
+        self.log_btn.setCheckable(True)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(5)
+        self.line.connect(self.on_line, Qt.QueuedConnection)
+
+    def add_progress(self):
+        self.layout_box.addWidget(self.progress)
+        self.layout_box.addWidget(row(self.status, self.log_btn))
+        self.layout_box.addWidget(self.log)
+
+    def on_line(self, text, step):
+        self.log.appendPlainText(text)
+        self.status.setText(text)
+        self.status.setToolTip(text)
+        self.progress.setValue(int(estimate_progress_from_line(text, step, self.progress.value())))
+
+    def run(self, work, done, message):
+        self.result_key = None
+        self.run_btn.setEnabled(False)
+        self.log.clear()
+        self.progress.setValue(0)
+        self.status.setText(message)
+        self.state_changed.emit()
+
+        def finish(result):
+            self.run_btn.setEnabled(True)
+            self.progress.setValue(100)
+            done(result)
+            self.state_changed.emit()
+
+        self.tasks.run(work, finish, self.failed)
+
+    def failed(self, error):
+        self.result_key = "common.error"
+        self.run_btn.setEnabled(True)
+        self.progress.setValue(0)
+        self.status.setText(t("common.error"))
+        self.log.appendPlainText(str(error))
+        self.log_btn.setChecked(True)
+        self.log.show()
+        self.state_changed.emit()
+
+
+class ClassifierPane(WorkerPane):
+    classified = Signal()
+    selected = Signal(object)
+
+    def __init__(self, tasks):
+        super().__init__(tasks)
+        self.dry = QCheckBox()
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(2)
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tree.itemClicked.connect(self.choose)
+        self.layout_box.addWidget(row(self.dry, None, self.run_btn))
+        self.layout_box.addWidget(self.tree, 1)
+        self.add_progress()
+        self.generation = 0
+        self.refresh_language()
+
+    def refresh_language(self):
+        self.setTitle(t("classifier.title"))
+        self.run_btn.setText(t("classifier.run"))
+        self.dry.setText(t("classifier.dry_run"))
+        self.tree.setHeaderLabels([t("classifier.col_category"), t("classifier.col_count")])
+
+    def choose(self, item, column):
+        self.selected.emit(self.paths[item.data(0, Qt.UserRole)])
+
+    def refresh_tree(self):
+        self.generation += 1
+        token = self.generation
+        self.tree.clear()
+        self.paths = {}
+
+        def loaded(groups):
+            if token != self.generation:
+                return
+            for top, children in sorted(groups.items()):
+                files = [path for paths in children.values() for path in paths]
+                parent = QTreeWidgetItem(self.tree, [top, f"{len(files):,}"])
+                parent.setData(0, Qt.UserRole, (top,))
+                self.paths[(top,)] = files
+                for sub, paths in sorted(children.items()):
+                    child = QTreeWidgetItem(parent, [sub, f"{len(paths):,}"])
+                    child.setData(0, Qt.UserRole, (top, sub))
+                    self.paths[(top, sub)] = paths
+                parent.setExpanded(True)
+
+        def failed(exc):
+            if token == self.generation:
+                self.status.setText(t("classifier.db_unreadable"))
+                self.log.appendPlainText(str(exc))
+
+        self.tasks.run(partial(load_categories, Path(self.settings.db_path())), loaded, failed)
+
+    def start(self, resume=None, *, force_full=False):
+        if not self.run_btn.isEnabled():
+            return
+        settings = self.settings
+        dry = self.dry.isChecked() and resume is None and not force_full
+        db = settings.db_path()
+        work = partial(run_classify_process, Path(settings.img_dir), db, dry,
+                       self.line.emit, settings.tag_model)
+
+        def done(result):
+            code, output, errors = result
+            if settings is not self.settings:
+                return
+            if code:
+                self.failed(errors or output or t("picker.exit_code", code=code))
+                return
+            if not dry and not zipfile.is_zipfile(db):
+                self.failed(t("picker.db_missing_after_classify", path=db))
+                return
+            self.status.setText(t("common.done"))
+            if not dry:
+                self.result_key = "common.done"
+                self.refresh_tree()
+                self.classified.emit()
+            if resume:
+                resume()
+
+        self.run(work, done, t("classifier.running_status"))
+
+
+class PickerPane(WorkerPane):
+    openResults = Signal(object, int, bool)
+
+    def __init__(self, tasks, classifier):
+        super().__init__(tasks)
+        self.classifier = classifier
+        self.items = []
+        self.query = QLineEdit()
+        self.query.returnPressed.connect(self.start)
+        self.browse = button("…", self.pick)
+        self.weight = QSlider(Qt.Horizontal)
+        self.weight.setRange(0, 100)
+        self.weight.setMinimumWidth(90)
+        self.weight_value = label()
+        self.weight_value.setMinimumWidth(self.weight_value.fontMetrics().horizontalAdvance("100%"))
+        self.weight_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.weight.valueChanged.connect(lambda value: self.weight_value.setText(f"{value}%"))
+        self.weight.setValue(65)
+        self.limit = QSpinBox()
+        self.limit.setRange(1, 10000)
+        self.limit.setValue(20)
+        self.weight_label = label()
+        self.limit_label = label()
+        self.grid = ImageGrid(tasks, 100, multiple=True)
+        self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
+        self.grid.menuRequested.connect(self.context)
+        self.view_btn = button("", lambda: self.open(self.grid.currentIndex().row(), False))
+        self.copy_btn = button("", self.copy_selected)
+        self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
+        self.layout_box.addWidget(row(self.weight_label, self.weight, self.weight_value,
+                                       self.limit_label, self.limit))
+        self.layout_box.addWidget(self.grid, 1)
+        self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
+        self.add_progress()
+        self.refresh_language()
+
+    def refresh_language(self):
+        self.setTitle(t("picker.title"))
+        self.query.setPlaceholderText(t("picker.query_label"))
+        self.browse.setToolTip(t("common.browse"))
+        self.run_btn.setText(t("picker.run"))
+        self.weight_label.setText(t("picker.alpha_label"))
+        self.weight.setAccessibleName(t("picker.alpha_label"))
+        self.limit_label.setText(t("picker.top_label"))
+        self.view_btn.setText(t("picker.view_all_left"))
+        self.copy_btn.setText(t("picker.copy_selected"))
+
+    def pick(self):
+        path, _ = QFileDialog.getOpenFileName(self, t("picker.choose_dialog_title"),
+            self.settings.img_dir, t("picker.file_type_images") + " (*.png *.jpg *.jpeg *.webp)")
+        if path:
+            self.query.setText(path)
+
+    def search(self, path):
+        self.query.setText(str(path))
+        self.start()
+
+    def context(self, number, pos):
+        extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
+                 (t("picker.copy_selected"), self.copy_selected)]
+        image_menu(self, pos, self.items[number][1], self.search, extra)
+
+    def open(self, number, single):
+        if self.items:
+            self.openResults.emit(self.items, max(0, number), single)
+
+    def show_results(self, items):
+        self.items = items
+        self.grid.images.replace([(raw.partition("]")[0] + "]\n" + path.name
+                                   if "]" in raw else path.name, path) for raw, path in items])
+        if items:
+            self.grid.select(0)
+        self.copy_btn.setEnabled(bool(items))
+        self.view_btn.setEnabled(bool(items))
+
+    def start(self):
+        if not self.run_btn.isEnabled():
+            return
+        settings = self.settings
+        query = self.query.text().strip().strip('"')
+        if not query:
+            self.query.setFocus()
+            self.status.setText(t("picker.enter_query_msg"))
+            return
+        db = settings.db_path()
+        if not zipfile.is_zipfile(db):
+            if not self.classifier.run_btn.isEnabled():
+                self.status.setText(t("classifier.running_status"))
+                return
+            if QMessageBox.question(self, t("picker.db_missing_title"),
+                                    t("picker.db_missing_prompt")) == QMessageBox.Yes:
+                self.classifier.start(self.start)
+            return
+        self.show_results([])
+        work = partial(run_similar_search_process, query, db, str(self.weight.value() / 100),
+                       str(self.limit.value()), Path(settings.img_dir),
+                       lambda text, step, count: self.line.emit(text, step))
+
+        def done(result):
+            items, code, errors = result
+            if settings is not self.settings:
+                return
+            if code:
+                self.failed(errors or t("picker.exit_code", code=code))
+                return
+            self.show_results(items)
+            self.status.setText(t("picker.done_count", count=len(items)))
+
+        self.run(work, done, t("picker.searching_status"))
+
+    def copy_selected(self):
+        paths = [self.items[index.row()][1] for index in self.grid.selectedIndexes()]
+        if not paths:
+            self.status.setText(t("picker.select_copy_target"))
+            return
+        dest = Path(self.settings.pick_out_path())
+
+        def copy():
+            dest.mkdir(parents=True, exist_ok=True)
+            for path in paths:
+                target = dest / path.name
+                n = 1
+                while target.exists():
+                    target = dest / f"{path.stem} ({n}){path.suffix}"
+                    n += 1
+                shutil.copy2(path, target)
+            return len(paths)
+
+        self.tasks.run(copy, lambda count: self.status.setText(t("picker.copied_msg", count=count, dest=dest)))

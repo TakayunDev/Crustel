@@ -1,11 +1,13 @@
 """Non-modal walkthrough with per-step reference images."""
 
-import tkinter as tk
-from tkinter import ttk
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QPlainTextEdit, QPushButton, QVBoxLayout
+from qt_support import button, label, row
 
 from config_manager import DEFAULT_CACHE_DIR
 from i18n_manager import t
-from theme_manager import center_toplevel_on_parent, get_theme_palette
 from tutorial_preview import TutorialPreview
 
 
@@ -19,56 +21,58 @@ def step_text(step):
         file=t("menu.file"), settings=t("common.settings"),
         folder=t("settings.img_dir").rstrip(":： "), browse=t("common.browse"),
         save=t("common.save"), classifier=t("classifier.title"),
-        dry=t("classifier.dry_run"), run=t("classifier.run"),
+        next=t("tutorial.next"), run=t("classifier.run"),
         similar=t("viewer.ctx_find_similar"), results=t("picker.title"),
         tags=t("viewer.tags"), back=t("common.back"),
         metadata=t("viewer.metadata"), world=t("common.open_world"),
     )
 
 
-class Tutorial(tk.Toplevel):
-    def __init__(self, parent, open_settings):
+class Tutorial(QDialog):
+    def __init__(self, parent, settings):
         super().__init__(parent)
-        self.withdraw()
-        self.geometry("740x570")
-        self.minsize(550, 440)
-        self.protocol("WM_DELETE_WINDOW", self.withdraw)
-        self.bind("<Escape>", lambda _: self.withdraw())
-        self.bind("<Left>", lambda _: self.go(self.index - 1))
-        self.bind("<Right>", lambda _: self.go(self.index + 1))
+        self.resize(720, 520)
         self.index = 0
-        self.positioned = False
-        frame = ttk.Frame(self, padding=20)
-        frame.pack(fill=tk.BOTH, expand=True)
-        frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(1, weight=1)
-        self.heading = ttk.Label(frame, font=("Yu Gothic UI", 13, "bold"), wraplength=680)
-        self.heading.grid(row=0, column=0, sticky="ew")
-        self.preview = TutorialPreview(frame)
-        self.preview.grid(row=1, column=0, sticky="nsew", pady=14)
-        self.body = ttk.Label(frame, justify=tk.LEFT, wraplength=680)
-        self.body.grid(row=2, column=0, sticky="ew")
-        controls = ttk.Frame(frame)
-        controls.grid(row=3, column=0, sticky="ew", pady=(18, 0))
-        controls.columnconfigure(2, weight=1)
-        self.close = ttk.Button(controls, command=self.withdraw)
-        self.close.grid(row=0, column=0)
-        self.settings = ttk.Button(controls, command=open_settings)
-        self.settings.grid(row=0, column=1, padx=8)
-        self.previous = ttk.Button(controls, command=lambda: self.go(self.index - 1))
-        self.previous.grid(row=0, column=3, padx=(0, 8))
-        self.next = ttk.Button(controls, style="Accent.TButton", command=lambda: self.go(self.index + 1))
-        self.next.grid(row=0, column=4)
-        frame.bind("<Configure>", self._wrap)
-        self.apply_theme(get_theme_palette(parent._active_theme_mode))
-
-    def _wrap(self, event):
-        for widget in (self.heading, self.body):
-            widget.configure(wraplength=max(300, event.width - 44))
-
-    def apply_theme(self, palette):
-        self.configure(bg=palette["bg_card"])
-        self.preview.apply_theme(palette)
+        self.heading = label(heading=True)
+        self.body = label()
+        self.body.setWordWrap(True)
+        self.preview = TutorialPreview()
+        self.previous = button("", lambda: self.go(self.index - 1))
+        self.next = button("", lambda: self.go(self.index + 1), True)
+        self.folder_status = label()
+        self.folder_status.setWordWrap(True)
+        self.folder_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.settings = button("", settings, True)
+        self.settings.setMinimumHeight(42)
+        self.classifier = parent.classifier
+        self.log_toggle = QPushButton()
+        self.log_toggle.setCheckable(True)
+        self.log_toggle.setAutoDefault(False)
+        self.log_toggle.toggled.connect(self.refresh_log)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setDocument(self.classifier.log.document())
+        self.log.textChanged.connect(self.follow_log)
+        self.run = button("", lambda: self.classifier.start(force_full=True), True)
+        self.run.setMinimumHeight(42)
+        self.analysis_status = label()
+        self.analysis_status.setWordWrap(True)
+        self.classifier.state_changed.connect(self.refresh_analysis)
+        self.classifier.progress.valueChanged.connect(self.refresh_analysis)
+        self.confirm = button("", lambda: self.go(1))
+        self.dismiss = button("", self.close)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.addWidget(self.heading)
+        layout.addWidget(self.folder_status)
+        layout.addWidget(self.settings)
+        layout.addWidget(self.run)
+        layout.addWidget(self.analysis_status)
+        layout.addWidget(self.preview, 1)
+        layout.addWidget(self.log, 1)
+        layout.addWidget(self.body)
+        layout.addWidget(row(self.log_toggle, None, self.previous, self.confirm, self.next, self.dismiss))
+        self.refresh_language()
 
     def show_first_run(self):
         if SEEN_FILE.is_file():
@@ -81,40 +85,86 @@ class Tutorial(tk.Toplevel):
             # A read-only profile must not prevent startup.
             pass
 
-    def show(self, _event=None):
-        if self.state() == "withdrawn":
+    def show(self):
+        if not self.isVisible():
             self.go(0)
-        if not self.positioned:
-            center_toplevel_on_parent(self.master, self)
-            self.positioned = True
-        self.deiconify()
-        self.lift()
-        self.focus_set()
+        super().show()
+        self.raise_()
 
     def settings_saved(self):
-        if self.state() == "normal" and self.index == 0:
+        if self.isVisible() and self.index == 0:
             self.go(1)
-            self.after_idle(self.lift)
 
     def go(self, index):
-        if index >= len(STEPS):
-            self.withdraw()
+        if self.index == 0 and index == 1 and not self.folder_exists():
+            self.refresh_language()
             return
-        self.index = max(0, index)
+        if index >= len(STEPS):
+            self.close()
+            return
+        self.index = max(index, 0)
         self.refresh_language()
+
+    def folder_exists(self):
+        path = self.parent().settings.img_dir.strip()
+        return bool(path) and Path(path).is_dir()
+
+    def follow_log(self):
+        bar = self.log.verticalScrollBar()
+        if bar.value() >= bar.maximum() - 1 and not self.log.textCursor().hasSelection():
+            bar.setValue(bar.maximum())
+
+    def refresh_log(self):
+        analysis = STEPS[self.index] == "analysis"
+        show = analysis and self.log_toggle.isChecked()
+        self.log_toggle.setVisible(analysis)
+        self.log.setPlaceholderText(t("tutorial.analysis.empty_log"))
+        self.log_toggle.setText(t("tutorial.analysis.hide_log" if show else "tutorial.analysis.show_log"))
+        self.preview.setVisible(not show)
+        self.log.setVisible(show)
+        if show:
+            bar = self.log.verticalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def refresh_analysis(self):
+        analysis = STEPS[self.index] == "analysis"
+        self.run.setVisible(analysis)
+        self.analysis_status.hide()
+        if not analysis:
+            return
+        running = not self.classifier.run_btn.isEnabled()
+        self.run.setEnabled(not running)
+        self.run.setText(t("classifier.run"))
+        if running:
+            self.run.setText(f"{t('classifier.running_status')} {self.classifier.progress.value()}%")
+        elif self.classifier.result_key:
+            self.analysis_status.setText(t(self.classifier.result_key))
+            self.analysis_status.show()
 
     def refresh_language(self):
         step = STEPS[self.index]
-        title = t(f"tutorial.{step}.title")
-        self.title(f"Crustel — {t('menu.tutorial')}")
-        self.heading.configure(text=f"{self.index + 1} / {len(STEPS)}     {title}")
-        self.body.configure(text=step_text(step))
+        self.setWindowTitle(t("menu.tutorial"))
+        self.heading.setText(f"{self.index + 1} / {len(STEPS)}     " + t(f"tutorial.{step}.title"))
+        self.body.setText(step_text(step))
         self.preview.show_step(step)
-        self.settings.configure(text=t("common.settings"))
-        if self.index == 0:
-            self.settings.grid()
-        else:
-            self.settings.grid_remove()
-        self.previous.configure(text=t("common.back"), state="normal" if self.index else "disabled")
-        self.next.configure(text=t("common.done" if self.index == len(STEPS) - 1 else "tutorial.next"))
-        self.close.configure(text=t("tutorial.close"))
+        self.refresh_log()
+        self.refresh_analysis()
+        first = self.index == 0
+        self.folder_status.setVisible(first)
+        self.settings.setVisible(first)
+        self.confirm.setVisible(first)
+        self.next.setVisible(not first)
+        self.previous.setVisible(not first)
+        if first:
+            path = self.parent().settings.img_dir
+            exists = self.folder_exists()
+            self.folder_status.setText(
+                f"{t('settings.img_dir')} {path}" if exists else t("common.folder_not_found", path=path)
+            )
+            self.settings.setText(t("tutorial.folder.setup"))
+            self.confirm.setText(t("tutorial.folder.confirm"))
+            self.confirm.setEnabled(exists)
+        self.previous.setText(t("common.back"))
+        self.previous.setEnabled(self.index > 0)
+        self.next.setText(t("common.done" if self.index == len(STEPS)-1 else "tutorial.next"))
+        self.dismiss.setText(t("tutorial.close"))
