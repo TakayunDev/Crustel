@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic
 from unittest import TestCase
 from unittest.mock import patch
@@ -80,6 +81,36 @@ class QtGuiTests(TestCase):
         self.assertEqual(view._result_tags, ("sky",))
         QTest.mouseClick(view.tags.viewport(), Qt.ForwardButton)
         self.assertEqual((view.mode, view.current_idx), ("single", 1))
+
+    def test_scroll_skips_queued_thumbnails_and_reloads_on_return(self):
+        grid = self.viewer.grid
+        model = grid.images
+        self.wait_for(lambda: len(model.icons) == 3)
+        paths = [self.root / f"scroll-{i}.png" for i in range(100)]
+        png = self.files[0].read_bytes()
+        for path in paths:
+            path.write_bytes(png)
+        release = Event()
+        # Keep the shared workers busy while the first viewport queues its images.
+        for _ in range(4):
+            self.win.tasks.pool.submit(release.wait, 10)
+        try:
+            model.replace([(p.name, p) for p in paths])
+            self.wait_for(lambda: paths[0] in model.pending)
+            first = model.pending[paths[0]][1]
+            grid.scrollToBottom()
+            self.wait_for(lambda: paths[-1] in model.pending)
+            self.assertTrue(first.cancelled())
+            self.assertNotIn(paths[0], model.pending)
+            self.assertLess(len(model.pending), len(paths))
+        finally:
+            release.set()
+        self.wait_for(lambda: paths[-1] in model.icons)
+        self.assertFalse(model.icons[paths[-1]].isNull())
+        self.assertNotIn(paths[0], model.icons)
+        grid.scrollToTop()
+        self.wait_for(lambda: paths[0] in model.icons)
+        self.assertFalse(model.icons[paths[0]].isNull())
 
     def test_viewer_tags_history_metadata_and_single_image(self):
         view = self.viewer

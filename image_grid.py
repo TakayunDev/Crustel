@@ -6,7 +6,9 @@ from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import QListView, QAbstractItemView, QGraphicsScene, QGraphicsView
+from PySide6.QtWidgets import (
+    QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate,
+)
 
 
 def decode(path, size=None):
@@ -29,7 +31,7 @@ class ImageList(QAbstractListModel):
         self.placeholder.fill(Qt.transparent)
 
     def replace(self, items):
-        for job in self.pending.values():
+        for _, job in self.pending.values():
             job.cancel()
         self.pending.clear()
         self.beginResetModel()
@@ -52,12 +54,21 @@ class ImageList(QAbstractListModel):
         if path in self.icons:
             self.icons.move_to_end(path)
             return self.icons[path]
-        if path not in self.pending and not self.tasks.closed:
+        return QIcon(self.placeholder)
+
+    def request(self, index):
+        _, path = self.items[index.row()]
+        if path not in self.icons and path not in self.pending and not self.tasks.closed:
             token = self.items
             done = partial(self._loaded, token, index.row(), path)
-            self.pending[path] = self.tasks.run(partial(decode, path, self.size),
-                                                done, lambda error: done(None))
-        return QIcon(self.placeholder)
+            job = self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None))
+            self.pending[path] = (index.row(), job)
+
+    def cancel_outside(self, view):
+        viewport = view.viewport().rect()
+        for path, (number, job) in list(self.pending.items()):
+            if not viewport.intersects(view.visualRect(self.index(number))) and job.cancel():
+                del self.pending[path]
 
     def _loaded(self, items, number, path, image):
         if self.items is not items:
@@ -70,6 +81,13 @@ class ImageList(QAbstractListModel):
         self.dataChanged.emit(index, index, [Qt.DecorationRole])
 
 
+class ThumbnailDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        # Layout and size queries also read DecorationRole, even for off-screen rows.
+        index.model().request(index)
+        super().paint(painter, option, index)
+
+
 class ImageGrid(QListView):
     menuRequested = Signal(int, object)
     chosen = Signal(int)
@@ -78,6 +96,7 @@ class ImageGrid(QListView):
         super().__init__()
         self.images = ImageList(self, tasks, size)
         self.setModel(self.images)
+        self.setItemDelegate(ThumbnailDelegate(self))
         self.setViewMode(QListView.IconMode)
         self.setMovement(QListView.Static)
         self.setResizeMode(QListView.Adjust)
@@ -94,6 +113,10 @@ class ImageGrid(QListView):
             lambda current, old: self.chosen.emit(current.row()) if current.isValid() else None)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self.images.cancel_outside(self)
 
     def _menu(self, pos):
         index = self.indexAt(pos)
