@@ -703,7 +703,7 @@ class ImageMetadataBar(ttk.Frame):
         self.text.configure(state=tk.DISABLED)
 
 
-ViewerSnapshot = tuple[str, str | None, list[Path], int, dict[Path, str], str | None]
+ViewerSnapshot = tuple[str, str | None, list[Path], int, dict[Path, str], tuple[str, ...]]
 
 
 class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
@@ -722,8 +722,9 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._tag_index = None
         self._tag_future = None
         self._tag_timer = None
-        self._result_tag: str | None = None
+        self._result_tags: tuple[str, ...] = ()
         self._visible_tags: list[tuple[str, float]] = []
+        self._visible_selection: tuple[str, ...] = ()
         self._tag_message = None
 
         self.all_image_files: list[Path] = []
@@ -800,7 +801,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def refresh_language(self) -> None:
         """Describe the purpose of this function."""
         self.configure(text=t("viewer.title"))
-        self.tag_label.configure(text=t("viewer.tags"))
+        self.tag_label.configure(text=f'{t("viewer.tags")}\n{t("viewer.tag_and")}')
         self.metadata_bar.refresh_language()
         self._update_image_details()
         self.reload_btn.config(text=t("common.reload"))
@@ -931,8 +932,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self.tag_text.pack(fill=tk.X, expand=True)
         self.tag_text.tag_bind("link", "<Enter>", lambda _: self.tag_text.configure(cursor="hand2"))
         self.tag_text.tag_bind("link", "<Leave>", lambda _: self.tag_text.configure(cursor=""))
-        for i in range(DISPLAY_LIMIT):
-            self.tag_text.tag_bind(f"tag{i}", "<Button-1>", lambda _, n=i: self._open_tag(n))
+        self._bound_tag_count = 0
         self._apply_image_details_theme(self._theme_mode)
 
         self.canvas = tk.Canvas(body, bg=self._canvas_bg, highlightthickness=0)
@@ -972,7 +972,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             return nodes
 
         if self._search_result_badges:
-            title = f'{t("viewer.tags")} · {self._result_tag}' if self._result_tag else t("viewer.bc_search")
+            title = f'{t("viewer.tags")} · {" AND ".join(self._result_tags)}' if self._result_tags else t("viewer.bc_search")
             nodes.append((title, self._switch_to_grid_from_breadcrumb))
         else:
             active_dir = self._get_active_folder_filter() or self._current_folder_label
@@ -1036,6 +1036,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         pal = get_theme_palette(mode)
         self.metadata_bar.apply_theme(pal)
         self.tag_text.tag_configure("link", foreground=pal["accent"], underline=True)
+        self.tag_text.tag_configure("selected_tag", background=pal["bg_selected"], foreground=pal["fg_main"])
         self.tag_text.configure(bg=pal["bg_card"], fg=pal["fg_main"],
                                 selectbackground=pal["accent"], selectforeground="white")
 
@@ -1062,14 +1063,26 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._tag_future = None
         self._update_image_details()
 
-    def _open_tag(self, position: int):
+    def _open_tag(self, position: int, *, combine: bool = False):
         if not self._tag_index or position >= len(self._visible_tags):
             return
         tag = self._visible_tags[position][0]
-        matches = matching_images(self._tag_index, tag, self.all_image_files or self.image_files)
+        active = self._result_tags if combine and self._search_result_badges else ()
+        if tag in active:
+            if len(active) == 1:
+                self._on_folder_filter_changed()
+                return
+            tags = tuple(name for name in active if name != tag)
+        else:
+            tags = (*active, tag)
+        matches = matching_images(self._tag_index, tags, self.all_image_files or self.image_files)
         if matches:
+            selected = 0
+            if combine:
+                current = self.image_files[self.current_idx]
+                selected = next((i for i, (path, _) in enumerate(matches) if path == current), 0)
             self.show_search_results(
-                [(f"[{score:.0%}]", path) for path, score in matches], result_tag=tag
+                [(f"[{score:.0%}]", path) for path, score in matches], selected, result_tags=tags
             )
 
     def _update_image_details(self):
@@ -1088,6 +1101,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             self.tag_bar.pack(before=self._viewer_body, fill=tk.X, pady=(0, 4))
         labels = []
         text = ""
+        selected = self._result_tags if self._search_result_badges else ()
         if self._tag_index is None:
             if self._tag_future is None:
                 self._tag_future = self._executor.submit(load_image_tags, Path(self.get_db_path()))
@@ -1098,18 +1112,30 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             scores = self._tag_index.get(path)
             if scores:
                 labels = list(scores.items())[:DISPLAY_LIMIT]
+                visible = {name for name, _ in labels}
+                labels.extend((name, scores[name]) for name in selected if name in scores and name not in visible)
             else:
                 text = t("viewer.tags_missing") if scores is None else "—"
-        if labels != self._visible_tags or text != self._tag_message:
+        if labels != self._visible_tags or text != self._tag_message or selected != self._visible_selection:
+            self._visible_selection = selected
             self._visible_tags = labels
             self._tag_message = text
             self.tag_text.configure(cursor="", state=tk.NORMAL)
             self.tag_text.delete("1.0", tk.END)
             if labels:
+                for i in range(self._bound_tag_count, len(labels)):
+                    self.tag_text.tag_bind(f"tag{i}", "<Button-1>", lambda _, n=i: self._open_tag(n))
+                    self.tag_text.tag_bind(f"tag{i}", "<Control-Button-1>", lambda _, n=i: self._open_tag(n, combine=True))
+                self._bound_tag_count = max(self._bound_tag_count, len(labels))
                 for i, (name, score) in enumerate(labels):
                     if i:
                         self.tag_text.insert(tk.END, "   ·   ", ())
-                    self.tag_text.insert(tk.END, f"{name} {score:.0%}", ("link", f"tag{i}"))
+                    tags = ("link", f"tag{i}")
+                    label = f"{name} {score:.0%}"
+                    if name in selected:
+                        tags += ("selected_tag",)
+                        label = f"✓ {label}"
+                    self.tag_text.insert(tk.END, label, tags)
             else:
                 self.tag_text.insert("1.0", text)
             self.tag_text.yview_moveto(0)
@@ -1276,7 +1302,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             list(self.image_files),
             self.current_idx,
             dict(self._search_result_badges),
-            self._result_tag if self._search_result_badges else None,
+            self._result_tags if self._search_result_badges else (),
         )
 
     def _push_history(self) -> None:
@@ -1303,7 +1329,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
 
     def _restore_snapshot(self, snap: ViewerSnapshot) -> None:
         """Describe the purpose of this function."""
-        mode, folder_label, files, idx, badges, self._result_tag = snap
+        mode, folder_label, files, idx, badges, self._result_tags = snap
         self._load_gen += 1
         gen = self._load_gen
         self._cancel_timers()
@@ -1468,7 +1494,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def show_search_results(
-        self, items: list[tuple[str, Path]], selected_idx: int = 0, *, result_tag: str | None = None
+        self, items: list[tuple[str, Path]], selected_idx: int = 0, *, result_tags: tuple[str, ...] = ()
     ) -> None:
         """Describe the purpose of this function."""
         if not items:
@@ -1481,7 +1507,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._reset_render_state()
         self._search_result_badges.clear()
         self._current_folder_label = None
-        self._result_tag = result_tag
+        self._result_tags = result_tags
         self._sync_combo_to_folder(None)
 
         files: list[Path] = []

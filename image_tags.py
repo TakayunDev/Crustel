@@ -9,13 +9,16 @@ DISPLAY_LIMIT = 8
 TagIndex = dict[Path, dict[str, float]]
 
 
-def matching_images(index: TagIndex, tag: str, files: list[Path]) -> list[tuple[Path, float]]:
-    """Search the scanned collection, including tags outside the visible top eight."""
+def matching_images(index: TagIndex, tag: str | tuple[str, ...], files: list[Path]) -> list[tuple[Path, float]]:
+    """Require every tag, including hidden ones, and rank by the lowest score."""
+    tags = (tag,) if isinstance(tag, str) else tag
+    if not tags:
+        return []
     matches = []
     for path in files:
-        score = index.get(path.absolute(), {}).get(tag)
-        if score is not None:
-            matches.append((path, score))
+        scores = index.get(path.absolute())
+        if scores and all(name in scores for name in tags):
+            matches.append((path, min(scores[name] for name in tags)))
     return sorted(matches, key=lambda match: match[1], reverse=True)
 
 
