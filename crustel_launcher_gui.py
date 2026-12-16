@@ -17,6 +17,7 @@ from theme_manager import (
     center_toplevel_on_parent,
     get_theme_palette,
 )
+from tutorial import Tutorial
 from ui_panes import ClassifierPane, PickerPane, SettingsDialog, ViewerPane
 
 LANGUAGE_NAMES = {
@@ -100,6 +101,7 @@ class SingleWindowLauncher(tk.Tk):
         self.update_idletasks()
         self._place_on_pointer_monitor()
         self.deiconify()
+        self.tutorial.show_first_run()
         self.viewer_pane.start_initial_load()
 
     def _place_on_pointer_monitor(self) -> None:
@@ -179,6 +181,8 @@ class SingleWindowLauncher(tk.Tk):
         self._active_theme_mode = mode
         pal = apply_ttk_theme(self, mode)
         self._apply_menu_theme(pal)
+        if hasattr(self, "tutorial"):
+            self.tutorial.apply_theme(pal)
         for pane_attr in ("viewer_pane", "picker_pane", "classifier_pane"):
             pane = getattr(self, pane_attr, None)
             if pane is not None and hasattr(pane, "apply_theme"):
@@ -246,6 +250,10 @@ class SingleWindowLauncher(tk.Tk):
 
         self.help_menu = tk.Menu(self, tearoff=0)
         self.help_menu.add_command(
+            label=t("menu.tutorial"), accelerator="F1", command=lambda: self.tutorial.show()
+        )
+        self.help_menu.add_separator()
+        self.help_menu.add_command(
             label=t("menu.about"), command=self._show_about_dialog
         )
         self.help_menu.add_command(
@@ -288,8 +296,9 @@ class SingleWindowLauncher(tk.Tk):
         self.help_menu_button.config(text=t("menu.help"))
         self.file_menu.entryconfigure(0, label=t("common.reload_images"))
         self.file_menu.entryconfigure(2, label=t("common.settings"))
-        self.help_menu.entryconfigure(0, label=t("menu.about"))
-        self.help_menu.entryconfigure(1, label=t("menu.licenses"))
+        self.help_menu.entryconfigure(0, label=t("menu.tutorial"))
+        self.help_menu.entryconfigure(2, label=t("menu.about"))
+        self.help_menu.entryconfigure(3, label=t("menu.licenses"))
 
     def _show_about_dialog(self, licenses=False) -> None:
         """Show the application details or browse the bundled licenses."""
@@ -412,6 +421,7 @@ class SingleWindowLauncher(tk.Tk):
         self.title(t("app.title"))
         self._refresh_top_bar_texts()
         self._refresh_menu_texts()
+        self.tutorial.refresh_language()
         for pane in (
             getattr(self, "viewer_pane", None),
             getattr(self, "picker_pane", None),
@@ -456,6 +466,7 @@ class SingleWindowLauncher(tk.Tk):
         self._apply_settings_to_panes(
             reload_viewer=(self.settings.img_dir != prev_img_dir)
         )
+        self.tutorial.settings_saved()
 
     def _apply_settings_to_panes(self, reload_viewer: bool = False) -> None:
         """Describe the purpose of this function."""
@@ -476,6 +487,8 @@ class SingleWindowLauncher(tk.Tk):
         """Describe the purpose of this function."""
         h_split = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         h_split.pack(fill=tk.BOTH, expand=True, padx=10, pady=(4, 10))
+        self.tutorial = Tutorial(self, self._open_settings_dialog)
+        self.bind("<F1>", self.tutorial.show)
 
         self.viewer_pane = ViewerPane(
             h_split,

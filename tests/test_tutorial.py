@@ -1,0 +1,51 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+import i18n_manager as i18n
+import tutorial
+import tutorial_preview
+
+
+class TutorialTests(TestCase):
+    def test_step_images_prefer_localized_then_shared_then_diagram(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder)
+            (base / "ja").mkdir()
+            with patch.object(tutorial_preview, "IMAGE_DIR", base):
+                self.assertIsNone(tutorial_preview.load_preview("folder", "ja"))
+                Image.new("RGB", (300, 150)).save(base / "folder.png")
+                localized = base / "ja" / "folder.jpg"
+                Image.new("RGB", (100, 80)).save(localized)
+                self.assertEqual(tutorial_preview.load_preview("folder", "ja").size, (100, 80))
+                self.assertEqual(tutorial_preview.load_preview("folder", "en").size, (300, 150))
+                localized.write_bytes(b"invalid image")
+                self.assertEqual(tutorial_preview.load_preview("folder", "ja").size, (300, 150))
+                self.assertIsNone(tutorial_preview.load_preview("tags", "ja"))
+
+    def test_first_launch_only(self):
+        with TemporaryDirectory() as folder:
+            marker = Path(folder) / "Crustel" / "tutorial-seen"
+            with patch.object(tutorial, "SEEN_FILE", marker):
+                first, second = Mock(), Mock()
+                tutorial.Tutorial.show_first_run(first)
+                tutorial.Tutorial.show_first_run(second)
+                first.show.assert_called_once()
+                second.show.assert_not_called()
+
+    def test_all_steps_are_translated_and_formatted(self):
+        self.addCleanup(i18n.set_language, i18n.get_language())
+        for language in i18n.SUPPORTED_LANGS:
+            with self.subTest(language=language):
+                i18n.set_language(language)
+                catalog = json.loads((i18n.LOCALES_DIR / f"{language}.json").read_text("utf-8"))
+                for step in tutorial.STEPS:
+                    self.assertTrue(catalog[f"tutorial.{step}.title"])
+                    self.assertTrue(catalog[f"tutorial.{step}.body"])
+                    self.assertNotIn("{", tutorial.step_text(step))
+                self.assertIn(i18n.t("classifier.run"), tutorial.step_text("analysis"))
+                self.assertIn(i18n.t("common.open_world"), tutorial.step_text("world"))
