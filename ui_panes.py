@@ -4,6 +4,7 @@ import ctypes
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -336,6 +337,17 @@ class ThemedTileCanvasMixin:
             relief=tk.SOLID,
             activeborderwidth=0,
         )
+
+    def _open_file_location(self, path: Path) -> None:
+        """Reveal the clicked image in Windows Explorer."""
+        try:
+            target = Path(path).absolute()
+            target.stat()
+            explorer = Path(os.environ["SystemRoot"]) / "explorer.exe"
+            # Explorer expects the quoted path immediately after the comma.
+            subprocess.Popen(f'"{explorer}" /select,"{target}"', executable=str(explorer))
+        except OSError as exc:
+            messagebox.showerror(t("common.open_location"), str(exc), parent=self)
 
     def _clear_tile_cache(self, *, clear_pil: bool = True) -> None:
         """Describe the purpose of this function."""
@@ -1992,16 +2004,14 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         else:
             return
 
+        items = []
         if self.on_pick_similar is not None:
-            self._show_context_menu(
-                event,
-                [
-                    (
-                        t("viewer.ctx_find_similar"),
-                        lambda p=str(target_path): self.on_pick_similar(p),
-                    )
-                ],
-            )
+            items.append((
+                t("viewer.ctx_find_similar"),
+                lambda: self.on_pick_similar(str(target_path)),
+            ))
+        items.append((t("common.open_location"), lambda: self._open_file_location(target_path)))
+        self._show_context_menu(event, items)
 
 
 class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
@@ -2624,6 +2634,10 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
         menu.add_command(
             label=t("picker.open_in_viewer"),
             command=lambda idx=hit: self._open_index(idx),
+        )
+        menu.add_command(
+            label=t("common.open_location"),
+            command=lambda: self._open_file_location(target_path),
         )
         try:
             menu.tk_popup(event.x_root, event.y_root)

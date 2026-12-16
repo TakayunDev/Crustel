@@ -22,6 +22,7 @@
   "common.waiting": "等待中",
   "common.loading": "加载中...",
   "common.done": "完成",
+  "common.open_location": "打开文件所在位置",
   "common.error": "错误",
   "common.exec_error": "执行错误",
   "common.folder_not_found": "找不到文件夹：{path}",

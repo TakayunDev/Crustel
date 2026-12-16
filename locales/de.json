@@ -22,6 +22,7 @@
   "common.waiting": "Wartet",
   "common.loading": "Wird geladen...",
   "common.done": "Fertig",
+  "common.open_location": "Dateispeicherort öffnen",
   "common.error": "Fehler",
   "common.exec_error": "Ausführungsfehler",
   "common.folder_not_found": "Ordner nicht gefunden: {path}",
