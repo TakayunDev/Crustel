@@ -8,6 +8,7 @@
   "tutorial.folder.body": "Open Set screenshot folder. Under {folder}, click {browse}, choose the folder where your game saves screenshots, then click {save}. Subfolders are included. Change the folder later via {file} → {settings}.",
   "tutorial.analysis.title": "Optional · Categorize your images",
   "tutorial.analysis.show_log": "Show detailed log",
+  "common.log": "Log",
   "tutorial.analysis.hide_log": "Hide detailed log",
   "tutorial.analysis.empty_log": "Run classification to see details here.",
   "tutorial.analysis.body": "Click “{run}” to analyze images and save tags and categories. The first run downloads a model. Click “{next}” to skip this step and run it later from {classifier}.",

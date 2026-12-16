@@ -8,6 +8,7 @@
   "tutorial.folder.body": "「スクリーンショットの保存先を設定」を押し、「{folder}」の「{browse}」からゲームが画像を保存するフォルダを選んでください。「{save}」を押すと画像解析の説明に進みます。サブフォルダも解析対象です。",
   "tutorial.analysis.title": "【任意】画像をカテゴリ分けする",
   "tutorial.analysis.show_log": "詳細ログを表示",
+  "common.log": "ログ",
   "tutorial.analysis.hide_log": "詳細ログを閉じる",
   "tutorial.analysis.empty_log": "分類を実行すると、ここに処理の詳細が表示されます。",
   "tutorial.analysis.body": "「{run}」で画像を解析し、タグとカテゴリを保存します。初回はモデルをダウンロードします。今は「{next}」でスキップして、後からメイン画面の「{classifier}」で実行できます。",

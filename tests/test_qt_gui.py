@@ -166,6 +166,18 @@ class QtGuiTests(TestCase):
         self.assertEqual(guide.index, 1)
         guide.close()
 
+    def test_log_divider_spans_panel_and_toggles_at_both_edges(self):
+        for pane in (self.win.classifier, self.win.picker):
+            toggle = pane.log_btn
+            self.assertEqual(toggle.width(), pane.progress.width())
+            point = toggle.rect().center()
+            point.setX(4)
+            QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
+            self.assertTrue(pane.log.isVisible())
+            point.setX(toggle.width() - 5)
+            QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
+            self.assertFalse(pane.log.isVisible())
+
     def test_tutorial_log_tracks_classification_across_steps(self):
         guide = self.win.tutorial
         pane = self.win.classifier

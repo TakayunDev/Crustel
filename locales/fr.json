@@ -8,6 +8,7 @@
   "tutorial.folder.body": "Ouvrez « Définir le dossier des captures ». Sous « {folder} », cliquez sur « {browse} », choisissez le dossier des captures du jeu et cliquez sur « {save} ». Les sous-dossiers sont inclus. Pour changer de dossier, utilisez {file} → {settings}.",
   "tutorial.analysis.title": "Facultatif · Classer les images",
   "tutorial.analysis.show_log": "Afficher le journal",
+  "common.log": "Journal",
   "tutorial.analysis.hide_log": "Masquer le journal",
   "tutorial.analysis.empty_log": "Lancez la classification pour afficher les détails.",
   "tutorial.analysis.body": "Cliquez sur « {run} » pour analyser les images et enregistrer les tags et catégories. Le modèle est téléchargé à la première analyse. Cliquez sur « {next} » pour passer cette étape et lancer l’analyse plus tard dans « {classifier} ».",

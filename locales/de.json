@@ -8,6 +8,7 @@
   "tutorial.folder.body": "Öffne Screenshot-Ordner festlegen. Klicke bei „{folder}“ auf „{browse}“, wähle den Screenshot-Ordner deines Spiels und klicke auf „{save}“. Unterordner werden einbezogen. Änderungen sind unter {file} → {settings} möglich.",
   "tutorial.analysis.title": "Optional · Bilder kategorisieren",
   "tutorial.analysis.show_log": "Protokoll anzeigen",
+  "common.log": "Log",
   "tutorial.analysis.hide_log": "Protokoll ausblenden",
   "tutorial.analysis.empty_log": "Starte die Kategorisierung, um das Protokoll zu sehen.",
   "tutorial.analysis.body": "Mit „{run}“ werden Bilder analysiert und Tags und Kategorien gespeichert. Beim ersten Mal wird ein Modell heruntergeladen. Mit „{next}“ kannst du diesen Schritt überspringen und später unter „{classifier}“ nachholen.",

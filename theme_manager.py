@@ -40,8 +40,17 @@ def apply_theme(app):
             color: white; background: {accent}; border-color: {accent}; font-weight: 600;
         }}
         QPushButton:disabled {{ background: {bg}; color: {muted}; border-color: {border}; }}
-        QPushButton#logButton:!checked {{
-            color: {link}; border: 1px solid {link}; font-weight: 600; padding: 5px 12px;
+        QPushButton#logButton, QPushButton#stopButton {{
+            padding: 3px 7px; font-size: 12px; border-radius: 4px;
+        }}
+        QPushButton#logButton:!checked {{ color: {link}; border-color: {link}; }}
+        QPushButton#logDisclosure {{
+            background: transparent; color: {muted}; border: none;
+            padding: 1px 8px; font-size: 11px; font-weight: 400;
+        }}
+        QPushButton#logDisclosure:checked {{ color: {link}; }}
+        QPushButton#logDisclosure:hover, QPushButton#logDisclosure:focus {{
+            background: {hover}; color: {link};
         }}
         QPushButton#stopButton:enabled {{
             background: #bd3040; color: white; border-color: #bd3040; font-weight: 600;

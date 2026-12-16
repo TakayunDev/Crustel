@@ -51,7 +51,7 @@ class WorkerPane(QGroupBox):
         self.log.hide()
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.log_btn = LogButton()
+        self.log_btn = LogButton(compact=True)
         self.log_btn.toggled.connect(self.log.setVisible)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
@@ -60,7 +60,8 @@ class WorkerPane(QGroupBox):
 
     def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
-        self.layout_box.addWidget(row(self.status, self.log_btn, *actions))
+        self.layout_box.addWidget(row(self.status, *actions))
+        self.layout_box.addWidget(self.log_btn)
         self.layout_box.addWidget(self.log)
 
     def on_line(self, text, step):

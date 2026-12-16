@@ -8,6 +8,7 @@
   "tutorial.folder.body": "開啟「設定截圖儲存資料夾」，按一下「{folder}」旁的「{browse}」，選擇遊戲儲存截圖的資料夾，再按「{save}」。子資料夾也會一併掃描。之後可從「{file} → {settings}」變更。",
   "tutorial.analysis.title": "選用 · 圖片分類",
   "tutorial.analysis.show_log": "顯示詳細記錄",
+  "common.log": "記錄",
   "tutorial.analysis.hide_log": "隱藏詳細記錄",
   "tutorial.analysis.empty_log": "執行分類後，這裡會顯示詳細記錄。",
   "tutorial.analysis.body": "按「{run}」分析圖片並儲存標籤和分類。首次執行時會下載模型。按「{next}」可略過此步驟，稍後再從「{classifier}」執行。",

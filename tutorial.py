@@ -55,7 +55,7 @@ class Tutorial(QDialog):
         self.run = button("", self.start_analysis, True)
         self.run.setMinimumHeight(42)
         self.stop = stop_button(self.classifier.cancel)
-        self.analysis_actions = row(self.log_toggle, self.stop)
+        self.analysis_actions = row(None, self.log_toggle, self.stop)
         self.analysis_status = label()
         self.analysis_status.setWordWrap(True)
         self.classifier.state_changed.connect(self.refresh_analysis)

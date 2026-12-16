@@ -3,7 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal, Qt
+from PySide6.QtCore import QObject, QSize, Signal, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle)
 import image_actions
@@ -64,25 +65,53 @@ def button(text, callback, primary=False):
 
 
 class LogButton(QPushButton):
-    def __init__(self):
+    def __init__(self, *, compact=False):
         super().__init__()
-        self.setObjectName("logButton")
+        self.compact = compact
         self.setAutoDefault(False)
         self.setCheckable(True)
-        self.setMinimumHeight(34)
-        self.setIcon(self.style().standardIcon(QStyle.SP_FileDialogDetailedView))
+        if compact:
+            self.setObjectName("logDisclosure")
+            self.setCursor(Qt.PointingHandCursor)
+            self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        else:
+            self.setObjectName("logButton")
+            self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self.setIconSize(QSize(12, 12))
+            self.setIcon(self.style().standardIcon(QStyle.SP_FileDialogDetailedView))
         self.toggled.connect(self.refresh_language)
         self.refresh_language()
 
     def refresh_language(self):
         key = "tutorial.analysis.hide_log" if self.isChecked() else "tutorial.analysis.show_log"
-        self.setText(t(key))
+        if self.compact:
+            arrow = "▼" if self.isChecked() else "▶"
+            self.setText(f"{arrow} {t('common.log')}")
+        else:
+            self.setText(t(key))
+        self.setToolTip(t(key))
+        self.setAccessibleName(t(key))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.compact:
+            with QPainter(self) as painter:
+                active = self.underMouse() or self.hasFocus() or self.isChecked()
+                color = self.palette().link().color() if active else self.palette().buttonText().color()
+                color.setAlpha(155 if active else 75)
+                painter.setPen(color)
+                gap = self.fontMetrics().horizontalAdvance(self.text()) + 24
+                length = (self.width() - gap) // 2
+                y = self.height() // 2
+                if length > 0:
+                    painter.drawLine(0, y, length - 1, y)
+                    painter.drawLine(self.width() - length, y, self.width() - 1, y)
 
 
 def stop_button(callback):
     widget = button("", callback)
     widget.setObjectName("stopButton")
-    widget.setMinimumSize(100, 34)
+    widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
     return widget
 
 
