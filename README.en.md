@@ -4,6 +4,10 @@
 
 Crustel is a Windows app for browsing images, finding similar images, and automatically categorizing them.
 
+**[Download for Windows x64 from GitHub Releases](https://github.com/TakayunDev/Crustel/releases)**
+
+Under Assets, download `Crustel-v…-windows-x64-cpu.zip`. Extract the whole archive and run `Crustel/Crustel.exe`. Keep the `_internal` folder beside the executable. Python is included.
+
 The first-launch tutorial opens in a separate window. It walks you through selecting your game's screenshot folder, analyzing images, finding similar images, filtering by tag, inspecting metadata and opening VRChat world pages. Reopen it with **Help → Tutorial** or **F1**. To replace a diagram, put a screenshot named `folder.png`, `analysis.png`, `similar.png`, `tags.png`, `metadata.png` or `world.png` in `assets/tutorial/` or a language subfolder such as `assets/tutorial/en/`.
 
 ## Features

@@ -4,6 +4,10 @@
 
 Crustel は、画像の閲覧、類似画像の検索、画像の自動分類を行う Windows 向けアプリです。
 
+**[Windows x64 版をダウンロード（GitHub Releases）](https://github.com/TakayunDev/Crustel/releases)**
+
+Assets の `Crustel-v…-windows-x64-cpu.zip` をダウンロードし、ZIP 全体を展開して `Crustel/Crustel.exe` を起動してください。`_internal` フォルダーは exe と同じ場所に置いてください。Python のインストールは不要です。
+
 初回起動時は別ウィンドウにチュートリアルが表示されます。ゲームのスクリーンショット保存先を設定し、画像を解析してから、類似画像検索、タグ検索、メタデータの表示、VRChatのワールドページの開き方を順に試せます。「ヘルプ → チュートリアル」または F1 でいつでも開けます。[参考画像の差し替え方法](assets/tutorial/README.md)
 
 ## 機能

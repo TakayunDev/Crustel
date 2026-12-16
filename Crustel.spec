@@ -2,7 +2,6 @@
 import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
@@ -19,7 +18,8 @@ try:
     ).strip()
 except (OSError, subprocess.SubprocessError):
     build_commit = 'unknown'
-build_commit_file = Path(tempfile.gettempdir()) / 'crustel_build_commit.txt'
+build_commit_file = Path(CONF["workpath"]) / 'build_commit.txt'
+build_commit_file.parent.mkdir(parents=True, exist_ok=True)
 build_commit_file.write_text(build_commit, encoding='utf-8')
 
 datas = [('locales', 'locales'), ('assets', 'assets'), ('LICENSE', '.'), ('app_version.json', '.'), (str(build_commit_file), '.')]
