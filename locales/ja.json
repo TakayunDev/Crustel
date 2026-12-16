@@ -22,6 +22,7 @@
   "common.waiting": "待機中",
   "common.loading": "...",
   "common.done": "完了",
+  "common.open_world": "VRChatのワールドページを開く",
   "common.open_location": "ファイルの場所を開く",
   "common.error": "エラー",
   "common.exec_error": "実行エラー",

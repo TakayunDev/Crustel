@@ -3,6 +3,7 @@
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
+import re
 from xml.etree import ElementTree as ET
 
 from PIL import ExifTags, Image
@@ -11,6 +12,9 @@ from PIL import ExifTags, Image
 _RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 _LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 _XMP_KEYS = {"xmp", "xml:com.adobe.xmp", "xmlpacket"}
+WORLD_ID = re.compile(
+    r"\bwrld_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.ASCII | re.IGNORECASE
+)
 
 
 def _text(value):
@@ -100,6 +104,17 @@ def _exif_fields(image):
             if isinstance(value, bytes) and name not in {"UserComment", "ImageDescription", "XMLPacket"}:
                 continue
             yield name, value if name == "XMLPacket" else _text(value)
+
+
+def image_world_ids(path: Path) -> list[str]:
+    """Keep the image menu usable even if the file is missing or unreadable."""
+    try:
+        _, _, fields = read_image_metadata(path, expanded=True)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return []
+    return list(dict.fromkeys(
+        match.group().lower() for _, value in fields for match in WORLD_ID.finditer(value)
+    ))
 
 
 def read_image_metadata(path: Path, expanded: bool):

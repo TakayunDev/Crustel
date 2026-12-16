@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -43,7 +44,7 @@ from config_manager import (
     LauncherSettings,
 )
 from i18n_manager import t
-from image_metadata import read_image_metadata
+from image_metadata import WORLD_ID, image_world_ids, read_image_metadata
 from image_tags import DISPLAY_LIMIT, load_image_tags, matching_images
 from theme_manager import center_toplevel_on_parent, get_theme_palette
 
@@ -292,6 +293,20 @@ class ProgressMixin:
         self.progress_label_var.set(" · ".join(parts))
         if detail_clean:
             self._append_command_log(f"[{pct_text}] {detail_clean}")
+
+
+def _open_world_page(world_id: str):
+    if WORLD_ID.fullmatch(world_id):
+        webbrowser.open(f"https://vrchat.com/home/world/{world_id.lower()}")
+
+
+def _world_menu_items(path: Path):
+    ids = image_world_ids(path)
+    for world_id in ids:
+        label = t("common.open_world")
+        if len(ids) > 1:
+            label += f" ({world_id})"
+        yield label, lambda wid=world_id: _open_world_page(wid)
 
 
 class ThemedTileCanvasMixin:
@@ -603,12 +618,35 @@ class ImageMetadataBar(ttk.Frame):
         )
         scroll = ttk.Scrollbar(self.details, command=self.text.yview)
         self.text.configure(yscrollcommand=scroll.set)
+        self.text.tag_bind("world", "<Enter>", lambda _: self.text.configure(cursor="hand2"))
+        self.text.tag_bind("world", "<Leave>", lambda _: self.text.configure(cursor=""))
+        self.text.tag_bind("world", "<ButtonRelease-1>", self._open_world)
+        self.text.tag_bind("world", "<Button-3>", self._open_world)
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.text.pack(fill=tk.X, expand=True)
 
     def apply_theme(self, palette):
+        self.text.tag_configure("world", foreground=palette["accent"], underline=True)
         self.text.configure(bg=palette["bg_input"], fg=palette["fg_main"],
                             selectbackground=palette["accent"], selectforeground="white")
+
+    def _open_world(self, event):
+        if event.num == 1 and self.text.tag_ranges(tk.SEL):
+            return
+        index = f"@{event.x},{event.y}"
+        span = self.text.tag_prevrange("world", f"{index} +1c")
+        if not span or not self.text.compare(index, "<", span[1]):
+            return
+        _open_world_page(self.text.get(*span))
+
+    def _insert_field(self, key, value):
+        self.text.insert(tk.END, f"\n{key}    ", ())
+        start = 0
+        for match in WORLD_ID.finditer(value):
+            self.text.insert(tk.END, value[start:match.start()], ())
+            self.text.insert(tk.END, match.group(), ("world",))
+            start = match.end()
+        self.text.insert(tk.END, value[start:], ())
 
     def _toggle(self):
         self.expanded = not self.expanded
@@ -653,6 +691,7 @@ class ImageMetadataBar(ttk.Frame):
     def refresh_language(self):
         self.toggle.configure(text=("▾ " if self.expanded else "▸ ") + t("viewer.metadata"))
         lines = []
+        fields = []
         if self.result is None:
             summary = t("viewer.preparing")
         elif isinstance(self.result, Exception):
@@ -662,13 +701,15 @@ class ImageMetadataBar(ttk.Frame):
             props, modified, fields = self.result
             summary = f"{props}   ·   {t('viewer.modified')} {modified}"
             lines.extend([str(self.path.absolute()), summary])
-            lines.extend(f"{key}    {value}" for key, value in fields if value)
             if not fields:
                 lines.append(t("viewer.no_metadata"))
         self.summary.configure(text=summary)
-        self.text.configure(state=tk.NORMAL)
+        self.text.configure(state=tk.NORMAL, cursor="")
         self.text.delete("1.0", tk.END)
         self.text.insert("1.0", "\n".join(lines))
+        for key, value in fields:
+            if value:
+                self._insert_field(key, value)
         self.text.yview_moveto(0)
         self.text.configure(state=tk.DISABLED)
 
@@ -2227,6 +2268,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 lambda: self.on_pick_similar(str(target_path)),
             ))
         items.append((t("common.open_location"), lambda: self._open_file_location(target_path)))
+        items.extend(_world_menu_items(target_path))
         self._show_context_menu(event, items)
 
 
@@ -2855,6 +2897,8 @@ class PickerPane(ThemedTileCanvasMixin, ProgressMixin, ttk.LabelFrame):
             label=t("common.open_location"),
             command=lambda: self._open_file_location(target_path),
         )
+        for label, callback in _world_menu_items(target_path):
+            menu.add_command(label=label, command=callback)
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:

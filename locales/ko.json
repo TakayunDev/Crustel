@@ -22,6 +22,7 @@
   "common.waiting": "대기 중",
   "common.loading": "불러오는 중...",
   "common.done": "완료",
+  "common.open_world": "VRChat 월드 페이지 열기",
   "common.open_location": "파일 위치 열기",
   "common.error": "오류",
   "common.exec_error": "실행 오류",

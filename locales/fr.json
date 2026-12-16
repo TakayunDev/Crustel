@@ -22,6 +22,7 @@
   "common.waiting": "En attente",
   "common.loading": "Chargement...",
   "common.done": "Terminé",
+  "common.open_world": "Ouvrir la page du monde VRChat",
   "common.open_location": "Ouvrir l’emplacement du fichier",
   "common.error": "Erreur",
   "common.exec_error": "Erreur d’exécution",
