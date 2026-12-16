@@ -43,7 +43,7 @@ from config_manager import (
     LauncherSettings,
 )
 from i18n_manager import t
-from image_tags import load_image_tags
+from image_tags import DISPLAY_LIMIT, load_image_tags, matching_images
 from theme_manager import center_toplevel_on_parent, get_theme_palette
 
 
@@ -579,6 +579,9 @@ class SettingsDialog(tk.Toplevel):
         self.destroy()
 
 
+ViewerSnapshot = tuple[str, str | None, list[Path], int, dict[Path, str], str | None]
+
+
 class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
     def __init__(
         self,
@@ -595,6 +598,9 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._tag_index = None
         self._tag_future = None
         self._tag_timer = None
+        self._result_tag: str | None = None
+        self._visible_tags: list[tuple[str, float]] = []
+        self._tag_message = None
 
         self.all_image_files: list[Path] = []
         self.image_files: list[Path] = []
@@ -609,12 +615,8 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._folder_groups: list[tuple[str, list[Path]]] = []
         self._selected_folder_idx: int = 0
 
-        self._history_back: list[
-            tuple[str, str | None, list[Path], int, dict[Path, str]]
-        ] = []
-        self._history_forward: list[
-            tuple[str, str | None, list[Path], int, dict[Path, str]]
-        ] = []
+        self._history_back: list[ViewerSnapshot] = []
+        self._history_forward: list[ViewerSnapshot] = []
 
         self._photo_ref: ImageTk.PhotoImage | None = None
         self._cols: int = 3
@@ -801,6 +803,10 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self.tag_text.configure(yscrollcommand=tag_scroll.set)
         tag_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.tag_text.pack(fill=tk.X, expand=True)
+        self.tag_text.tag_bind("link", "<Enter>", lambda _: self.tag_text.configure(cursor="hand2"))
+        self.tag_text.tag_bind("link", "<Leave>", lambda _: self.tag_text.configure(cursor=""))
+        for i in range(DISPLAY_LIMIT):
+            self.tag_text.tag_bind(f"tag{i}", "<Button-1>", lambda _, n=i: self._open_tag(n))
         self._apply_tag_theme(self._theme_mode)
 
         self.canvas = tk.Canvas(body, bg=self._canvas_bg, highlightthickness=0)
@@ -840,7 +846,8 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             return nodes
 
         if self._search_result_badges:
-            nodes.append((t("viewer.bc_search"), self._switch_to_grid_from_breadcrumb))
+            title = f'{t("viewer.tags")} · {self._result_tag}' if self._result_tag else t("viewer.bc_search")
+            nodes.append((title, self._switch_to_grid_from_breadcrumb))
         else:
             active_dir = self._get_active_folder_filter() or self._current_folder_label
             if active_dir:
@@ -901,6 +908,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
 
     def _apply_tag_theme(self, mode):
         pal = get_theme_palette(mode)
+        self.tag_text.tag_configure("link", foreground=pal["accent"], underline=True)
         self.tag_text.configure(bg=pal["bg_card"], fg=pal["fg_main"],
                                 selectbackground=pal["accent"], selectforeground="white")
 
@@ -927,6 +935,16 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._tag_future = None
         self._show_tags()
 
+    def _open_tag(self, position: int):
+        if not self._tag_index or position >= len(self._visible_tags):
+            return
+        tag = self._visible_tags[position][0]
+        matches = matching_images(self._tag_index, tag, self.all_image_files or self.image_files)
+        if matches:
+            self.show_search_results(
+                [(f"[{score:.0%}]", path) for path, score in matches], result_tag=tag
+            )
+
     def _show_tags(self):
         if (not self.get_db_path or self.view_mode == "folders"
                 or not 0 <= self.current_idx < len(self.image_files)):
@@ -934,6 +952,8 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             return
         if not self.tag_bar.winfo_manager():
             self.tag_bar.pack(before=self._viewer_body, fill=tk.X, pady=(0, 4))
+        labels = []
+        text = ""
         if self._tag_index is None:
             if self._tag_future is None:
                 self._tag_future = self._executor.submit(load_image_tags, Path(self.get_db_path()))
@@ -941,11 +961,23 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             text = t("viewer.preparing")
         else:
             path = self.image_files[self.current_idx].absolute()
-            text = self._tag_index.get(path, t("viewer.tags_missing")) or "—"
-        if self.tag_text.get("1.0", "end-1c") != text:
-            self.tag_text.configure(state=tk.NORMAL)
+            scores = self._tag_index.get(path)
+            if scores:
+                labels = list(scores.items())[:DISPLAY_LIMIT]
+            else:
+                text = t("viewer.tags_missing") if scores is None else "—"
+        if labels != self._visible_tags or text != self._tag_message:
+            self._visible_tags = labels
+            self._tag_message = text
+            self.tag_text.configure(cursor="", state=tk.NORMAL)
             self.tag_text.delete("1.0", tk.END)
-            self.tag_text.insert("1.0", text)
+            if labels:
+                for i, (name, score) in enumerate(labels):
+                    if i:
+                        self.tag_text.insert(tk.END, "   ·   ", ())
+                    self.tag_text.insert(tk.END, f"{name} {score:.0%}", ("link", f"tag{i}"))
+            else:
+                self.tag_text.insert("1.0", text)
             self.tag_text.yview_moveto(0)
             self.tag_text.configure(state=tk.DISABLED)
 
@@ -1101,9 +1133,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 ["!disabled"] if self._history_forward else ["disabled"]
             )
 
-    def _snapshot_state(
-        self,
-    ) -> tuple[str, str | None, list[Path], int, dict[Path, str]]:
+    def _snapshot_state(self) -> ViewerSnapshot:
         """Describe the purpose of this function."""
         return (
             self.view_mode,
@@ -1111,6 +1141,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
             list(self.image_files),
             self.current_idx,
             dict(self._search_result_badges),
+            self._result_tag if self._search_result_badges else None,
         )
 
     def _push_history(self) -> None:
@@ -1135,11 +1166,9 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
                 return
         self.folder_filter_var.set(all_text)
 
-    def _restore_snapshot(
-        self, snap: tuple[str, str | None, list[Path], int, dict[Path, str]]
-    ) -> None:
+    def _restore_snapshot(self, snap: ViewerSnapshot) -> None:
         """Describe the purpose of this function."""
-        mode, folder_label, files, idx, badges = snap
+        mode, folder_label, files, idx, badges, self._result_tag = snap
         self._load_gen += 1
         gen = self._load_gen
         self._cancel_timers()
@@ -1303,7 +1332,7 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._refresh_breadcrumb()
 
     def show_search_results(
-        self, items: list[tuple[str, Path]], selected_idx: int = 0
+        self, items: list[tuple[str, Path]], selected_idx: int = 0, *, result_tag: str | None = None
     ) -> None:
         """Describe the purpose of this function."""
         if not items:
@@ -1316,6 +1345,8 @@ class ViewerPane(ThemedTileCanvasMixin, ttk.LabelFrame):
         self._reset_render_state()
         self._search_result_badges.clear()
         self._current_folder_label = None
+        self._result_tag = result_tag
+        self._sync_combo_to_folder(None)
 
         files: list[Path] = []
         default_badge = t("viewer.candidate_badge")

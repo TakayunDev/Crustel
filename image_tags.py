@@ -1,11 +1,25 @@
-"""Build compact viewer labels without retaining the full feature matrix."""
+"""Keep searchable tag scores without retaining the full feature matrix."""
 
 from pathlib import Path
 
 import numpy as np
 
 
-def load_image_tags(db_path: Path) -> dict[Path, str]:
+DISPLAY_LIMIT = 8
+TagIndex = dict[Path, dict[str, float]]
+
+
+def matching_images(index: TagIndex, tag: str, files: list[Path]) -> list[tuple[Path, float]]:
+    """Search the scanned collection, including tags outside the visible top eight."""
+    matches = []
+    for path in files:
+        score = index.get(path.absolute(), {}).get(tag)
+        if score is not None:
+            matches.append((path, score))
+    return sorted(matches, key=lambda match: match[1], reverse=True)
+
+
+def load_image_tags(db_path: Path) -> TagIndex:
     result = {}
     with np.load(db_path, allow_pickle=False) as data:
         files = data["files"].tolist()
@@ -29,8 +43,6 @@ def load_image_tags(db_path: Path) -> dict[Path, str]:
                 rows = np.frombuffer(raw, dtype=dtype).reshape(len(paths), len(names))
                 for path, row in zip(paths, rows):
                     hits = np.flatnonzero(row >= 0.35)
-                    best = hits[np.argsort(-row[hits], kind="stable")[:8]]
-                    result[Path(path).absolute()] = "   ·   ".join(
-                        f"{names[i]} {float(row[i]):.0%}" for i in best
-                    )
+                    ranked = hits[np.argsort(-row[hits], kind="stable")]
+                    result[Path(path).absolute()] = {names[i]: float(row[i]) for i in ranked}
     return result
