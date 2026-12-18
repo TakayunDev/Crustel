@@ -13,7 +13,13 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cpu, gpu]
+    env:
+      VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,12 +27,16 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.14.0"
-      - name: Install CPU dependencies
+      - name: Install and verify PyTorch variant
         run: |
-          uv sync --locked
+          if ($env:VARIANT -eq 'gpu') {
+            uv sync --locked --no-group cpu --extra gpu
+          } else {
+            uv sync --locked
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content $env:GITHUB_PATH "$PWD\.venv\Scripts"
-          .\.venv\Scripts\python.exe -c "import torch, torchvision, timm; assert torch.version.cuda is None"
+          .\.venv\Scripts\python.exe -c "import os, torch, torchvision, timm; assert bool(torch.version.cuda) == (os.environ['VARIANT'] == 'gpu')"
       - name: Generate app_version.json from release tag
         run: python scripts/make_version.py
       - name: Test
@@ -37,7 +47,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/qt_sources.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/package_windows.py
+          if ($env:VARIANT -eq 'gpu') {
+            python scripts/package_windows.py --gpu
+          } else {
+            python scripts/package_windows.py
+          }
       - name: Install Inno Setup 7.1.1
         run: |
           $file = "$env:RUNNER_TEMP\innosetup.exe"
@@ -51,17 +65,33 @@ jobs:
         run: |
           python scripts/make_setup.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & 'C:\InnoSetup\ISCC.exe' -Q -Odist setup.iss
+          $base = "CrustelSetup-$($env:GITHUB_REF_NAME.Substring(1))"
+          if ($env:VARIANT -eq 'gpu') {
+            $base += '-gpu'
+            & 'C:\InnoSetup\ISCC.exe' -Q -DGPU -Odist setup.iss
+          } else {
+            & 'C:\InnoSetup\ISCC.exe' -Q -Odist setup.iss
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $name = "CrustelSetup-$($env:GITHUB_REF_NAME.Substring(1)).exe"
-          $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content "dist/$name.sha256" "$hash  $name`n" -Encoding ascii -NoNewline
+          $files = @(Get-Item "dist/$base.exe" -ErrorAction Stop)
+          if ($env:VARIANT -eq 'gpu') {
+            $parts = @(Get-ChildItem "dist/$base-*.bin")
+            if (!$parts.Count) { throw 'Missing GPU installer data' }
+            $files += $parts
+          }
+          $lines = foreach ($file in $files) {
+            if ($file.Length -ge 2GB) { throw "Asset too large: $file" }
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          Set-Content "dist/$base.exe.sha256" (($lines -join "`n") + "`n") -Encoding ascii -NoNewline
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-x64-cpu
+          name: windows-x64-${{ matrix.variant }}
           path: |
             dist/Crustel-*.zip*
             dist/CrustelSetup-*.exe*
+            dist/CrustelSetup-*.bin
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -75,17 +105,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: windows-x64-cpu
+          pattern: windows-x64-*
+          merge-multiple: true
       - name: Publish verified Windows ZIP and installer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           zip="Crustel-${GITHUB_REF_NAME}-windows-x64-cpu.zip"
           exe="CrustelSetup-${GITHUB_REF_NAME#v}.exe"
-          sha256sum --check "$zip.sha256" "$exe.sha256"
-          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$exe" "$exe.sha256" \
+          gpu="CrustelSetup-${GITHUB_REF_NAME#v}-gpu"
+          sha256sum --check "$zip.sha256" "$exe.sha256" "$gpu.exe.sha256"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$exe" "$exe.sha256" "$gpu.exe" "$gpu.exe.sha256" "$gpu"-*.bin \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Crustel $GITHUB_REF_NAME" \
-            --notes "Windows x64 CPU 版です。**$exe** を実行してインストールするか、**$zip** を展開して Crustel.exe を起動してください。初回の画像解析時にモデルをダウンロードします。
+            --notes "Windows x64 CPU 版は **$exe** または **$zip** を使用してください。NVIDIA GPU 版は **$gpu.exe** と **$gpu-*.bin** をすべて同じフォルダーに保存してから EXE を実行してください。初回の画像解析時にモデルをダウンロードします。
 
-          Windows x64 CPU build. Run **$exe** to install, or extract **$zip** and run Crustel.exe. The first image analysis downloads the model."
+          Windows x64 CPU: run **$exe** or extract **$zip**. For NVIDIA GPUs, download **$gpu.exe** and all **$gpu-*.bin** files into the same folder and run the GPU installer. The first image analysis downloads the model."

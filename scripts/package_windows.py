@@ -32,7 +32,7 @@ def check_qt(root: Path):
             raise RuntimeError(f"{module} was not loaded from its external directory")
 
 
-def package(dist: Path, version: str):
+def package(dist: Path, version: str, *, gpu=False):
     root = dist / "Crustel"
     exe = root / "Crustel.exe"
     internal = root / "_internal"
@@ -50,6 +50,11 @@ def package(dist: Path, version: str):
         )
         if b"--db" not in result.stdout:
             raise RuntimeError(f"{module} did not print its help")
+
+    if gpu:
+        if not (internal / "torch/lib/torch_cuda.dll").is_file():
+            raise FileNotFoundError("torch_cuda.dll")
+        return
 
     archive = dist / f"Crustel-{version}-windows-x64-cpu.zip"
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=5) as output:
@@ -71,4 +76,9 @@ def package(dist: Path, version: str):
 
 
 if __name__ == "__main__":
-    package(Path("dist"), json.loads(Path("app_version.json").read_text("utf-8"))["version"])
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gpu", action="store_true", help="Check the GPU bundle without creating a ZIP")
+    package(Path("dist"), json.loads(Path("app_version.json").read_text("utf-8"))["version"],
+            gpu=parser.parse_args().gpu)

@@ -11,22 +11,31 @@ dependencies = [
     "numpy",
     "pandas",
     "timm",
-    "torch",
-    "torchvision",
     "huggingface-hub",
     "tqdm",
 ]
 
+[project.optional-dependencies]
+gpu = ["torch", "torchvision"]
+
 [dependency-groups]
 dev = ["PyInstaller>=6.0"]
+cpu = ["torch", "torchvision"]
 
 [tool.uv]
 package = false
+default-groups = ["dev", "cpu"]
+conflicts = [[{ group = "cpu" }, { extra = "gpu" }]]
 environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
 
 [tool.uv.sources]
-torch = { index = "pytorch-cpu" }
-torchvision = { index = "pytorch-cpu" }
+torch = [{ index = "pytorch-cpu", group = "cpu" }, { index = "pytorch-gpu", extra = "gpu" }]
+torchvision = [{ index = "pytorch-cpu", group = "cpu" }, { index = "pytorch-gpu", extra = "gpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-gpu"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

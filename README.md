@@ -40,7 +40,18 @@ uv sync --locked
 uv run --locked python crustel_launcher_gui.py
 ```
 
-CUDA 版を使う場合は、uv の同期で CPU 版に置き換わらないよう、別の仮想環境で以下の pip 手順を使ってください。
+### NVIDIA GPU 版（CUDA 13.2）
+
+配布版は `CrustelSetup-<バージョン>-gpu.exe` と同じバージョンの `-gpu-*.bin` をすべて同じフォルダーに保存し、EXE を実行してください。CUDA 13.2 対応の NVIDIA ドライバーが必要です。
+
+開発用の GPU 環境は CPU 版とは別の `.venv-gpu` に作成します。
+
+```powershell
+make setup-gpu
+.\.venv-gpu\Scripts\python.exe crustel_launcher_gui.py
+```
+
+`make build-gpu` で `dist-gpu/Crustel` にアプリを生成できます。`make installer-gpu` はアプリのビルドから分割インストーラーの生成まで実行します。
 
 ### pip でセットアップする場合
 

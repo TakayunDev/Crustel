@@ -31,6 +31,11 @@ build_commit_file.write_text(build_commit, encoding='utf-8')
 
 datas = [('locales', 'locales'), ('assets', 'assets'), ('LICENSE', '.'), ('app_version.json', '.'), (str(build_commit_file), '.')]
 binaries = []
+# Recent Windows CUDA wheels install the runtime outside torch/lib.
+site_packages = Path(sys.prefix) / "Lib" / "site-packages"
+if (site_packages / "torch/lib/torch_cuda.dll").is_file():
+    for dll in (site_packages / "nvidia").rglob("*.dll"):
+        binaries.append((str(dll), "."))
 hiddenimports = [
     *collect_submodules('image_actions'),
     'config_manager',
@@ -73,6 +78,13 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# Dependency scanning may also place the same NVIDIA DLL in its wheel subfolder.
+# Keep one copy in the bundle's DLL search directory.
+runtime_dlls = {Path(src) for dest, src, _ in a.binaries if Path(dest).parent == Path(".")}
+a.binaries = [
+    entry for entry in a.binaries
+    if not (Path(entry[0]).parts[0] == "nvidia" and Path(entry[1]) in runtime_dlls)
+]
 sys.path.insert(0, str(project_dir))
 if any(name.split('.')[0] in {'PySide6', 'shiboken6'} for name, _, _ in a.pure):
     raise RuntimeError("Qt bindings must not be embedded in the PYZ archive")
