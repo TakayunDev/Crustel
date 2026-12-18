@@ -50,6 +50,8 @@ python -m pip install -r requirements-build.txt
 make
 ```
 
+With Inno Setup 7 installed, run `make installer` to regenerate `Output/CrustelSetup-<version>.exe` from the existing `dist/Crustel` folder. Run `make build` first if the app has changed. For a custom compiler location, use `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"`.
+
 ### Replacing and distributing Qt libraries
 
 The Windows folder build uses Qt, PySide6 and Shiboken6 under LGPLv3. The Python modules, DLLs and plugins remain external to the executable. See the [replacement guide](licenses/Qt-LGPL.txt) and the bundled `licenses/Qt-runtime.json`. Close the app, back up the folder and replace `_internal/PySide6` and `_internal/shiboken6` with compatible builds in the same layout. Crustel does not need recompilation.

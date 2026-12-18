@@ -50,6 +50,8 @@ python -m pip install -r requirements-build.txt
 make
 ```
 
+Inno Setup 7 をインストールし、`make installer` を実行すると、既存の `dist/Crustel` から `Output/CrustelSetup-<バージョン>.exe` を再生成できます。アプリを変更した場合は、先に `make build` を実行してください。Inno Setup のインストール先が異なる場合は `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"` のように指定します。
+
 ### Qt ライブラリの差し替えと配布
 
 Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。

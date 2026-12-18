@@ -1,5 +1,7 @@
 /build
 /dist
+/setup.iss
+/Output/CrustelSetup-*.exe
 __pycache__/
 /tmp
 /vrchat_launcher_settings.json
