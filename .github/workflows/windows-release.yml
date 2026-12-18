@@ -21,18 +21,14 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.14.0"
-      - name: Check version
-        run: |
-          $version = (Get-Content -Raw app_version.json | ConvertFrom-Json).version
-          if ($version -cne $env:GITHUB_REF_NAME -or $version -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
-            throw 'The tag must match the version in app_version.json'
-          }
       - name: Install CPU dependencies
         run: |
           uv sync --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content $env:GITHUB_PATH "$PWD\.venv\Scripts"
           .\.venv\Scripts\python.exe -c "import torch, torchvision, timm; assert torch.version.cuda is None"
+      - name: Generate app_version.json from release tag
+        run: python scripts/make_version.py
       - name: Test
         run: python -m unittest discover -s tests -v
       - name: Build and package

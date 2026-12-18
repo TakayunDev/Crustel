@@ -6,6 +6,7 @@
 *.egg-info/
 /dist
 /setup.iss
+/app_version.json
 /Output/CrustelSetup-*.exe
 __pycache__/
 /tmp

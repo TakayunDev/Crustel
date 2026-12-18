@@ -14,12 +14,16 @@ DIST_DIR := dist
 BUILD_DIR := build
 SPEC_FILE := $(APP_NAME).spec
 
-.PHONY: all build clean check-deps setup.iss installer setup
+.PHONY: all build clean check-deps setup.iss installer setup app_version.json
 
 all: build
 
 setup:
 	uv sync --locked
+	uv run --locked python scripts/make_version.py
+
+app_version.json:
+	"$(PYTHON)" scripts/make_version.py
 
 check-deps:
 	"$(PYTHON)" -c "import PyInstaller, PySide6.QtWidgets, PIL.Image, numpy, pandas, timm, huggingface_hub, tqdm, torch, torchvision; print('Bundle dependencies OK:', torch.__version__, 'CUDA:', torch.cuda.is_available())"
@@ -27,7 +31,7 @@ check-deps:
 build: check-deps
 	"$(PYTHON)" -c "import sys; from PyInstaller.__main__ import run; sys.argv = ['pyinstaller', '--noconfirm', '--clean', '$(SPEC_FILE)']; run()"
 
-setup.iss: setup.iss.in app_version.json scripts/make_setup.py
+setup.iss: setup.iss.in scripts/make_version.py scripts/make_setup.py
 	"$(PYTHON)" scripts/make_setup.py --dist-dir "$(DIST_DIR)"
 
 installer: setup.iss

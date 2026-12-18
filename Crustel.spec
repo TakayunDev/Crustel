@@ -14,6 +14,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 from PyInstaller.config import CONF
 
 project_dir = Path(SPECPATH)
+subprocess.run([sys.executable, project_dir / "scripts/make_version.py"], check=True)
 try:
     build_commit = subprocess.check_output(
         ['git', 'rev-parse', '--short=7', 'HEAD'],
