@@ -31,6 +31,19 @@ Categorization uses the selected WD tagging model to predict tags and scores, th
 
 ## Install and run
 
+### Set up with uv (Windows x64, CPU)
+
+Install [uv](https://docs.astral.sh/uv/) and run these commands from the project root. The sync step includes Python 3.15 and the build dependencies. You can also run `make setup` to sync.
+
+```powershell
+uv sync --locked
+uv run --locked python crustel_launcher_gui.py
+```
+
+For CUDA, follow the pip instructions below in a separate virtual environment so that syncing with uv does not replace your CUDA packages with CPU builds.
+
+### Set up with pip
+
 Run these commands from the project folder, using the same Python installation for package installation and app startup:
 
 ```powershell

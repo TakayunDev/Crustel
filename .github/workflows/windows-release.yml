@@ -18,10 +18,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v7
         with:
-          python-version: '3.12'
-          architecture: x64
+          version: "0.14.0"
       - name: Check version
         run: |
           $version = (Get-Content -Raw app_version.json | ConvertFrom-Json).version
@@ -30,11 +29,10 @@ jobs:
           }
       - name: Install CPU dependencies
         run: |
-          python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          uv sync --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pip install -r requirements-build.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -c "import torch, torchvision, timm; assert torch.version.cuda is None"
+          Add-Content $env:GITHUB_PATH "$PWD\.venv\Scripts"
+          .\.venv\Scripts\python.exe -c "import torch, torchvision, timm; assert torch.version.cuda is None"
       - name: Test
         run: python -m unittest discover -s tests -v
       - name: Build and package
@@ -44,10 +42,30 @@ jobs:
           python scripts/qt_sources.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/package_windows.py
+      - name: Install Inno Setup 7.1.1
+        run: |
+          $file = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $install = Start-Process $file -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="C:\InnoSetup"'
+          if ($install.ExitCode) { exit $install.ExitCode }
+      - name: Compile and hash Windows installer
+        run: |
+          python scripts/make_setup.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & 'C:\InnoSetup\ISCC.exe' -Q -Odist setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $name = "CrustelSetup-$($env:GITHUB_REF_NAME.Substring(1)).exe"
+          $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content "dist/$name.sha256" "$hash  $name`n" -Encoding ascii -NoNewline
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-cpu
-          path: dist/Crustel-*.zip*
+          path: |
+            dist/Crustel-*.zip*
+            dist/CrustelSetup-*.exe*
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -62,15 +80,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64-cpu
-      - name: Publish verified Windows ZIP
+      - name: Publish verified Windows ZIP and installer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           zip="Crustel-${GITHUB_REF_NAME}-windows-x64-cpu.zip"
-          sha256sum --check "$zip.sha256"
-          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" \
+          exe="CrustelSetup-${GITHUB_REF_NAME#v}.exe"
+          sha256sum --check "$zip.sha256" "$exe.sha256"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$exe" "$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Crustel $GITHUB_REF_NAME" \
-            --notes "Windows x64 CPU 版です。**$zip** をダウンロードし、フォルダごと展開して Crustel.exe を起動してください。初回の画像解析にはモデルのダウンロードが必要です。
+            --notes "Windows x64 CPU 版です。**$exe** を実行してインストールするか、**$zip** を展開して Crustel.exe を起動してください。初回の画像解析時にモデルをダウンロードします。
 
-          Windows x64 CPU build. Extract the entire ZIP and run Crustel.exe. The first image analysis downloads the model."
+          Windows x64 CPU build. Run **$exe** to install, or extract **$zip** and run Crustel.exe. The first image analysis downloads the model."

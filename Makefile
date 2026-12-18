@@ -14,9 +14,12 @@ DIST_DIR := dist
 BUILD_DIR := build
 SPEC_FILE := $(APP_NAME).spec
 
-.PHONY: all build clean check-deps setup.iss installer
+.PHONY: all build clean check-deps setup.iss installer setup
 
 all: build
+
+setup:
+	uv sync --locked
 
 check-deps:
 	"$(PYTHON)" -c "import PyInstaller, PySide6.QtWidgets, PIL.Image, numpy, pandas, timm, huggingface_hub, tqdm, torch, torchvision; print('Bundle dependencies OK:', torch.__version__, 'CUDA:', torch.cuda.is_available())"

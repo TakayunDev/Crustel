@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+[project]
+name = "crustel"
+dynamic = ["version"]
+requires-python = ">=3.15,<3.16"
+dependencies = [
+    "PySide6-Essentials>=6.8,<7",
+    "Pillow>=9.1",
+    "numpy",
+    "pandas",
+    "timm",
+    "torch",
+    "torchvision",
+    "huggingface-hub",
+    "tqdm",
+]
+
+[dependency-groups]
+dev = ["PyInstaller>=6.0"]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

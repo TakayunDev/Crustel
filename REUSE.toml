@@ -14,6 +14,7 @@ path = [
     "crustel_launcher_settings.json",
     "locales/*.json",
     "tag_models.json",
+    "uv.lock",
 ]
 SPDX-FileCopyrightText = "2026 Crustel contributors"
 SPDX-License-Identifier = "Apache-2.0"

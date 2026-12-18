@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 /build
+/.venv/
+*.egg-info/
 /dist
 /setup.iss
 /Output/CrustelSetup-*.exe

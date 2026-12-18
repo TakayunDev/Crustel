@@ -31,6 +31,19 @@ Assets の `Crustel-v…-windows-x64-cpu.zip` をダウンロードし、ZIP 全
 
 ## インストールと起動
 
+### uv でセットアップする場合（Windows x64、CPU 版）
+
+[uv](https://docs.astral.sh/uv/) をインストールし、プロジェクトのルートで実行します。Python 3.15 とビルド用の依存関係もセットアップされます。`make setup` でも同じ同期を実行できます。
+
+```powershell
+uv sync --locked
+uv run --locked python crustel_launcher_gui.py
+```
+
+CUDA 版を使う場合は、uv の同期で CPU 版に置き換わらないよう、別の仮想環境で以下の pip 手順を使ってください。
+
+### pip でセットアップする場合
+
 プロジェクトのフォルダーでコマンドを実行してください。パッケージのインストールと起動には、同じPython環境を使います。
 
 ```powershell
