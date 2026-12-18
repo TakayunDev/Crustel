@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Smoke-test a clean PyInstaller bundle and create the Windows release assets."""
 
 import hashlib

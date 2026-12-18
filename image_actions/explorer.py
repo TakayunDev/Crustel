@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Reveal the selected image in Windows Explorer."""
 
 import os

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Virtualized image lists. Decode off-thread and create pixmaps on the GUI thread."""
 from collections import OrderedDict
 from functools import partial

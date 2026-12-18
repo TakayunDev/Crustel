@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 ifndef PYTHON
 PYTHON := $(shell uv --no-cache python find)
 ifeq ($(PYTHON),)

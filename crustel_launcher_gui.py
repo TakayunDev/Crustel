@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Crustel desktop entry point. Workers never initialize Qt."""
 import json
 from pathlib import Path

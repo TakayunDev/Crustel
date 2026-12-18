@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Run the image-processing scripts as a separate bundled worker process."""
 
 from __future__ import annotations

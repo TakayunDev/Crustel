@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Discover image actions shared by the viewer and similarity results."""
 
 from collections.abc import Callable

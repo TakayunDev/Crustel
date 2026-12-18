@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 Crustel contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # 画像の右クリック操作を追加する
 
 `image_actions/` 直下に Python モジュールを作り、`ACTIONS` に `ImageAction` を登録します。ファイル名が `_` で始まるモジュールは自動登録の対象外です。既存の実装例は `explorer.py` と `vrchat.py` にあります。

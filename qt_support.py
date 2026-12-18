@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Shared UI helpers and a GUI-thread dispatcher for background work."""
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial

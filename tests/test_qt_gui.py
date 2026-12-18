@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Exercise the real Qt widgets without a display, network or user profile."""
 import os
 import sys

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Fit a local reference image or a localized diagram to the tutorial window."""
 
 from pathlib import Path

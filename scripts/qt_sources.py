@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Add matching upstream source archives to the Windows release, without extracting them."""
 import hashlib
 import json

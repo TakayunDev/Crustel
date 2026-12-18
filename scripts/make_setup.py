@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Generate setup.iss from the project version and PyInstaller output path."""
 
 import argparse

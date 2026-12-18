@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 Crustel contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # チュートリアルの参考画像
 
 各手順の操作図をスクリーンショットに差し替えるには、このフォルダに下記の名前で画像を置き、チュートリアルを開き直します。配布版では `Crustel.exe` と同じ場所にある `_internal/assets/tutorial/` を使用します。

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 from importlib import metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory

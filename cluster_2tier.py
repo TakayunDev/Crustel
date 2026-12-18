@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os

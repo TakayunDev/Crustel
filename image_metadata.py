@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Read file properties and embedded metadata without modifying the image."""
 
 from datetime import datetime

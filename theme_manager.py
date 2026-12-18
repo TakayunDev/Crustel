@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Qt palette and shared controls, following the OS color scheme."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette

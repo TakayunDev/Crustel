@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Qt controls for classification and similarity worker processes."""
 from functools import partial
 from pathlib import Path

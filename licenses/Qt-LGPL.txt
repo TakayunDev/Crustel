@@ -1,3 +1,6 @@
+SPDX-FileCopyrightText: 2026 Crustel contributors
+SPDX-License-Identifier: Apache-2.0
+
 Crustel — Qt / PySide6 / Shiboken6
 
 Crustel uses Qt, Qt for Python (PySide6) and Shiboken6 under the GNU

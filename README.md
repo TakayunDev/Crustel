@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 Crustel contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Crustel
 
 [日本語](README.md) | [English](README.en.md)

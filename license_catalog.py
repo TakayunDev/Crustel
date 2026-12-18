@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Collect license texts from the distributions used by Crustel."""
 
 from importlib import metadata
