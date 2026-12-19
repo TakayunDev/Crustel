@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+[project]
+name = "crustel"
+dynamic = ["version"]
+requires-python = ">=3.15,<3.16"
+dependencies = [
+    "PySide6-Essentials>=6.8,<7",
+    "Pillow>=9.1",
+    "numpy",
+    "pandas",
+    "timm",
+    "huggingface-hub",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+gpu = ["torch", "torchvision"]
+
+[dependency-groups]
+dev = ["PyInstaller>=6.0"]
+cpu = ["torch", "torchvision"]
+
+[tool.uv]
+package = false
+default-groups = ["dev", "cpu"]
+conflicts = [[{ group = "cpu" }, { extra = "gpu" }]]
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", group = "cpu" }, { index = "pytorch-gpu", extra = "gpu" }]
+torchvision = [{ index = "pytorch-cpu", group = "cpu" }, { index = "pytorch-gpu", extra = "gpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-gpu"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

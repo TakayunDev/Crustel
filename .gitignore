@@ -1,5 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 /build
+/.venv/
+/.venv-gpu/
+/.cache/huggingface/
+/dist-gpu/
+/build-gpu/
+/Output/CrustelSetup-*-gpu-*.bin
+*.egg-info/
 /dist
-/__pycache__
+/setup.iss
+/app_version.json
+/Output/CrustelSetup-*.exe
+__pycache__/
 /tmp
 /vrchat_launcher_settings.json

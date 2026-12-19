@@ -1,0 +1,45 @@
+SPDX-FileCopyrightText: 2026 Crustel contributors
+SPDX-License-Identifier: Apache-2.0
+
+Crustel — Qt / PySide6 / Shiboken6
+
+Crustel uses Qt, Qt for Python (PySide6) and Shiboken6 under the GNU
+Lesser General Public License version 3 (LGPLv3). Copyright The Qt Company
+Ltd. and other contributors. The libraries remain under their own terms.
+See LGPL-3.0.txt and GPL-3.0.txt in this directory. Crustel's Apache-2.0
+license applies to Crustel's own code.
+
+Users may modify and replace these libraries, run Crustel with compatible
+modified versions, and reverse engineer the application for debugging
+such modifications. Crustel does not check the library signatures or hashes.
+
+Replacing the Windows runtime
+1. Close Crustel and its workers. Back up the full application directory.
+2. See Qt-runtime.json for the original versions, architecture, Python ABI
+   and installed files. Keep the directory structure in the manifest.
+3. Replace the corresponding files in _internal/PySide6 and
+   _internal/shiboken6 with a trusted, ABI-compatible build. Include the
+   Python modules, extension modules, DLLs, and Qt plugins together.
+   If the manifest lists Qt-related DLLs elsewhere, replace those too.
+   Keep the Windows platform plugin in PySide6/plugins/platforms.
+   A replacement build may include additional dependencies.
+4. Start Crustel.exe. No rebuild or signing of Crustel is required.
+   Restore the backup if incompatible files prevent startup.
+
+Windows 版のライブラリ差し替え手順
+Crustel は Qt、PySide6、Shiboken6 を LGPLv3 の下で利用しています。
+ライブラリの改変・差し替え、互換性のある改変版での実行、およびその変更の
+デバッグに必要なリバースエンジニアリングが認められます。
+1. Crustel と処理中のワーカーを終了し、配布フォルダ全体をバックアップします。
+2. Qt-runtime.json で元のバージョン、CPU、Python、ファイル配置を確認します。
+3. 信頼できる互換ビルドで _internal/PySide6 と _internal/shiboken6 内の
+   Python ファイル、拡張モジュール、DLL、プラグインを同じ構成で置き換えます。
+   一覧に別の場所の Qt 関連 DLL があれば、併せて置き換えてください。
+4. Crustel.exe を起動します。アプリの再ビルドや再署名は不要です。
+   起動できない場合はバックアップを復元してください。
+
+Upstream project references / 開発元
+https://code.qt.io/cgit/qt/qt5.git/
+https://code.qt.io/cgit/pyside/pyside-setup.git/
+https://download.qt.io/archive/qt/
+https://download.qt.io/official_releases/QtForPython/

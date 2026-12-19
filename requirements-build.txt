@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+PyInstaller>=6.0
+PySide6-Essentials>=6.8,<7
+Pillow>=9.1
+numpy
+pandas
+timm
+torch
+torchvision
+huggingface_hub
+tqdm

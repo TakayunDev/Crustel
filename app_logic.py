@@ -1,18 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
 import os
 import re
 import signal
-import shutil
 import subprocess
 import sys
 import threading
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageDraw
-
-from config_manager import CLASSIFY_SCRIPT, IMAGE_EXTS, SIMILAR_SCRIPT
+from config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 _PROCESS_GROUP_FLAGS = (
@@ -78,106 +78,12 @@ def stop_child_processes() -> None:
         _terminate_process_tree(proc)
 
 
-def _get_python_executable() -> str:
-    """Describe the purpose of this function."""
-    if not getattr(sys, "frozen", False):
-        return sys.executable
-
-    exe_path = Path(sys.executable).resolve()
-    candidates: list[Path] = []
-
-    pyenv_root = os.environ.get("PYENV_ROOT") or os.environ.get("PYENV")
-    if pyenv_root:
-        versions_dir = Path(pyenv_root) / "pyenv-win" / "versions"
-        if not versions_dir.exists():
-            versions_dir = Path(pyenv_root) / "versions"
-        if versions_dir.exists():
-            for v_dir in sorted(versions_dir.iterdir(), reverse=True):
-                p_exe = v_dir / "python.exe"
-                if p_exe.exists():
-                    candidates.append(p_exe)
-
-    user_profile = os.environ.get("USERPROFILE")
-    if user_profile:
-        default_pyenv = Path(user_profile) / ".pyenv" / "pyenv-win" / "versions"
-        if default_pyenv.exists():
-            for v_dir in sorted(default_pyenv.iterdir(), reverse=True):
-                p_exe = v_dir / "python.exe"
-                if p_exe.exists():
-                    candidates.append(p_exe)
-
-    for cmd_name in ("python.exe", "python3.exe", "python"):
-        found = shutil.which(cmd_name)
-        if found:
-            fp = Path(found).resolve()
-            if fp != exe_path:
-                candidates.append(fp)
-
-    for cand in candidates:
-        if cand.exists() and cand.resolve() != exe_path:
-            return str(cand)
-
-    return sys.executable
-
-
-def get_tile_colors(theme_mode: str) -> dict[str, object]:
-    """Describe the purpose of this function."""
-    if theme_mode == "light":
-        return {
-            "pad_rgb": (226, 232, 240),
-            "tile_bg": "#ffffff",
-            "tile_sel_bg": "#e0ecff",
-            "tile_border": "#cbd5e1",
-            "tile_sel_border": "#2563eb",
-            "folder_sel_bg": "#fef3c7",
-            "folder_sel_border": "#d97706",
-            "text_main": "#1e293b",
-            "text_sel": "#0f172a",
-            "text_sub": "#475569",
-            "text_hint": "#64748b",
-            "badge_fg": "#b45309",
-        }
-    return {
-        "pad_rgb": (36, 36, 36),
-        "tile_bg": "#1e1e1e",
-        "tile_sel_bg": "#252525",
-        "tile_border": "#2c2c2c",
-        "tile_sel_border": "#4ea8ff",
-        "folder_sel_bg": "#2b261b",
-        "folder_sel_border": "#f59f00",
-        "text_main": "#dddddd",
-        "text_sel": "#ffffff",
-        "text_sub": "#9aa5b1",
-        "text_hint": "#777777",
-        "badge_fg": "#ffe066",
-    }
-
-
-def make_thumbnail_pil(path: Path, size: int, pad_rgb: tuple[int, int, int]) -> Image.Image:
-    """Describe the purpose of this function."""
-    try:
-        with Image.open(path) as img:
-            if img.format == "JPEG":
-                img.draft("RGB", (size * 2, size * 2))
-            img.thumbnail(
-                (size, size),
-                Image.Resampling.BILINEAR,
-                reducing_gap=3.0,
-            )
-            rgb = img.convert("RGB")
-
-            tile = Image.new("RGB", (size, size), pad_rgb)
-            ox = (size - rgb.width) // 2
-            oy = (size - rgb.height) // 2
-            tile.paste(rgb, (ox, oy))
-            return tile
-    except Exception as e:
-        err_img = Image.new("RGB", (size, size), (60, 25, 25))
-        draw = ImageDraw.Draw(err_img)
-        reason = "Missing" if isinstance(e, FileNotFoundError) else "Load Error"
-        draw.text((12, size // 2 - 12), reason, fill=(245, 190, 190))
-        draw.text((8, size // 2 + 4), str(e)[:20], fill=(210, 160, 160))
-        return err_img
+def _get_worker_command(worker_module: str, *args: str) -> list[str]:
+    """Build a command for the bundled executable or source-tree worker."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--worker", worker_module, *args]
+    worker_script = Path(__file__).resolve().with_name("crustel_worker.py")
+    return [sys.executable, str(worker_script), worker_module, *args]
 
 
 def scan_images_and_groups(
@@ -274,17 +180,18 @@ def run_similar_search_process(
     on_line: Callable[[str, int, int], None],
 ) -> tuple[list[tuple[str, Path]], int, str]:
     """Describe the purpose of this function."""
-    cmd = [
-        _get_python_executable(),
-        str(SIMILAR_SCRIPT),
+    cmd = _get_worker_command(
+        "find_similar_images",
         query,
         "--db",
         db_path,
+        "--vis-db",
+        str(Path(db_path).with_name("visual_features.npz")),
         "--alpha",
         alpha,
         "--top",
         top,
-    ]
+    )
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -336,18 +243,13 @@ def run_similar_search_process(
             cur_step = step_count
             cur_parsed_count = len(parsed)
 
-        lower = s.lower()
-        if any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".webp")):
-            raw_path = s.split("]: ", 1)[1].strip() if "]: " in s else s
-            for ext in (".png", ".jpg", ".jpeg", ".webp"):
-                pos = raw_path.lower().find(ext)
-                if pos != -1:
-                    candidate = raw_path[: pos + len(ext)]
-                    resolved = resolve_candidate(candidate)
-                    with lock:
-                        parsed.append((s, resolved))
-                        cur_parsed_count = len(parsed)
-                    break
+        # Only ranked results contain a score block. Log lines also mention image paths.
+        match = re.match(r"^\s*\d+\.\s+\[[^\]]+\]:?\s+(.+)$", s)
+        if match and Path(match[1]).suffix.lower() in IMAGE_EXTS:
+            resolved = resolve_candidate(match[1])
+            with lock:
+                parsed.append((s, resolved))
+                cur_parsed_count = len(parsed)
 
         on_line(s, cur_step, cur_parsed_count)
 
@@ -387,16 +289,22 @@ def run_classify_process(
     db_path: str,
     dry_run: bool,
     on_line: Callable[[str, int], None],
-) -> tuple[int, str, str]:
-    """Describe the purpose of this function."""
-    cmd = [
-        _get_python_executable(),
-        str(CLASSIFY_SCRIPT),
+    tag_model: str = DEFAULT_TAG_MODEL,
+    *,
+    cancel_event: threading.Event | None = None,
+) -> tuple[int, str, str] | None:
+    """Return None when this classification was cancelled."""
+    if cancel_event is not None and cancel_event.is_set():
+        return None
+    cmd = _get_worker_command(
+        "cluster_2tier",
         "--input",
         str(img_dir),
         "--db",
         db_path,
-    ]
+        "--tag-model",
+        tag_model,
+    )
     if dry_run:
         cmd.append("--dry-run")
 
@@ -479,42 +387,14 @@ def run_classify_process(
     t_err.start()
 
     try:
+        while cancel_event is not None and proc.poll() is None:
+            if cancel_event.wait(0.1) and proc.poll() is None:
+                _terminate_process_tree(proc)
+                proc.wait(timeout=5)
+                return None
         returncode = proc.wait()
     finally:
         _unregister_process(proc)
         t_out.join(timeout=2.0)
         t_err.join(timeout=2.0)
     return returncode, "\n".join(stdout_lines), "\n".join(stderr_lines)
-
-
-def collect_two_tier_tree(
-    out_dir: Path,
-) -> list[tuple[Path, int, list[tuple[Path, int]]]]:
-    """Describe the purpose of this function."""
-    if not out_dir.exists():
-        return []
-    result: list[tuple[Path, int, list[tuple[Path, int]]]] = []
-    top_dirs = sorted(
-        [p for p in out_dir.iterdir() if p.is_dir()],
-        key=lambda p: p.name.lower(),
-    )
-    for top in top_dirs:
-        sub_dirs = sorted(
-            [p for p in top.iterdir() if p.is_dir()],
-            key=lambda p: p.name.lower(),
-        )
-        top_count = sum(
-            1
-            for fp in top.rglob("*")
-            if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
-        )
-        sub_items: list[tuple[Path, int]] = []
-        for sub in sub_dirs:
-            sub_count = sum(
-                1
-                for fp in sub.rglob("*")
-                if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS
-            )
-            sub_items.append((sub, sub_count))
-        result.append((top, top_count, sub_items))
-    return result

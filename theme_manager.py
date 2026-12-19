@@ -1,460 +1,71 @@
-from __future__ import annotations
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
 
-import os
-import subprocess
-import sys
-import ctypes
-import tkinter as tk
-from tkinter import ttk
+"""Qt palette and shared controls, following the OS color scheme."""
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPalette
 
 
-def detect_os_theme() -> str:
-    """OSの現在のカラーテーマを検出し 'dark' または 'light' を返す。"""
-    if sys.platform == "win32":
-        try:
-            import winreg
-
-            key_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
-                val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
-                return "light" if int(val) == 1 else "dark"
-        except Exception:
-            return "dark"
-    elif sys.platform == "darwin":
-        try:
-            proc = subprocess.run(
-                ["defaults", "read", "-g", "AppleInterfaceStyle"],
-                capture_output=True,
-                text=True,
-                timeout=1.5,
-            )
-            if proc.returncode == 0 and "dark" in proc.stdout.strip().lower():
-                return "dark"
-            return "light"
-        except Exception:
-            return "dark"
+def apply_theme(app):
+    dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+    if dark:
+        bg, card, fg, muted, border, accent, hover = (
+            "#151920", "#202632", "#edf2fb", "#a7b4c9", "#384354", "#375ec5", "#303c51")
     else:
-        env_theme = (
-            os.environ.get("GTK_THEME", "")
-            + " "
-            + os.environ.get("XDG_CURRENT_DESKTOP", "")
-        ).lower()
-        if "light" in env_theme and "dark" not in env_theme:
-            return "light"
-        try:
-            proc = subprocess.run(
-                ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
-                capture_output=True,
-                text=True,
-                timeout=1.5,
-            )
-            if proc.returncode == 0 and "light" in proc.stdout.lower():
-                return "light"
-        except Exception:
-            pass
-        return "dark"
-
-
-def get_theme_palette(mode: str) -> dict[str, str]:
-    """指定されたテーマモード ('dark' / 'light') の配色辞書を返す。"""
-    if mode == "light":
-        return {
-            "mode": "light",
-            "bg_app": "#f3f5f8",
-            "bg_card": "#ffffff",
-            "bg_input": "#f8fafc",
-            "bg_hover": "#e8edf5",
-            "bg_btn": "#eef2f6",
-            "bg_btn_active": "#dfe6ee",
-            "bg_selected": "#d8e7ff",
-            "bg_disabled": "#93c5fd",
-            "border": "#d0d7de",
-            "fg_main": "#1f2328",
-            "fg_heading": "#0f172a",
-            "fg_sub": "#57606a",
-            "fg_disabled": "#9ca3af",
-            "accent": "#2563eb",
-            "accent_hover": "#3b82f6",
-            "accent_active": "#1d4ed8",
-            "canvas_bg": "#eef1f5",
-        }
-    return {
-        "mode": "dark",
-        "bg_app": "#121417",
-        "bg_card": "#1a1d22",
-        "bg_input": "#111317",
-        "bg_hover": "#262b34",
-        "bg_btn": "#252a32",
-        "bg_btn_active": "#303642",
-        "bg_selected": "#264373",
-        "bg_disabled": "#2b3a55",
-        "border": "#2b303a",
-        "fg_main": "#e6edf3",
-        "fg_heading": "#f0f6fc",
-        "fg_sub": "#9aa4b2",
-        "fg_disabled": "#656d76",
-        "accent": "#4f8cff",
-        "accent_hover": "#699eff",
-        "accent_active": "#3b76e8",
-        "canvas_bg": "#111317",
-    }
-
-
-def apply_native_window_theme(root: tk.Misc, mode: str) -> None:
-    """Ask Windows to render the native title bar in the active theme."""
-    if sys.platform != "win32":
-        return
-    try:
-        root.after(100, _set_native_window_theme, root, mode)
-    except tk.TclError:
-        pass
-
-
-def _set_native_window_theme(root: tk.Misc, mode: str) -> None:
-    """Set DWM's dark-title-bar attribute on Tk's outer Windows window."""
-    try:
-        if not root.winfo_exists():
-            return
-        user32 = ctypes.windll.user32
-        user32.GetParent.argtypes = [ctypes.c_void_p]
-        user32.GetParent.restype = ctypes.c_void_p
-        hwnd = user32.GetParent(ctypes.c_void_p(root.winfo_id()))
-        hwnd = hwnd or ctypes.c_void_p(root.winfo_id())
-        dark = ctypes.c_int(1 if mode == "dark" else 0)
-        dwmapi = ctypes.windll.dwmapi
-        dwmapi.DwmSetWindowAttribute.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_uint,
-            ctypes.c_void_p,
-            ctypes.c_uint,
-        ]
-        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
-        # Attribute 20 is supported on current Windows; 19 covers older builds.
-        for attribute in (20, 19):
-            result = dwmapi.DwmSetWindowAttribute(
-                hwnd,
-                attribute,
-                ctypes.byref(dark),
-                ctypes.sizeof(dark),
-            )
-            if result == 0:
-                break
-    except (AttributeError, OSError, tk.TclError):
-        pass
-
-
-def apply_ttk_theme(root: tk.Tk, mode: str) -> dict[str, str]:
-    """ルートウィンドウと ttk スタイルにテーマを適用し、パレット辞書を返す。"""
-    pal = get_theme_palette(mode)
-    root.configure(bg=pal["bg_app"])
-    apply_native_window_theme(root, mode)
-
-    style = ttk.Style(root)
-    try:
-        style.theme_use("clam")
-    except tk.TclError:
-        pass
-
-    style.configure(
-        ".",
-        background=pal["bg_card"],
-        foreground=pal["fg_main"],
-        font=("Yu Gothic UI", 9),
-    )
-    style.configure("TFrame", background=pal["bg_card"])
-    style.configure("TopBar.TFrame", background=pal["bg_app"])
-    style.configure("TLabel", background=pal["bg_card"], foreground=pal["fg_main"])
-    style.configure(
-        "TopBar.TLabel",
-        background=pal["bg_app"],
-        foreground=pal["fg_sub"],
-        font=("Yu Gothic UI", 9),
-    )
-    style.configure(
-        "Muted.TLabel",
-        background=pal["bg_card"],
-        foreground=pal["fg_sub"],
-        font=("Yu Gothic UI", 8),
-    )
-
-    style.configure(
-        "TLabelframe",
-        background=pal["bg_card"],
-        foreground=pal["fg_main"],
-        bordercolor=pal["border"],
-        lightcolor=pal["border"],
-        darkcolor=pal["border"],
-        relief="solid",
-        borderwidth=1,
-    )
-    style.configure(
-        "TLabelframe.Label",
-        background=pal["bg_card"],
-        foreground=pal["fg_heading"],
-        font=("Yu Gothic UI", 10, "bold"),
-    )
-
-    style.configure(
-        "TButton",
-        background=pal["bg_btn"],
-        foreground=pal["fg_main"],
-        bordercolor=pal["border"],
-        lightcolor=pal["bg_btn_active"],
-        darkcolor=pal["bg_btn"],
-        padding=(10, 5),
-        relief="flat",
-    )
-    style.map(
-        "TButton",
-        background=[
-            ("active", pal["bg_btn_active"]),
-            ("disabled", pal["bg_card"]),
-        ],
-        foreground=[("disabled", pal["fg_disabled"])],
-    )
-
-    style.configure(
-        "Accent.TButton",
-        background=pal["accent"],
-        foreground="#ffffff",
-        bordercolor=pal["accent"],
-        lightcolor=pal["accent_hover"],
-        darkcolor=pal["accent_active"],
-        padding=(12, 5),
-        relief="flat",
-        font=("Yu Gothic UI", 9, "bold"),
-    )
-    style.map(
-        "Accent.TButton",
-        background=[
-            ("active", pal["accent_hover"]),
-            ("pressed", pal["accent_active"]),
-            ("disabled", pal["bg_disabled"]),
-        ],
-        foreground=[("disabled", "#ffffff")],
-    )
-
-    style.configure(
-        "TEntry",
-        fieldbackground=pal["bg_input"],
-        foreground=pal["fg_main"],
-        insertcolor=pal["fg_main"],
-        bordercolor=pal["border"],
-        lightcolor=pal["border"],
-        darkcolor=pal["border"],
-        padding=(6, 4),
-    )
-    style.map("TEntry", bordercolor=[("focus", pal["accent"])])
-
-    style.configure(
-        "TSpinbox",
-        background=pal["bg_btn"],
-        foreground=pal["fg_main"],
-        fieldbackground=pal["bg_input"],
-        bordercolor=pal["border"],
-        arrowcolor=pal["fg_main"],
-        insertcolor=pal["fg_main"],
-        lightcolor=pal["border"],
-        darkcolor=pal["bg_btn"],
-        padding=(4, 3),
-    )
-    style.map(
-        "TSpinbox",
-        fieldbackground=[("disabled", pal["bg_card"])],
-        foreground=[("disabled", pal["fg_disabled"])],
-        arrowcolor=[("disabled", pal["fg_disabled"]), ("pressed", pal["accent"])],
-        bordercolor=[("focus", pal["accent"])],
-    )
-
-    style.configure(
-        "TScale",
-        background=pal["bg_card"],
-        troughcolor=pal["bg_input"],
-        bordercolor=pal["border"],
-        lightcolor=pal["bg_card"],
-        darkcolor=pal["bg_btn"],
-    )
-    style.map("TScale", background=[("disabled", pal["bg_card"])])
-    style.configure(
-        "TagRatio.Horizontal.TScale",
-        background=pal["bg_card"],
-        troughcolor=pal["bg_hover"],
-        bordercolor=pal["accent"],
-        lightcolor=pal["accent_hover"],
-        darkcolor=pal["accent_active"],
-        sliderthickness=18,
-    )
-    style.map(
-        "TagRatio.Horizontal.TScale",
-        background=[("active", pal["accent_hover"]), ("disabled", pal["bg_card"])],
-    )
-
-    style.configure(
-        "TCombobox",
-        fieldbackground=pal["bg_input"],
-        foreground=pal["fg_main"],
-        selectbackground=pal["accent"],
-        selectforeground="#ffffff",
-        background=pal["bg_btn"],
-        bordercolor=pal["border"],
-        arrowcolor=pal["fg_main"],
-        padding=(4, 3),
-    )
-    style.map(
-        "TCombobox",
-        fieldbackground=[
-            ("readonly", pal["bg_input"]),
-            ("disabled", pal["bg_card"]),
-        ],
-        foreground=[
-            ("readonly", pal["fg_main"]),
-            ("disabled", pal["fg_disabled"]),
-        ],
-        background=[("active", pal["bg_btn_active"]), ("readonly", pal["bg_btn"])],
-        arrowcolor=[("disabled", pal["fg_disabled"])],
-        bordercolor=[("focus", pal["accent"])],
-    )
-
-    style.configure(
-        "TopBar.TCombobox",
-        fieldbackground=pal["bg_app"],
-        foreground=pal["fg_main"],
-        selectbackground=pal["accent"],
-        selectforeground="#ffffff",
-        background=pal["bg_app"],
-        bordercolor=pal["border"],
-        arrowcolor=pal["fg_main"],
-        padding=(4, 3),
-    )
-    style.map(
-        "TopBar.TCombobox",
-        fieldbackground=[
-            ("readonly", pal["bg_app"]),
-            ("disabled", pal["bg_app"]),
-        ],
-        foreground=[("disabled", pal["fg_disabled"])],
-        background=[
-            ("active", pal["bg_hover"]),
-            ("readonly", pal["bg_app"]),
-        ],
-        arrowcolor=[("disabled", pal["fg_disabled"])],
-        bordercolor=[("focus", pal["accent"])],
-    )
-
-    style.configure(
-        "TCheckbutton",
-        background=pal["bg_card"],
-        foreground=pal["fg_main"],
-    )
-    style.map("TCheckbutton", background=[("active", pal["bg_card"])])
-
-    style.configure(
-        "TPanedwindow",
-        background=pal["bg_app"],
-        sashrelief="flat",
-        sashwidth=6,
-    )
-
-    style.configure(
-        "Treeview",
-        background=pal["bg_input"],
-        foreground=pal["fg_main"],
-        fieldbackground=pal["bg_input"],
-        bordercolor=pal["border"],
-        rowheight=24,
-    )
-    style.configure(
-        "Treeview.Heading",
-        background=pal["bg_btn"],
-        foreground=pal["fg_heading"],
-        bordercolor=pal["border"],
-        relief="flat",
-        font=("Yu Gothic UI", 9, "bold"),
-    )
-    style.map(
-        "Treeview",
-        background=[("selected", pal["bg_selected"])],
-        foreground=[
-            ("selected", pal["fg_heading"] if mode == "light" else "#ffffff")
-        ],
-    )
-    style.map(
-        "Treeview.Heading",
-        background=[("active", pal["bg_hover"])],
-        foreground=[("active", pal["fg_heading"])],
-    )
-
-    style.configure(
-        "Horizontal.TProgressbar",
-        troughcolor=pal["bg_input"],
-        background=pal["accent"],
-        bordercolor=pal["border"],
-        lightcolor=pal["accent_hover"],
-        darkcolor=pal["accent_active"],
-        thickness=8,
-    )
-
-    style.configure(
-        "Vertical.TScrollbar",
-        background=pal["bg_btn"],
-        troughcolor=pal["bg_input"],
-        bordercolor=pal["bg_input"],
-        arrowcolor=pal["fg_sub"],
-        relief="flat",
-    )
-    style.map("Vertical.TScrollbar", background=[("active", pal["bg_btn_active"])])
-
-    return pal
-
-
-class ThemeWatcher:
-    """OSテーマの変化を定期監視し、変化時にコールバックへ (mode, palette) を渡す。"""
-
-    def __init__(self, root: tk.Misc, on_change, interval_ms: int = 1500) -> None:
-        """Describe the purpose of this function."""
-        self.root = root
-        self.on_change = on_change
-        self.interval_ms = interval_ms
-        self._timer: str | None = None
-        self._last_mode: str | None = None
-
-    def start(self, initial_apply: bool = True) -> None:
-        """Describe the purpose of this function."""
-        mode = detect_os_theme()
-        self._last_mode = mode
-        if initial_apply and self.on_change is not None:
-            self.on_change(mode, get_theme_palette(mode))
-        self._schedule()
-
-    def _schedule(self) -> None:
-        """Describe the purpose of this function."""
-        self.stop()
-        try:
-            if self.root.winfo_exists():
-                self._timer = self.root.after(self.interval_ms, self._poll)
-        except tk.TclError:
-            self._timer = None
-
-    def _poll(self) -> None:
-        """Describe the purpose of this function."""
-        self._timer = None
-        try:
-            if not self.root.winfo_exists():
-                return
-            mode = detect_os_theme()
-            if mode != self._last_mode:
-                self._last_mode = mode
-                if self.on_change is not None:
-                    self.on_change(mode, get_theme_palette(mode))
-            self._schedule()
-        except tk.TclError:
-            pass
-
-    def stop(self) -> None:
-        """Describe the purpose of this function."""
-        if self._timer is not None:
-            try:
-                self.root.after_cancel(self._timer)
-            except tk.TclError:
-                pass
-            self._timer = None
+        bg, card, fg, muted, border, accent, hover = (
+            "#f0f3f8", "#ffffff", "#182439", "#53647b", "#ccd5e2", "#245ac8", "#e5edfb")
+    link = "#91bcff" if dark else accent
+    pal = QPalette()
+    for role, color in {
+        "Window": bg, "WindowText": fg, "Base": card, "AlternateBase": bg,
+        "Text": fg, "Button": card, "ButtonText": fg, "Highlight": accent,
+        "HighlightedText": "#ffffff", "Link": link,
+        "ToolTipBase": card, "ToolTipText": fg, "PlaceholderText": muted,
+        "Light": border, "Mid": border, "Dark": border,
+    }.items():
+        pal.setColor(getattr(QPalette.ColorRole, role), QColor(color))
+    for role in (QPalette.ButtonText, QPalette.WindowText, QPalette.Text):
+        pal.setColor(QPalette.Disabled, role, QColor(muted))
+    app.setPalette(pal)
+    app.setStyleSheet(f"""
+        QWidget {{ font-size: 13px; }}
+        QMenuBar, QMenu {{ background: {card}; }}
+        QMenuBar::item, QMenu::item {{ padding: 6px 12px; }}
+        QMenu::item:selected, QMenuBar::item:selected {{ background: {hover}; }}
+        QGroupBox {{ background: {card}; border: 1px solid {border}; border-radius: 9px;
+                     padding: 30px 9px 9px; font-weight: 600; }}
+        QGroupBox::title {{ subcontrol-origin: padding; left: 12px; top: 8px; }}
+        QLineEdit, QComboBox, QAbstractSpinBox, QPushButton, QTextEdit, QPlainTextEdit {{
+            background: {card}; border: 1px solid {border}; border-radius: 5px; padding: 5px 8px;
+        }}
+        QPushButton:hover, QComboBox:hover {{ background: {hover}; }}
+        QPushButton[primary="true"], QPushButton:checked {{
+            color: white; background: {accent}; border-color: {accent}; font-weight: 600;
+        }}
+        QPushButton:disabled {{ background: {bg}; color: {muted}; border-color: {border}; }}
+        QPushButton#logButton, QPushButton#stopButton {{
+            padding: 3px 7px; font-size: 12px; border-radius: 4px;
+        }}
+        QPushButton#logButton:!checked {{ color: {link}; border-color: {link}; }}
+        QPushButton#logDisclosure {{
+            background: transparent; color: {muted}; border: none;
+            padding: 1px 8px; font-size: 11px; font-weight: 400;
+        }}
+        QPushButton#logDisclosure:checked {{ color: {link}; }}
+        QPushButton#logDisclosure:hover, QPushButton#logDisclosure:focus {{
+            background: {hover}; color: {link};
+        }}
+        QPushButton#stopButton:enabled {{
+            background: #bd3040; color: white; border-color: #bd3040; font-weight: 600;
+        }}
+        QPushButton#stopButton:hover:enabled {{ background: #a22032; }}
+        QListView, QTreeView {{ border: none; border-radius: 6px; background: {bg}; }}
+        QListView::item, QTreeView::item {{ padding: 4px; border-radius: 5px; }}
+        QListView::item:hover, QTreeView::item:hover {{ background: {hover}; }}
+        QListView::item:selected, QTreeView::item:selected {{ background: {accent}; color: white; }}
+        QLabel[muted="true"] {{ color: {muted}; }}
+        QLabel[heading="true"] {{ font-weight: 600; font-size: 17px; }}
+        QSplitter::handle {{ background: {bg}; }}
+        QProgressBar {{ border: none; background: {border}; border-radius: 3px; }}
+        QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
+    """)
