@@ -599,6 +599,27 @@ class QtGuiTests(TestCase):
             self.assertEqual(run.call_args.args[-1], self.settings.tag_model)
             self.assertFalse(run.call_args.args[2])
 
+    def test_progress_moves_without_changing_reported_value(self):
+        for pane in self.win.panels:
+            with patch.object(pane.tasks, "run") as task:
+                pane.run(lambda: None, lambda result: None, "Working")
+            bar = pane.progress
+            for value in (0, 45):
+                bar.setValue(value)
+                bar.sweep.setCurrentTime(400)
+                first = bar.grab().toImage()
+                bar.sweep.setCurrentTime(800)
+                self.assertNotEqual(first, bar.grab().toImage())
+                self.assertEqual(bar.value(), value)
+            _, finish, fail = task.call_args.args
+            if pane is self.win.classifier:
+                finish(None)
+                self.assertEqual(bar.value(), 100)
+            else:
+                fail("Failed")
+                self.assertEqual(bar.value(), 0)
+            self.assertEqual(bar.sweep.state(), bar.sweep.State.Stopped)
+
     def test_mode_help_tracks_selection_and_limit(self):
         from similarity_cards import MODES
         picker = self.win.picker

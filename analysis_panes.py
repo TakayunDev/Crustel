@@ -10,8 +10,8 @@ from threading import Event
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QSize, Signal, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QSize, QVariantAnimation, Signal, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
@@ -104,6 +104,49 @@ class CaptionButton(QPushButton):
                 painter.drawRect(-5, -5, 10, 10)
 
 
+class TaskProgressBar(QProgressBar):
+    """Show ongoing activity independently of progress reported by the worker."""
+
+    def __init__(self):
+        super().__init__()
+        self.setTextVisible(False)
+        self.setFixedHeight(5)
+        self.sweep = QVariantAnimation(self)
+        self.sweep.setStartValue(0.0)
+        self.sweep.setEndValue(1.0)
+        self.sweep.setDuration(1600)
+        self.sweep.setLoopCount(-1)
+        self.sweep.valueChanged.connect(lambda _: self.update())
+
+    def set_running(self, running):
+        if running:
+            self.sweep.start()
+        else:
+            self.sweep.stop()
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.sweep.state() == QVariantAnimation.State.Stopped:
+            return
+        width = self.width() * 0.35
+        x = (self.width() + width) * self.sweep.currentValue() - width
+        glow = QLinearGradient(x, 0, x + width, 0)
+        color = self.palette().highlight().color()
+        color.setAlpha(0)
+        glow.setColorAt(0, color)
+        glow.setColorAt(1, color)
+        color.setAlpha(160)
+        glow.setColorAt(0.3, color)
+        glow.setColorAt(0.7, color)
+        glow.setColorAt(0.5, QColor(255, 255, 255, 190))
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(glow)
+            painter.drawRoundedRect(self.rect(), 2.5, 2.5)
+
+
 class WorkerPane(QGroupBox):
     toggle_window = Signal()
     line = Signal(str, int)
@@ -135,9 +178,7 @@ class WorkerPane(QGroupBox):
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.log_btn = LogButton(compact=True)
         self.log_btn.toggled.connect(self.log.setVisible)
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(5)
+        self.progress = TaskProgressBar()
         self.line.connect(self.on_line, Qt.QueuedConnection)
 
     def showEvent(self, event):
@@ -295,11 +336,13 @@ class WorkerPane(QGroupBox):
         self.run_btn.setEnabled(False)
         self.log.clear()
         self.progress.setValue(0)
+        self.progress.set_running(True)
         self.status.setText(message)
         self.state_changed.emit()
 
         def finish(result):
             self.run_btn.setEnabled(True)
+            self.progress.set_running(False)
             self.progress.setValue(100)
             done(result)
             self.state_changed.emit()
@@ -308,6 +351,7 @@ class WorkerPane(QGroupBox):
 
     def failed(self, error):
         self.result_key = "common.error"
+        self.progress.set_running(False)
         self.run_btn.setEnabled(True)
         self.progress.setValue(0)
         self.status.setText(t("common.error"))
