@@ -1,4 +1,6 @@
 {
+  "viewer.tag_keyword": "キーワードでタグを検索",
+  "viewer.tag_search": "タグ検索",
   "menu.tutorial": "チュートリアル",
   "tutorial.next": "次へ",
   "tutorial.close": "閉じる",

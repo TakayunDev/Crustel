@@ -27,6 +27,7 @@ class ImageTagTests(TestCase):
         from ui_panes import ViewerPane
 
         pane = Mock()
+        pane._search_tags = ViewerPane._search_tags.__get__(pane)
         path = Path("image.png").absolute()
         pane.all_image_files = pane.image_files = [path]
         pane.current_idx = 0

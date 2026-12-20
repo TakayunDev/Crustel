@@ -1,4 +1,6 @@
 {
+  "viewer.tag_keyword": "Tag-Stichwort eingeben",
+  "viewer.tag_search": "Tags suchen",
   "menu.tutorial": "Anleitung",
   "tutorial.next": "Weiter",
   "tutorial.close": "Schließen",

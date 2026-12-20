@@ -127,6 +127,19 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: view.photo.status is None)
         self.assertTrue(view.photo.scene().items())
 
+    def test_tag_keyword_search(self):
+        view = self.viewer
+        view.tag_input.setText("OO")
+        QTest.keyClick(view.tag_input, Qt.Key_Return)
+        self.assertEqual(view._result_tags, ("moon",))
+        self.assertEqual(view.image_files, self.files[::2])
+        view.tag_input.setText("missing")
+        view.tag_button.click()
+        self.assertTrue(view.tag_feedback.text())
+        view.tag_input.setText("sky")
+        view.tag_button.click()
+        self.assertEqual(view.image_files, self.files[:2])
+
     def test_viewer_tags_history_metadata_and_single_image(self):
         view = self.viewer
         self.wait_for(lambda: len(view.grid.images.icons) == 3)

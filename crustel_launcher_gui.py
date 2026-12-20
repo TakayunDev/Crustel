@@ -234,14 +234,12 @@ class SingleWindowLauncher(QMainWindow):
     def reload_tags(self):
         self.tag_generation += 1
         generation = self.tag_generation
-        self.viewer._tag_index = {}
-        self.viewer.refresh_tags()
+        self.viewer.set_tag_index({})
         db = Path(self.settings.db_path())
 
         def loaded(index):
             if generation == self.tag_generation:
-                self.viewer._tag_index = index
-                self.viewer.refresh_tags()
+                self.viewer.set_tag_index(index)
 
         def failed(exc):
             if generation == self.tag_generation:

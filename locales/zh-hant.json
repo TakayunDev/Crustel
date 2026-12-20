@@ -1,4 +1,6 @@
 {
+  "viewer.tag_keyword": "輸入標籤關鍵字",
+  "viewer.tag_search": "搜尋標籤",
   "menu.tutorial": "教學",
   "tutorial.next": "下一步",
   "tutorial.close": "關閉",

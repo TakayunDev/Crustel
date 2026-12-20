@@ -6,10 +6,10 @@ from functools import partial
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QStringListModel, Qt, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QGroupBox, QMenu, QSizePolicy,
+    QApplication, QComboBox, QCompleter, QGroupBox, QLineEdit, QMenu, QSizePolicy,
     QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -52,6 +52,18 @@ class ViewerPane(QGroupBox):
         self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo.activated.connect(self._on_folder_filter_changed)
         self.toggle = button("", self.switch_mode)
+        self.tag_input = QLineEdit()
+        self.tag_input.setClearButtonEnabled(True)
+        self.tag_names = QStringListModel(self)
+        self.tag_candidates = QCompleter(self.tag_names, self)
+        self.tag_candidates.setCaseSensitivity(Qt.CaseInsensitive)
+        self.tag_candidates.setFilterMode(Qt.MatchContains)
+        self.tag_input.setCompleter(self.tag_candidates)
+        self.tag_candidates.activated[str].connect(self.search_tag)
+        self.tag_input.returnPressed.connect(self.search_tag)
+        self.tag_button = button("", lambda: self.search_tag())
+        self.tag_feedback = label(muted=True)
+        self.tag_input.textChanged.connect(self.tag_feedback.clear)
         self.crumb = label(heading=True)
         self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta_btn = button("", self.update_details)
@@ -96,6 +108,7 @@ class ViewerPane(QGroupBox):
         self.find_btn = button("", self.find)
         layout = QVBoxLayout(self)
         layout.addWidget(row(self.back_btn, self.next_btn, self.folders_btn, self.combo, self.toggle))
+        layout.addWidget(row(self.tag_input, self.tag_button, self.tag_feedback))
         layout.addWidget(self.crumb)
         layout.addWidget(self.details)
         layout.addWidget(self.stack, 1)
@@ -129,6 +142,9 @@ class ViewerPane(QGroupBox):
         self.next_btn.setToolTip(t("common.forward"))
         self.folders_btn.setText(t("viewer.bc_folders"))
         self.meta_btn.setText(t("viewer.metadata"))
+        self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
+        self.tag_button.setText(t("viewer.tag_search"))
+        self.tag_feedback.clear()
         self.tag_label.setText(t("viewer.tags") + "\n" + t("viewer.tag_and"))
         self.find_btn.setText(t("viewer.to_similar"))
         self.combo.clear()
@@ -289,6 +305,34 @@ class ViewerPane(QGroupBox):
         elif number >= 0:
             image_menu(self, pos, self.image_files[number], self.similar.emit)
 
+    def set_tag_index(self, index):
+        self._tag_index = index
+        names = {name for scores in index.values() for name in scores}
+        self.tag_names.setStringList(sorted(names, key=str.casefold))
+        self.tag_feedback.clear()
+        self.refresh_tags()
+
+    def search_tag(self, keyword=None):
+        query = (keyword or self.tag_input.text()).strip()
+        if not query:
+            return
+        self.tag_candidates.setCompletionPrefix(query)
+        model = self.tag_candidates.completionModel()
+        names = [model.index(i, 0).data() for i in range(model.rowCount())]
+        tag = next((name for name in names if name.casefold() == query.casefold()), None)
+        if not tag and len(names) > 1:
+            self.tag_candidates.complete()
+            return
+        if not names:
+            self.tag_feedback.setText(t("common.no_result"))
+            return
+        tag = tag or names[0]
+        self.tag_input.setText(tag)
+        if self.mode == "grid" and self._result_tags == (tag,):
+            self.tag_feedback.clear()
+            return
+        self._search_tags((tag,))
+
     def _open_tag(self, position: int, *, combine: bool = False):
         if not self._tag_index or position >= len(self._visible_tags):
             return
@@ -301,7 +345,11 @@ class ViewerPane(QGroupBox):
             tags = tuple(name for name in active if name != tag)
         else:
             tags = (*active, tag)
+        self._search_tags(tags, combine)
+
+    def _search_tags(self, tags, combine=False):
         matches = matching_images(self._tag_index, tags, self.all_image_files or self.image_files)
+        self.tag_feedback.setText("" if matches else t("common.no_result"))
         if matches:
             selected = 0
             if combine:

@@ -1,4 +1,6 @@
 {
+  "viewer.tag_keyword": "Mot-clé du tag",
+  "viewer.tag_search": "Rechercher un tag",
   "menu.tutorial": "Tutoriel",
   "tutorial.next": "Suivant",
   "tutorial.close": "Fermer",
