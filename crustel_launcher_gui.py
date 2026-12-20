@@ -12,8 +12,10 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--worker"]:
     run_worker(sys.argv[2:])
     raise SystemExit(0)
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCursor, QIcon
+from dataclasses import replace
+
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter,
@@ -21,12 +23,14 @@ from PySide6.QtWidgets import (
 )
 
 from analysis_panes import ClassifierPane, PickerPane
+from discoveries import level
+from trophy_room import TrophyRoom
 from app_logic import stop_child_processes
-from config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS
+from config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
 from i18n_manager import set_language, t
 from image_tags import load_image_tags
 from qt_support import Tasks, button, label, row
-from theme_manager import apply_theme
+from theme_manager import apply_theme, theme_icon
 from tutorial import Tutorial
 from ui_panes import ViewerPane
 
@@ -87,7 +91,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(t("settings.title"))
         self.setMinimumWidth(620)
-        self.lang = settings.lang
+        self.settings = settings
         form = QFormLayout(self)
         form.setContentsMargins(20, 20, 20, 20)
         form.setVerticalSpacing(12)
@@ -114,27 +118,27 @@ class SettingsDialog(QDialog):
             entry.setText(path)
 
     def values(self):
-        return LauncherSettings(self.images.text(), self.cache.text(), self.db.text(),
-                                self.lang, self.model.currentText()).normalized()
+        return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
+                       db_name=self.db.text(), tag_model=self.model.currentText()).normalized()
 
 
 class SingleWindowLauncher(QMainWindow):
     def __init__(self, settings=None, first_run=True):
         super().__init__()
         self.settings = settings or load_settings()
+        self.apply_current_theme()
         set_language(self.settings.lang)
         self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
         self.tasks = Tasks(self)
         self.tag_generation = 0
-        self.viewer = ViewerPane(self.tasks)
         self.classifier = ClassifierPane(self.tasks)
-        self.picker = PickerPane(self.tasks, self.classifier)
+        self.viewer = ViewerPane(self.tasks, self.classifier)
+        self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.viewer.similar.connect(self.picker.search)
         self.picker.openResults.connect(
             lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
-        self.classifier.selected.connect(
-            lambda paths: self.viewer.show_search_results([("", path) for path in paths]))
+        self.classifier.selected.connect(self.viewer.show_category)
         self.classifier.classified.connect(self.reload_tags)
         self.create_menus()
         self.lang = QComboBox()
@@ -144,22 +148,26 @@ class SingleWindowLauncher(QMainWindow):
         self.lang.activated.connect(self.change_language)
         self.info = label(muted=True)
         self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.room_btn = button("", self.show_room)
+        self.viewer.explored.connect(self.refresh_level)
         self.reload_btn = button("", self.reload)
         central = QWidget()
         self.setCentralWidget(central)
         box = QVBoxLayout(central)
-        box.addWidget(row(label("Crustel", heading=True), self.info, self.reload_btn, self.lang))
-        horizontal = QSplitter()
-        vertical = QSplitter(Qt.Vertical)
+        box.addWidget(row(label("Crustel", heading=True), self.info, self.room_btn, self.reload_btn, self.lang))
+        self.horizontal = horizontal = QSplitter()
+        self.sidebar = vertical = QSplitter(Qt.Vertical)
         for splitter in (horizontal, vertical):
             splitter.setChildrenCollapsible(False)
             splitter.setHandleWidth(8)
         horizontal.addWidget(self.viewer)
         horizontal.addWidget(vertical)
-        vertical.addWidget(self.picker)
-        vertical.addWidget(self.classifier)
+        self.panels = (self.picker, self.classifier)
+        for pane in self.panels:
+            vertical.addWidget(pane)
+            pane.toggle_window.connect(lambda pane=pane: self.toggle_panel(pane))
         horizontal.setSizes([860, 455])
-        vertical.setSizes([430, 320])
+        vertical.setSizes([500, 250])
         box.addWidget(horizontal, 1)
         self.refresh_language()
         self.reload()
@@ -170,8 +178,83 @@ class SingleWindowLauncher(QMainWindow):
         if first_run:
             QTimer.singleShot(0, self.tutorial.show_first_run)
 
+    def toggle_panel(self, pane):
+        if pane.isWindow():
+            pane.setWindowState(Qt.WindowNoState)
+            self.sidebar.insertWidget(self.panels.index(pane), pane)
+            pane.show()
+            if self.sidebar.isHidden():
+                self.sidebar.show()
+                self.horizontal.setSizes(self.column_sizes)
+            if self.sidebar.count() == 2:
+                self.sidebar.setSizes(self.panel_sizes)
+        else:
+            if self.sidebar.count() == 2:
+                self.panel_sizes = self.sidebar.sizes()
+            else:
+                self.column_sizes = self.horizontal.sizes()
+            main = self.frameGeometry()
+            bounds = pane.screen().availableGeometry()
+            width = max(480, pane.width())
+            height = max(400, self.panel_sizes[self.panels.index(pane)])
+            pane.setParent(None, Qt.Window | Qt.FramelessWindowHint)
+            pane.setWindowIcon(self.windowIcon())
+            if not self.sidebar.count():
+                self.sidebar.hide()
+            pane.resize(min(width, bounds.width() - 16), min(height, bounds.height() - 48))
+            gap = 12
+            right_limit = bounds.right() + 1 - pane.width()
+            bottom_limit = bounds.bottom() + 1 - pane.height()
+            x = min(main.right() + 1 + gap, right_limit)
+            y = max(bounds.top(), min(main.top(), bottom_limit))
+            other = self.classifier if pane is self.picker else self.picker
+            if other.isWindow() and not other.isMinimized():
+                frame = other.frameGeometry()
+                if frame.intersects(pane.rect().translated(x, y)):
+                    below = frame.bottom() + 1 + gap
+                    above = frame.top() - gap - pane.height()
+                    if below <= bottom_limit:
+                        y = below
+                    elif above >= bounds.top():
+                        y = above
+                    elif frame.right() + 1 + gap <= right_limit:
+                        x = frame.right() + 1 + gap
+                    elif frame.left() - gap - pane.width() >= bounds.left():
+                        x = frame.left() - gap - pane.width()
+                    else:
+                        # Keep both title bars reachable on small screens.
+                        y = bottom_limit if frame.top() < bounds.center().y() else bounds.top()
+            pane.move(max(bounds.left(), x), max(bounds.top(), y))
+            pane.show()
+        pane.update_window_button()
+
     def create_menus(self):
         self.file_menu = self.menuBar().addMenu("")
+        self.theme_menu = self.menuBar().addMenu("")
+        self.theme_groups = {}
+        self.preview_menu = None
+        self.preview_active = False
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.timeout.connect(self.preview_theme)
+        for field in ("theme", "light_theme", "dark_theme"):
+            if field == "light_theme":
+                self.theme_menu.addSeparator()
+            menu = self.theme_menu if field == "theme" else self.theme_menu.addMenu("")
+            menu.installEventFilter(self)
+            if menu != self.theme_menu:
+                menu.menuAction().hovered.connect(self.cancel_theme_preview)
+            group = QActionGroup(menu)
+            self.theme_groups[field] = group
+            for theme in THEMES:
+                icon = field.split("_")[0] if field != "theme" and theme == "system" else theme
+                action = menu.addAction(theme_icon(icon), "")
+                action.setData(theme)
+                action.setCheckable(True)
+                group.addAction(action)
+                action.setChecked(theme == getattr(self.settings, field))
+            group.hovered.connect(lambda action, key=field: self.queue_theme_preview(key, action))
+            group.triggered.connect(lambda action, key=field: self.change_theme(key, action))
         self.help_menu = self.menuBar().addMenu("")
         self.actions_by_key = {}
         for menu, key, callback, shortcut in (
@@ -187,6 +270,64 @@ class SingleWindowLauncher(QMainWindow):
                 action.setShortcut(shortcut)
             self.actions_by_key[key] = action
 
+    def eventFilter(self, obj, event):
+        if obj is self.preview_menu and event.type() in (QEvent.Leave, QEvent.Hide):
+            self.cancel_theme_preview()
+        return super().eventFilter(obj, event)
+
+    def queue_theme_preview(self, field, action):
+        self.preview_menu = self.theme_groups[field].parent()
+        self.preview_field = field
+        self.preview_action = action
+        self.preview_timer.start(100)
+
+    def preview_theme(self):
+        menu = self.preview_menu
+        if not menu or not menu.isVisible() or menu.activeAction() != self.preview_action:
+            self.cancel_theme_preview()
+            return
+        self.preview_active = True
+        theme = self.preview_action.data()
+        if theme == "system" and self.preview_field != "theme":
+            theme = "dark" if self.preview_field == "dark_theme" else "light"
+        self.apply_current_theme(override=theme)
+
+    def cancel_theme_preview(self):
+        self.preview_timer.stop()
+        self.preview_menu = None
+        if self.preview_active:
+            self.preview_active = False
+            self.apply_current_theme()
+
+    def apply_current_theme(self, scheme=None, *, override=None):
+        app = QApplication.instance()
+        theme = override or self.settings.theme
+        if theme == "system":
+            if scheme is None:
+                scheme = app.styleHints().colorScheme()
+            dark = scheme == Qt.ColorScheme.Dark
+            theme = self.settings.dark_theme if dark else self.settings.light_theme
+            if theme == "system":
+                theme = "dark" if dark else "light"
+        apply_theme(app, theme)
+
+    def change_theme(self, field, action):
+        self.cancel_theme_preview()
+        setattr(self.settings, field, action.data())
+        self.apply_current_theme()
+        save_settings(self.settings)
+        self.refresh_theme_labels()
+
+    def refresh_theme_labels(self):
+        for field, group in self.theme_groups.items():
+            for action in group.actions():
+                key = action.data()
+                if field != "theme" and key == "system":
+                    key = "default"
+                action.setText(t("theme." + key))
+            if field != "theme":
+                group.parent().setTitle(f"{t('menu.' + field)}  ·  {group.checkedAction().text()}")
+
     def change_language(self, index):
         self.settings.lang = set_language(self.lang.itemData(index))
         save_settings(self.settings)
@@ -195,13 +336,29 @@ class SingleWindowLauncher(QMainWindow):
     def refresh_language(self):
         self.setWindowTitle(t("app.title"))
         self.file_menu.setTitle(t("menu.file"))
+        self.theme_menu.setTitle(t("menu.theme"))
+        self.refresh_theme_labels()
         self.help_menu.setTitle(t("menu.help"))
         for key, action in self.actions_by_key.items():
             action.setText(t(key))
         self.reload_btn.setText(t("common.reload"))
+        self.refresh_level()
         self.update_info()
         for pane in (self.viewer, self.picker, self.classifier, self.tutorial):
             pane.refresh_language()
+        for pane in self.panels:
+            pane.update_window_button()
+
+    def refresh_level(self):
+        library = self.viewer.collection
+        book = library.state.get("hunt", {}) if library else {}
+        self.room_btn.setText(f"Lv.{level(book)}  {t('hunt.room')}")
+        self.room_btn.setToolTip(t("hunt.hint"))
+
+    def show_room(self):
+        room = TrophyRoom(self)
+        room.exec()
+        room.deleteLater()
 
     def update_info(self):
         summary = t("top.summary", img_dir=self.settings.img_dir,
@@ -225,23 +382,22 @@ class SingleWindowLauncher(QMainWindow):
     def reload(self):
         self.update_info()
         self.classifier.settings = self.picker.settings = self.settings
-        self.picker.show_results([])
+        self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
+        self.refresh_level()
+        self.picker.reset_searches()
         self.picker.grid.images.icons.clear()
-        self.viewer.reload(self.settings.img_dir)
-        self.classifier.refresh_tree()
+        self.classifier.refresh_categories()
         self.reload_tags()
 
     def reload_tags(self):
         self.tag_generation += 1
         generation = self.tag_generation
-        self.viewer._tag_index = {}
-        self.viewer.refresh_tags()
+        self.viewer.set_tag_index({})
         db = Path(self.settings.db_path())
 
         def loaded(index):
             if generation == self.tag_generation:
-                self.viewer._tag_index = index
-                self.viewer.refresh_tags()
+                self.viewer.set_tag_index(index)
 
         def failed(exc):
             if generation == self.tag_generation:
@@ -288,6 +444,9 @@ class SingleWindowLauncher(QMainWindow):
             super().mousePressEvent(event)
 
     def closeEvent(self, event):
+        for pane in self.panels:
+            if pane.isWindow():
+                self.toggle_panel(pane)
         self.tasks.stop()
         stop_child_processes()
         super().closeEvent(event)
@@ -297,7 +456,6 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Crustel")
     app.setStyle("Fusion")
-    apply_theme(app)
     if sys.argv[1:] == ["--check-qt"]:
         import PySide6
         import shiboken6
@@ -308,8 +466,8 @@ def main():
             print(json.dumps({"PySide6": PySide6.__file__, "shiboken6": shiboken6.__file__,
                               "Qt": qVersion(), "platform": app.platformName()}))
         return 0
-    app.styleHints().colorSchemeChanged.connect(lambda scheme: apply_theme(app))
     window = SingleWindowLauncher()
+    app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)
     window.show()
     return app.exec()
 

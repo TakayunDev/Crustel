@@ -5,29 +5,55 @@
 from functools import partial
 from html import escape
 from pathlib import Path
+import re
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QPersistentModelIndex, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QGroupBox, QMenu, QSizePolicy,
+    QApplication, QComboBox, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
     QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 import image_actions
+from image_actions.vrchat import open_world
+from memory_collection import Card, Collection, scan_library
+from collection_cards import CardDelegate, CollectionNotice, LevelToast
+from discoveries import combo, discover, level
 from app_logic import scan_images_and_groups
 from i18n_manager import t
 from image_grid import ImageGrid, Photo, decode
 from image_metadata import read_image_metadata
-from image_tags import DISPLAY_LIMIT, matching_images
+from image_tags import matching_images
 from qt_support import button, image_menu, invoke, label, row
+
+
+VRCHAT_CAPTURE = re.compile(
+    r"VRChat_(\d{4}-\d{2}-\d{2})_(\d{2}-\d{2}-\d{2}(?:\.\d{3})?)(?:_\d+x\d+)?",
+    re.IGNORECASE,
+)
+
+
+def thumbnail_caption(path, badge=""):
+    capture = VRCHAT_CAPTURE.fullmatch(path.stem)
+    if capture:
+        date, time = capture.groups()
+        return f"{badge}{date.replace('-', '/')}\n{time.replace('-', ':')}"
+    return f"{badge.strip()}\n{path.name}" if badge else path.name
+
+
+SHELVES = ("memories", "worlds", "awards", "favorites")
+CARD_MODES = ("folders", *SHELVES)
 
 
 class ViewerPane(QGroupBox):
     similar = Signal(object)
+    explored = Signal()
+    indexing = Signal(int, int)
 
-    def __init__(self, tasks):
+    def __init__(self, tasks, classifier):
         super().__init__()
         self.tasks = tasks
+        self.classifier = classifier
         self.all_image_files = []
         self.image_files = []
         self.groups = {}
@@ -52,7 +78,21 @@ class ViewerPane(QGroupBox):
         self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo.activated.connect(self._on_folder_filter_changed)
         self.toggle = button("", self.switch_mode)
+        self.tag_input = QLineEdit()
+        self.tag_input.setClearButtonEnabled(True)
+        self.tag_names = QStringListModel(self)
+        self.tag_candidates = QCompleter(self.tag_names, self)
+        self.tag_candidates.setCaseSensitivity(Qt.CaseInsensitive)
+        self.tag_candidates.setFilterMode(Qt.MatchContains)
+        self.tag_input.setCompleter(self.tag_candidates)
+        self.tag_candidates.activated[str].connect(self.search_tag)
+        self.tag_input.returnPressed.connect(self.search_tag)
+        self.tag_button = button("", lambda: self.search_tag())
+        self.tag_feedback = label(muted=True)
+        self.tag_input.textChanged.connect(self.tag_feedback.clear)
         self.crumb = label(heading=True)
+        self.crumb_count = label(muted=True)
+        self.crumb_count.setObjectName("crumbCount")
         self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta_btn = button("", self.update_details)
         self.meta_btn.setCheckable(True)
@@ -63,20 +103,62 @@ class ViewerPane(QGroupBox):
         self.metadata.setOpenLinks(False)
         self.metadata.anchorClicked.connect(self._open_link)
         self.tags = QTextBrowser()
-        self.tags.setFixedHeight(65)
+        self.tags.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tag_more = button("", self.toggle_tags)
+        self.tag_more.setObjectName("tagMore")
+        self.tag_more.setCursor(Qt.PointingHandCursor)
+        self.tag_more.hide()
+        self.tags_expanded = False
+        self.tag_width = 0
         self.tags.setOpenLinks(False)
         self.tags.anchorClicked.connect(lambda url: self._open_tag(
             int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier)))
         self.tag_label = label(muted=True)
+        self.tag_help = label("?")
+        self.tag_help.setObjectName("helpIcon")
+        self.tag_help.setFixedSize(18, 18)
+        self.tag_help.setAlignment(Qt.AlignCenter)
+        self.tag_help.setCursor(Qt.WhatsThisCursor)
+        self.category_title = label(muted=True)
+        self.category_label = label()
+        self.category_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.category_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.classifier.categories_changed.connect(self.refresh_category)
+
         self.details = QWidget()
-        block = QVBoxLayout(self.details)
-        block.setContentsMargins(0, 0, 0, 0)
-        block.addWidget(row(self.meta_btn, self.summary))
-        block.addWidget(self.metadata)
-        block.addWidget(row(self.tag_label, self.tags))
+        self.details.setObjectName("imageDetails")
+        self.details.setAttribute(Qt.WA_StyledBackground)
+        block = QGridLayout(self.details)
+        block.setContentsMargins(10, 7, 10, 7)
+        block.setHorizontalSpacing(12)
+        block.setVerticalSpacing(5)
+        block.setColumnStretch(1, 1)
+        block.addWidget(self.meta_btn, 0, 0)
+        block.addWidget(self.summary, 0, 1, 1, 2)
+        block.addWidget(self.metadata, 1, 0, 1, 3)
+        block.addWidget(self.category_title, 2, 0, Qt.AlignCenter)
+        block.addWidget(self.category_label, 2, 1, 1, 2)
+        block.addWidget(row(self.tag_label, self.tag_help), 3, 0, Qt.AlignHCenter | Qt.AlignTop)
+        block.addWidget(self.tags, 3, 1)
+        block.addWidget(self.tag_more, 3, 2, Qt.AlignTop)
+        self.tags.setObjectName("imageTags")
+        self.tags.document().setDocumentMargin(0)
         self.details.hide()
         self.stack = QStackedWidget()
-        self.grid = ImageGrid(tasks)
+        self.grid = ImageGrid(tasks, size=136, icon_height=77)
+        self.thumbnail_height = 77 + 2 * self.grid.fontMetrics().height() + 10
+        self.grid.setWordWrap(False)
+        self.collection = None
+        self.indexing.connect(self.show_index_progress)
+        self.scan_count = 0
+        self.cards = []
+        self.card_delegate = CardDelegate(self.grid)
+        self.card_delegate.favorite.connect(self.toggle_favorite)
+        self.shelves = {key: button("", partial(self.show_shelf, key)) for key in SHELVES}
+        self.world_btn = button("", self.visit_world)
+        self.world_btn.hide()
+        self.notice = CollectionNotice()
+        self.level_toast = LevelToast()
         self.photo = Photo()
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.photo)
@@ -84,6 +166,7 @@ class ViewerPane(QGroupBox):
         for area in (self.grid, self.photo, self.tags, self.metadata):
             area.viewport().installEventFilter(self)
         self.grid.chosen.connect(self.select)
+        self.grid.clicked.connect(self.explore_thumbnail)
         self.grid.doubleClicked.connect(lambda index: self.open_at(index.row()))
         self.grid.menuRequested.connect(self.context)
         self.photo.closeRequested.connect(self.switch_mode)
@@ -96,10 +179,12 @@ class ViewerPane(QGroupBox):
         self.find_btn = button("", self.find)
         layout = QVBoxLayout(self)
         layout.addWidget(row(self.back_btn, self.next_btn, self.folders_btn, self.combo, self.toggle))
-        layout.addWidget(self.crumb)
+        layout.addWidget(row(self.tag_input, self.tag_button, self.tag_feedback))
+        layout.addWidget(row(self.crumb, self.crumb_count, *self.shelves.values()))
+        layout.addWidget(self.notice)
         layout.addWidget(self.details)
         layout.addWidget(self.stack, 1)
-        layout.addWidget(row(self.status, self.prev_image, self.next_image, self.find_btn))
+        layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image, self.find_btn))
         for key, callback in [("Alt+Left", self.navigate_back), ("Alt+Right", self.navigate_forward),
                               ("Left", lambda: self.move_image(-1)), ("Right", lambda: self.move_image(1)),
                               ("Esc", self.switch_mode)]:
@@ -111,6 +196,8 @@ class ViewerPane(QGroupBox):
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind == QEvent.Resize and watched is self.tags.viewport():
+            self.layout_tags()
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
             button = event.button()
             if button in (Qt.BackButton, Qt.ForwardButton):
@@ -128,8 +215,17 @@ class ViewerPane(QGroupBox):
         self.back_btn.setToolTip(t("common.back"))
         self.next_btn.setToolTip(t("common.forward"))
         self.folders_btn.setText(t("viewer.bc_folders"))
+        for key, btn in self.shelves.items():
+            btn.setText(t("memory."+key))
+        self.world_btn.setText(t("common.open_world"))
         self.meta_btn.setText(t("viewer.metadata"))
-        self.tag_label.setText(t("viewer.tags") + "\n" + t("viewer.tag_and"))
+        self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
+        self.tag_button.setText(t("viewer.tag_search"))
+        self.tag_feedback.clear()
+        self.category_title.setText(t("viewer.category"))
+        self.tag_label.setText(t("viewer.tags"))
+        self.tag_help.setToolTip(t("viewer.tag_and"))
+        self.tag_help.setAccessibleName(t("viewer.tag_and"))
         self.find_btn.setText(t("viewer.to_similar"))
         self.combo.clear()
         self.combo.addItem(t("common.all"))
@@ -137,10 +233,15 @@ class ViewerPane(QGroupBox):
             self.combo.addItem(f"{name} ({len(files):,})", name)
         self.render()
 
-    def reload(self, root):
+    def reload(self, root, cache):
         self.scan_id += 1
         scan_id = self.scan_id
         self.root = Path(root)
+        self.collection = Collection(cache)
+        self.grid.explored = self.collection.explored
+        self.scan_count = 0
+        self.cards = []
+        self.notice.hide()
         self.history.clear()
         self.forward.clear()
         self.grid.images.icons.clear()
@@ -161,22 +262,67 @@ class ViewerPane(QGroupBox):
             self.image_files = [paths[0] for _, paths in groups] if folders else files
             self.current_idx = 0 if files else -1
             self.refresh_language()
+
+            def indexed(info):
+                if scan_id != self.scan_id:
+                    return
+                if not self.collection.populate(info, self.groups):
+                    self.notice.announce(t("memory.failed"))
+                self.refresh_collection()
+
+            def failed(error):
+                if scan_id == self.scan_id:
+                    self.collection.ready = True
+                    self.refresh_collection()
+                    self.notice.announce(t("memory.failed"))
+
+            if files:
+                def stop():
+                    return self.tasks.closed or self.scan_id != scan_id
+
+                progress = partial(self.indexing.emit, scan_id)
+                self.tasks.run(partial(scan_library, files, cache, stop, progress), indexed, failed)
             if not self.root.is_dir():
                 self.status.setText(t("common.folder_not_found", path=self.root))
 
         self.tasks.run(partial(scan_images_and_groups, self.root), loaded)
+
+    def show_index_progress(self, scan_id, count):
+        if scan_id != self.scan_id or self.collection.ready:
+            return
+        self.scan_count = count
+        if self.mode == "worlds":
+            self.status.setText(f"{t('viewer.collecting')}   {count:,} / {len(self.all_image_files):,}")
 
     def snapshot(self):
         return (self.mode, self.folder, self.image_files, self.current_idx,
                 self._search_result_badges, self._result_tags)
 
     def apply(self, state):
+        returning = self.mode == "single" and state[0] == "grid"
+        previous_files, previous_idx = self.image_files, self.current_idx
         (self.mode, self.folder, self.image_files, self.current_idx,
          self._search_result_badges, self._result_tags) = state
+        if returning and self.image_files is previous_files:
+            self.current_idx = previous_idx
         self.render()
+        if returning and self.current_idx >= 0:
+            target = QPersistentModelIndex(self.grid.currentIndex())
+
+            def reveal():
+                if not target.isValid() or self.mode != "grid" or self.grid.currentIndex() != target:
+                    return
+                # QListView lays out large grids in batches after the model reset.
+                index = self.grid.currentIndex()
+                if not self.grid.visualRect(index).isValid():
+                    QTimer.singleShot(16, self.grid, reveal)
+                    return
+                self.grid.scrollTo(index, self.grid.ScrollHint.PositionAtCenter)
+
+            QTimer.singleShot(0, self.grid, reveal)
 
     def go(self, mode, files, number=0, folder=None, badges=None, tags=()):
-        if self.image_files:
+        if self.image_files or self.mode in SHELVES:
             self.history.append(self.snapshot())
             self.history = self.history[-40:]
         self.forward.clear()
@@ -192,6 +338,9 @@ class ViewerPane(QGroupBox):
             self.history.append(self.snapshot())
             self.apply(self.forward.pop())
 
+    def show_category(self, level, paths, number):
+        self.go("grid", paths, max(0, number), folder=level)
+
     def show_folders(self):
         if self.groups:
             self.go("folders", [paths[0] for paths in self.groups.values()])
@@ -200,52 +349,164 @@ class ViewerPane(QGroupBox):
         name = self.combo.itemData(index)
         self.go("grid", self.groups.get(name, self.all_image_files), folder=name)
 
+    def refresh_collection(self):
+        if self.mode in CARD_MODES:
+            self.render()
+        library = self.collection
+        if library and library.ready and self._tag_index:
+            unlocked = {card.key for card in library.awards(self.all_image_files, self._tag_index) if card.complete and not card.key.startswith("award:hunt:")}
+            previous = set(library.state.get("unlocked", []))
+            if unlocked - previous:
+                library.state["unlocked"] = sorted(unlocked | previous)
+                library.save()
+                self.notice.announce("★  " + t("memory.unlocked", n=len(unlocked - previous)), celebrate=True)
+
+    def show_shelf(self, mode):
+        if self.mode != mode and self.all_image_files:
+            self.go(mode, [])
+
+    def shelf_cards(self):
+        library = self.collection
+        if self.mode == "memories":
+            cards = library.memories(self.all_image_files)
+        elif self.mode == "worlds":
+            cards = library.atlas()
+        elif self.mode == "awards":
+            cards = library.awards(self.all_image_files, self._tag_index)
+        else:
+            cards = library.folders(self.groups, self._tag_index)
+            if self.mode == "favorites":
+                cards += library.atlas() + library.memories(self.all_image_files)
+                cards += library.awards(self.all_image_files, self._tag_index)
+                cards = [card for card in cards if card.key in library.favorites]
+                cards.extend(Card("photo:"+str(path), path.name, [path], t("picker.title"))
+                             for path in self.all_image_files if "photo:"+str(path) in library.favorites)
+        for card in cards:
+            card.favorite = card.key in library.favorites
+        return cards
+
+    def toggle_favorite(self, number):
+        card = self.cards[number]
+        self.collection.favorites.symmetric_difference_update({card.key})
+        card.favorite = not card.favorite
+        if not self.collection.save():
+            self.notice.announce(t("memory.failed"))
+        if self.mode == "favorites":
+            self.render()
+        else:
+            self.grid.viewport().update()
+
+    def visit_world(self):
+        if self.mode in CARD_MODES and self.current_idx >= 0:
+            card = self.cards[self.current_idx]
+            if card.world:
+                open_world(None, card.world)
+
     def render(self):
-        folders = self.mode == "folders"
+        folders = self.mode in CARD_MODES
+        if folders:
+            self.cards = self.shelf_cards()
+            self.image_files = [card.paths[0] if card.paths else None for card in self.cards]
+            self.current_idx = min(max(0, self.current_idx), len(self.cards)-1)
+        for key, btn in self.shelves.items():
+            btn.setEnabled(bool(self.all_image_files) and self.mode != key)
         single = self.mode == "single"
         self.back_btn.setEnabled(bool(self.history))
         self.next_btn.setEnabled(bool(self.forward))
         self.toggle.setEnabled(bool(self.image_files))
         self.toggle.setText(t("viewer.to_grid_mode" if single or folders else "viewer.to_single"))
-        self.combo.setCurrentIndex(self.combo.findData(self.folder) if self.folder else 0)
-        title = self.folder or t("viewer.bc_all")
+        category = isinstance(self.folder, tuple)
+        self.combo.setCurrentIndex(self.combo.findData(self.folder) if self.folder and not category else 0)
+        title = " / ".join(self.folder) if category else self.folder or t("viewer.bc_all")
         if self._result_tags:
             title = " AND ".join(self._result_tags)
         elif self._search_result_badges:
             title = t("viewer.bc_search")
         if folders:
-            title = t("viewer.bc_folders")
-        self.crumb.setText(f"{title}   ·   {len(self.image_files):,}")
+            title = t("viewer.bc_folders") if self.mode == "folders" else t("memory."+self.mode)
+        count = f"{len(self.image_files):,}"
+        if self.mode == "awards":
+            count = f"{sum(c.complete for c in self.cards)} / {count}"
+        self.crumb.setText(title)
+        self.crumb_count.setText(count)
         self.crumb.setToolTip(title)
         self.stack.setCurrentWidget(self.photo if single else self.grid)
         if single:
             self.photo.setFocus()
         else:
             if folders:
-                items = [(f"{name}\n{len(paths):,}", paths[0]) for name, paths in self.groups.items()]
+                items = [(card.title, path) for card, path in zip(self.cards, self.image_files)]
             else:
-                items = [(self._search_result_badges.get(p, "") + p.name, p) for p in self.image_files]
-            self.grid.images.replace(items)
+                items = [(thumbnail_caption(p, self._search_result_badges.get(p, "")), p)
+                         for p in self.image_files]
+            self.grid.setItemDelegate(self.card_delegate if folders else self.grid.thumbnails)
+            self.grid.setGridSize(QSize(184, 178) if folders else QSize(150, self.thumbnail_height))
+            self.grid.images.replace(items, cards=self.cards if folders else None)
             self.grid.select(self.current_idx)
         if single or self.current_idx < 0:
             self.select(self.current_idx)
+
+    def explore_thumbnail(self, index):
+        if self.mode == "grid" and index.isValid():
+            self.explore(self.grid, index, self.image_files[index.row()])
+
+    def explore(self, grid, index, path, entry=None, value=None):
+        library = self.collection
+        if path in library.explored:
+            return
+        library.ensure_info(path, entry.source if entry else path)
+        previous = library.state.get("hunt", {})
+        new, xp = discover(library, entry, path, value, self._tag_index)
+        if not xp:
+            return
+        if not library.save():
+            library.explored.discard(path)
+            library.state["hunt"] = previous
+            self.notice.announce(t("memory.failed"))
+            return
+        book = library.state["hunt"]
+        grid.show_xp(index, xp, combo(book))
+        self.grid.viewport().update()
+        self.explored.emit()
+        if self.mode == "awards":
+            self.render()
+        if new or level(book) > level(previous):
+            text = "   ·   ".join(t("hunt."+key) for key in new[:2])
+            if len(new) > 2:
+                text += f"  +{len(new)-2}"
+            if level(book) > level(previous):
+                message = f"★  Lv.{level(previous)} → Lv.{level(book)}    +{xp} XP"
+                self.level_toast.present(grid.window(), message + ("\n" + text if text else ""))
+            else:
+                self.notice.announce(f"★  Lv.{level(book)}    {text}    +{xp} XP", celebrate=True)
 
     def select(self, number):
         self.current_idx = number
         self.prev_image.setEnabled(number > 0)
         self.next_image.setEnabled(0 <= number < len(self.image_files) - 1)
-        self.find_btn.setEnabled(number >= 0 and self.mode != "folders")
+        self.find_btn.setEnabled(number >= 0 and self.mode not in CARD_MODES)
+        card = self.cards[number] if self.mode in CARD_MODES and number >= 0 else None
+        self.world_btn.setVisible(bool(card and card.world))
         if number < 0:
-            text = t("viewer.no_images")
+            if self.mode == "worlds":
+                text = t("memory.empty" if self.collection.ready else "viewer.collecting")
+            elif self.mode == "favorites":
+                text = t("memory.star_hint")
+            else:
+                text = t("viewer.no_images")
         elif self.mode == "folders":
-            name = self.combo.itemData(number + 1)
-            text = t("viewer.folder_status", idx=number + 1, total=len(self.groups),
-                     label=name, count=len(self.groups[name]))
+            text = t("viewer.folder_status", idx=number+1, total=len(self.cards),
+                     label=card.title, count=len(card.paths))
+            text += "   ·   " + t("memory.analyzed", n=card.value, total=card.goal)
+        elif card:
+            text = f"{card.title}   ·   {card.subtitle}"
         else:
             text = t("viewer.image_status", idx=number + 1, total=len(self.image_files),
-                     path=self.image_files[number])
+                     path=self.image_files[number].name)
         self.status.setText(text)
-        self.status.setToolTip(text)
+        if self.mode == "worlds" and not self.collection.ready:
+            self.show_index_progress(self.scan_id, self.scan_count)
+        self.status.setToolTip(str(self.image_files[number]) if number >= 0 and self.mode not in CARD_MODES else text)
         self.update_details()
 
     def move_image(self, step):
@@ -257,7 +518,7 @@ class ViewerPane(QGroupBox):
                 self.grid.select(number)
 
     def switch_mode(self):
-        if self.mode == "folders":
+        if self.mode in CARD_MODES:
             self._on_folder_filter_changed()
         elif self.current_idx >= 0:
             self.open_at(self.current_idx)
@@ -265,6 +526,12 @@ class ViewerPane(QGroupBox):
     def open_at(self, number):
         if self.mode == "folders":
             self._on_folder_filter_changed(number + 1)
+        elif self.mode in SHELVES:
+            card = self.cards[number]
+            if card.paths:
+                self.go("grid", card.paths, folder=(card.title,))
+            else:
+                self.notice.announce(t("viewer.no_images"))
         else:
             self.go("grid" if self.mode == "single" else "single", self.image_files,
                     number, self.folder, self._search_result_badges, self._result_tags)
@@ -280,14 +547,62 @@ class ViewerPane(QGroupBox):
         if self.current_idx >= 0:
             self.similar.emit(self.image_files[self.current_idx])
 
+    def toggle_cover(self, path):
+        covers = self.collection.state.setdefault("covers", {})
+        key = str(path.parent)
+        before = covers.copy()
+        if covers.get(key) == str(path):
+            covers.pop(key)
+        else:
+            covers[key] = str(path)
+        if not self.collection.save():
+            self.collection.state["covers"] = before
+            self.notice.announce(t("memory.failed"))
+        else:
+            self.notice.announce(t("common.done"))
+
     def context(self, number, pos):
-        if self.mode == "folders":
+        if self.mode in CARD_MODES:
             menu = QMenu(self)
             menu.addAction(t("viewer.ctx_open_folder"), lambda: self.open_at(number))
             menu.exec(pos)
             menu.deleteLater()
         elif number >= 0:
-            image_menu(self, pos, self.image_files[number], self.similar.emit)
+            path = self.image_files[number]
+            fixed = self.collection.state.get("covers", {}).get(str(path.parent)) == str(path)
+            extra = self.classifier.category_actions(path)
+            if fixed or "photo:"+str(path) in self.collection.favorites:
+                extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
+            image_menu(self, pos, path, self.similar.emit, extra)
+
+    def set_tag_index(self, index):
+        self._tag_index = index
+        names = {name for scores in index.values() for name in scores}
+        self.tag_names.setStringList(sorted(names, key=str.casefold))
+        self.refresh_collection()
+        self.tag_feedback.clear()
+        self.refresh_tags()
+
+    def search_tag(self, keyword=None):
+        query = (keyword or self.tag_input.text()).strip()
+        if not query:
+            return
+        self.tag_candidates.setCompletionPrefix(query)
+        model = self.tag_candidates.completionModel()
+        names = [model.index(i, 0).data() for i in range(model.rowCount())]
+        tag = next((name for name in names if name.casefold() == query.casefold()), None)
+        if not tag and len(names) > 1:
+            self.tag_candidates.complete()
+            return
+        if not names:
+            self.tag_feedback.setText(t("common.no_result"))
+            return
+        tag = tag or names[0]
+        self.tag_input.setText(tag)
+        if self.mode == "grid" and self._result_tags == (tag,):
+            self.tag_feedback.clear()
+            return
+        self._search_tags((tag,))
 
     def _open_tag(self, position: int, *, combine: bool = False):
         if not self._tag_index or position >= len(self._visible_tags):
@@ -301,7 +616,11 @@ class ViewerPane(QGroupBox):
             tags = tuple(name for name in active if name != tag)
         else:
             tags = (*active, tag)
+        self._search_tags(tags, combine)
+
+    def _search_tags(self, tags, combine=False):
         matches = matching_images(self._tag_index, tags, self.all_image_files or self.image_files)
+        self.tag_feedback.setText("" if matches else t("common.no_result"))
         if matches:
             selected = 0
             if combine:
@@ -311,17 +630,45 @@ class ViewerPane(QGroupBox):
                 [(f"[{score:.0%}]", path) for path, score in matches], selected, result_tags=tags
             )
 
+    def toggle_tags(self):
+        self.tags_expanded = not self.tags_expanded
+        self.layout_tags()
+
+    def layout_tags(self):
+        # Measure the full column, including space occupied by the toggle.
+        margin = self.details.layout().contentsMargins().right()
+        available = self.details.width() - margin - self.tags.x()
+        overflow = self.tag_width > available
+        self.tag_more.setVisible(overflow)
+        expanded = overflow and self.tags_expanded
+        action = t("viewer.collapse_tags" if expanded else "viewer.expand_tags")
+        self.tag_more.setText(("▴  " if expanded else "▾  ") + action)
+        self.tag_more.setAccessibleName(action)
+        self.tags.setLineWrapMode(QTextBrowser.WidgetWidth if expanded else QTextBrowser.NoWrap)
+        self.tags.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if expanded else Qt.ScrollBarAlwaysOff)
+        line = self.tags.fontMetrics().lineSpacing() + 3
+        height = int(self.tags.document().size().height()) + 2 if expanded else line
+        self.tags.setFixedHeight(max(line, min(height, line * 6)))
+        if not expanded:
+            self.tags.horizontalScrollBar().setValue(0)
+            self.tags.verticalScrollBar().setValue(0)
+
+    def measure_tags(self):
+        self.tags_expanded = False
+        self.tags.setLineWrapMode(QTextBrowser.NoWrap)
+        self.tag_width = self.tags.document().idealWidth()
+        self.layout_tags()
+
     def refresh_tags(self):
         self._visible_tags = []
-        if self.mode == "folders" or self.current_idx < 0:
+        if self.mode in CARD_MODES or self.current_idx < 0:
             return
         scores = self._tag_index.get(self.image_files[self.current_idx].absolute())
         if not scores:
             self.tags.setPlainText(t("viewer.tags_missing") if scores is None else "—")
+            self.measure_tags()
             return
-        names = list(scores)[:DISPLAY_LIMIT]
-        names.extend(name for name in self._result_tags if name in scores and name not in names)
-        self._visible_tags = [(name, scores[name]) for name in names]
+        self._visible_tags = list(scores.items())
         links = []
         for i, (name, score) in enumerate(self._visible_tags):
             text = f"{escape(name)} {score:.0%}"
@@ -329,18 +676,33 @@ class ViewerPane(QGroupBox):
                 text = f'<b style="background:#295ab9;color:white"> ✓ {text} </b>'
             links.append(f'<a href="{i}">{text}</a>')
         self.tags.setHtml(" &nbsp; · &nbsp; ".join(links))
+        self.measure_tags()
+
+    def refresh_category(self):
+        location = None
+        if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
+            location = self.classifier.locations.get(self.image_files[self.current_idx])
+        text = f"{location[0]} / {location[1]}" if location else ""
+        self.category_title.setVisible(bool(text))
+        self.category_label.setText(text)
+        self.category_label.setToolTip(text)
+        self.category_label.setVisible(bool(text))
 
     def update_details(self):
+        self.refresh_category()
         for job in (self.photo_job, self.metadata_job):
             if job:
                 job.cancel()
         self.detail_id += 1
         token = self.detail_id
-        visible = self.mode != "folders" and self.current_idx >= 0
+        visible = self.mode not in CARD_MODES and self.current_idx >= 0
         self.details.setVisible(visible)
         if not visible:
             return
         path = self.image_files[self.current_idx]
+        if self.mode == "single" and str(path) not in self.collection.seen:
+            self.collection.seen.add(str(path))
+            self.collection.save()
         self.refresh_tags()
         self.summary.clear()
         self.metadata.clear()

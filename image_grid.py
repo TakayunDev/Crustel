@@ -4,13 +4,14 @@
 """Virtualized image lists. Decode off-thread and create pixmaps on the GUI thread."""
 from collections import OrderedDict
 from functools import partial
+from random import shuffle
 
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle,
+    QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
 
 from i18n_manager import t
@@ -44,22 +45,25 @@ def decode(path, size=None):
 
 
 class ImageList(QAbstractListModel):
-    def __init__(self, parent, tasks, size):
+    def __init__(self, parent, tasks, size, icon_height):
         super().__init__(parent)
         self.tasks = tasks
         self.size = size
         self.items = []
+        self.folders = self.cards = None
         self.pending = {}
         self.icons = OrderedDict()
-        self.placeholder = QPixmap(size, size)
+        self.placeholder = QPixmap(size, icon_height)
         self.placeholder.fill(Qt.transparent)
 
-    def replace(self, items):
+    def replace(self, items, *, cards=None):
         for _, job in self.pending.values():
             job.cancel()
         self.pending.clear()
         self.beginResetModel()
         self.items = items
+        self.cards = cards
+        self.folders = [c.paths for c in cards] if cards is not None else None
         self.endResetModel()
 
     def rowCount(self, parent=QModelIndex()):
@@ -72,7 +76,12 @@ class ImageList(QAbstractListModel):
         if role == Qt.DisplayRole:
             return text
         if role == Qt.ToolTipRole:
-            return str(path)
+            if self.cards is None:
+                return str(path)
+            card = self.cards[index.row()]
+            if card.folder:
+                return card.folder_tip()
+            return f"{card.title}  ·  {card.subtitle}"
         if role != Qt.DecorationRole:
             return None
         if path in self.icons:
@@ -82,11 +91,25 @@ class ImageList(QAbstractListModel):
         return QIcon(self.placeholder)
 
     def request(self, index):
-        _, path = self.items[index.row()]
-        if path not in self.icons and path not in self.pending and not self.tasks.closed:
+        if self.folders is not None:
+            for path in self.covers(index.row()):
+                self.request_path(index, path)
+        else:
+            self.request_path(index, self.items[index.row()][1])
+
+    def covers(self, row):
+        paths = self.folders[row]
+        if len(paths) <= 3:
+            return paths
+        return (paths[0], paths[len(paths) // 2], paths[-1])
+
+    def request_path(self, index, path):
+        if path in self.icons:
+            self.icons.move_to_end(path)
+        elif path not in self.pending and not self.tasks.closed:
             token = self.items
             done = partial(self._loaded, token, index.row(), path)
-            job = self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None))
+            job = self.tasks.run(partial(decode, path, 208 if self.cards is not None else self.size), done, lambda error: done(None))
             self.pending[path] = (index.row(), job)
 
     def cancel_outside(self, view):
@@ -116,26 +139,154 @@ class ThumbnailDelegate(QStyledItemDelegate):
         icon = model.icons.get(path)
         if icon is None or icon.isNull():
             rect = option.rect
-            area = QRect(rect.left(), rect.top(), rect.width(), model.size)
+            area = QRect(rect.left(), rect.top(), rect.width(), option.decorationSize.height())
             draw_status(painter, area, option.palette, icon is not None,
                         bool(option.state & QStyle.State_Selected))
+        elif self.parent().explored is not None:
+            self.parent().draw_marker(painter, option.rect.adjusted(5, 5, -5, 0),
+                                      path in self.parent().explored)
+
+
+class PreviewDelegate(QStyledItemDelegate):
+    @property
+    def preview_enabled(self):
+        return bool(self.albums)
+
+    def paint(self, painter, option, index):
+        index.model().request(index)
+        super().paint(painter, option, index)
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.albums = []
+        self.remaining = []
+        self.unreadable = set()
+        self.current_path = None
+        self.job = None
+        self.generation = 0
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.next_slide)
+        self.hover = QModelIndex()
+        self.popup = QLabel(view, Qt.ToolTip | Qt.WindowTransparentForInput)
+        self.popup.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.popup.setStyleSheet("background: #202631; padding: 3px; border-radius: 3px")
+        view.setMouseTracking(True)
+        self.viewport = view.viewport()
+        self.viewport.installEventFilter(self)
+        view.images.modelAboutToBeReset.connect(self.dismiss)
+        view.verticalScrollBar().valueChanged.connect(self.dismiss)
+
+    def dismiss(self):
+        self.generation += 1
+        self.timer.stop()
+        if self.job:
+            self.job.cancel()
+            self.job = None
+        self.remaining.clear()
+        self.unreadable.clear()
+        self.current_path = None
+        self.hover = QModelIndex()
+        self.popup.hide()
+
+    def next_slide(self):
+        if not self.hover.isValid():
+            return
+        album = self.albums[self.hover.row()]
+        if not self.remaining:
+            self.remaining = [path for path in album if path not in self.unreadable]
+            if not self.remaining or self.remaining == [self.current_path]:
+                return
+            shuffle(self.remaining)
+            if len(self.remaining) > 1 and self.remaining[-1] == self.current_path:
+                self.remaining[0], self.remaining[-1] = self.remaining[-1], self.remaining[0]
+        path = self.remaining.pop()
+        generation = self.generation
+
+        def loaded(image):
+            if generation != self.generation:
+                return
+            self.job = None
+            if image is None:
+                self.unreadable.add(path)
+                self.timer.start(100)
+                return
+            self.current_path = path
+            self.show_preview(QPixmap.fromImage(image))
+            if len(album) - len(self.unreadable) > 1:
+                self.timer.start(2000)
+
+        model = self.view.images
+        self.job = model.tasks.run(partial(decode, path, model.size), loaded, lambda exc: loaded(None))
+
+    def eventFilter(self, obj, event):
+        if obj is self.viewport:
+            kind = event.type()
+            if kind == QEvent.ToolTip and self.preview_enabled:
+                return True
+            if kind in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress, QEvent.Resize):
+                self.dismiss()
+            elif kind == QEvent.MouseMove and self.preview_enabled and not event.buttons():
+                pos = event.position().toPoint()
+                index = self.view.indexAt(pos)
+                if index.isValid() and self.icon_rect(index).contains(pos):
+                    if index != self.hover:
+                        self.dismiss()
+                        self.hover = index
+                        self.next_slide()
+                else:
+                    self.dismiss()
+        return super().eventFilter(obj, event)
+
+    def icon_rect(self, index):
+        option = QStyleOptionViewItem()
+        self.view.initViewItemOption(option)
+        self.initStyleOption(option, index)
+        option.rect = self.view.visualRect(index)
+        return self.view.style().subElementRect(QStyle.SE_ItemViewItemDecoration, option, self.view)
+
+    def show_preview(self, pixmap):
+        self.popup.setPixmap(pixmap)
+        self.popup.adjustSize()
+        rect = self.icon_rect(self.hover)
+        anchor = self.view.viewport().mapToGlobal(rect.center())
+        screen = self.view.screen().availableGeometry()
+        x = anchor.x() + rect.width() // 2 + 10
+        if x + self.popup.width() > screen.right():
+            x = anchor.x() - rect.width() // 2 - 10 - self.popup.width()
+        y = min(anchor.y() - self.popup.height() // 2, screen.bottom() - self.popup.height())
+        self.popup.move(max(screen.left(), x), max(screen.top(), y))
+        self.popup.show()
 
 
 class ImageGrid(QListView):
     menuRequested = Signal(int, object)
     chosen = Signal(int)
 
-    def __init__(self, tasks, size=144, multiple=False):
+    def __init__(self, tasks, size=144, multiple=False, icon_height=None):
         super().__init__()
-        self.images = ImageList(self, tasks, size)
+        self.explored = None
+        self.reward = QLabel(self.viewport())
+        self.reward.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.reward.setStyleSheet("background:#172945; color:#ffdc84; border-radius:8px; padding:4px; font-size:11px;")
+        self.reward.hide()
+        self.animation = QTimer(self)
+        self.animation.setInterval(30)
+        self.animation.timeout.connect(self.float_reward)
+        icon_height = icon_height or size
+        self.images = ImageList(self, tasks, size, icon_height)
+        self.images.modelAboutToBeReset.connect(self.reward.hide)
         self.setModel(self.images)
-        self.setItemDelegate(ThumbnailDelegate(self))
+        self.thumbnails = ThumbnailDelegate(self)
+        self.setItemDelegate(self.thumbnails)
+        self.setMouseTracking(True)
         self.setViewMode(QListView.IconMode)
         self.setMovement(QListView.Static)
         self.setResizeMode(QListView.Adjust)
         self.setLayoutMode(QListView.Batched)
         self.setUniformItemSizes(True)
-        self.setIconSize(QSize(size, size))
+        self.setIconSize(QSize(size, icon_height))
         self.setGridSize(QSize(size + 24, size + 54))
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setWordWrap(True)
@@ -146,6 +297,54 @@ class ImageGrid(QListView):
             lambda current, old: self.chosen.emit(current.row()) if current.isValid() else None)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
+
+    @staticmethod
+    def draw_marker(painter, rect, explored):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        center = rect.topLeft()
+        center.setX(center.x()+12)
+        center.setY(center.y()+12)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(16, 30, 55, 190))
+        radius = 9 if explored else 6
+        painter.drawEllipse(center, radius, radius)
+        if explored:
+            painter.setPen(QPen(QColor("#83f5c4"), 2, Qt.SolidLine, Qt.RoundCap))
+            painter.translate(center)
+            painter.drawLine(-4, 0, -1, 3)
+            painter.drawLine(-1, 3, 4, -3)
+        else:
+            painter.setBrush(QColor("#ffda73"))
+            painter.drawEllipse(center, 3, 3)
+        painter.restore()
+
+    def show_xp(self, index, xp, combo):
+        self.reward.setText(f"+{xp} XP  ·  ×{combo}")
+        self.reward.adjustSize()
+        center = self.visualRect(index).center()
+        self.reward.move(center.x()-self.reward.width()//2, center.y())
+        self.reward.raise_()
+        self.reward.show()
+        self.frame = 0
+        self.animation.start()
+
+    def float_reward(self):
+        self.frame += 1
+        if self.frame >= 32 or not self.reward.isVisible():
+            self.animation.stop()
+            self.reward.hide()
+        elif self.frame <= 22:
+            self.reward.move(self.reward.x(), self.reward.y()-1)
+
+    def use_preview_list(self):
+        self.setViewMode(QListView.ListMode)
+        self.setFlow(QListView.TopToBottom)
+        self.setWrapping(False)
+        self.setWordWrap(False)
+        self.setGridSize(QSize())
+        self.setIconSize(QSize(32, 24))
+        self.setItemDelegate(PreviewDelegate(self))
 
     def scrollContentsBy(self, dx, dy):
         super().scrollContentsBy(dx, dy)

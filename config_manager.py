@@ -64,6 +64,8 @@ DEFAULT_IMG_DIR = PICTURES_DIR
 DEFAULT_DB_PATH = DEFAULT_CACHE_DIR / "image_features.npz"
 DEFAULT_PICK_OUT_DIR = DEFAULT_CACHE_DIR / "similar_picked"
 
+THEMES = ("system", "pink", "arctic", "bond", "nine", "snow", "cosmic")
+
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
@@ -104,6 +106,9 @@ class LauncherSettings:
     db_name: str
     lang: str = "ja"
     tag_model: str = DEFAULT_TAG_MODEL
+    theme: str = "system"
+    light_theme: str = "system"
+    dark_theme: str = "system"
 
     @classmethod
     def defaults(cls) -> LauncherSettings:
@@ -123,6 +128,9 @@ class LauncherSettings:
             cache_dir=self.cache_dir.strip() or d.cache_dir,
             db_name=normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name),
             lang=normalize_lang_code(self.lang),
+            theme=self.theme if self.theme in THEMES else "system",
+            light_theme=self.light_theme if self.light_theme in THEMES else "system",
+            dark_theme=self.dark_theme if self.dark_theme in THEMES else "system",
             tag_model=self.tag_model if self.tag_model in TAG_MODELS else DEFAULT_TAG_MODEL,
         )
 
@@ -134,6 +142,9 @@ class LauncherSettings:
             "cache_dir": n.cache_dir,
             "db_name": n.db_name,
             "lang": n.lang,
+            "theme": n.theme,
+            "light_theme": n.light_theme,
+            "dark_theme": n.dark_theme,
             "tag_model": n.tag_model,
         }
 
@@ -186,6 +197,9 @@ def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
             d.db_name = Path(db_path_raw.strip()).name
 
         d.tag_model = data.get("tag_model", DEFAULT_TAG_MODEL)
+        d.theme = data.get("theme", "system")
+        d.light_theme = data.get("light_theme", "system")
+        d.dark_theme = data.get("dark_theme", "system")
         lang_raw = data.get("lang")
         if isinstance(lang_raw, str) and lang_raw.strip():
             d.lang = normalize_lang_code(lang_raw)

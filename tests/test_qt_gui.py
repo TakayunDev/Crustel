@@ -15,15 +15,17 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from config_manager import LauncherSettings, TAG_MODELS
 from crustel_launcher_gui import SettingsDialog, SingleWindowLauncher
-from i18n_manager import get_language, set_language
+from i18n_manager import get_language, set_language, t
 from theme_manager import apply_theme
 from tutorial import STEPS
+from ui_panes import thumbnail_caption
 
 
 class QtGuiTests(TestCase):
@@ -55,6 +57,66 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_theme_menu_and_persistence(self):
+        from config_manager import THEMES, load_settings, save_settings
+        from theme_manager import PALETTES
+
+        path = self.root / "settings.json"
+        actions = self.win.theme_groups["theme"].actions()
+        self.assertEqual(tuple(a.data() for a in actions), THEMES)
+        self.assertTrue(actions[0].isChecked())
+        with patch("crustel_launcher_gui.save_settings", lambda settings: save_settings(settings, path)):
+            for action in actions[1:] + actions[:1]:
+                action.trigger()
+                self.app.processEvents()
+                theme = action.data()
+                self.assertTrue(action.isChecked())
+                self.assertEqual(load_settings(path).theme, theme)
+                self.assertEqual(SettingsDialog(self.win, self.settings).values().theme, theme)
+                if theme != "system":
+                    self.assertEqual(self.win.palette().window().color().name(), PALETTES[theme][0])
+            self.win.theme_groups["light_theme"].actions()[1].trigger()
+            self.win.theme_groups["dark_theme"].actions()[-1].trigger()
+            saved = load_settings(path)
+            self.assertEqual((saved.light_theme, saved.dark_theme), ("pink", "cosmic"))
+            self.assertEqual(SettingsDialog(self.win, saved).values(), saved)
+            for mode, key in [(Qt.ColorScheme.Dark, "cosmic"), (Qt.ColorScheme.Light, "pink")]:
+                self.win.apply_current_theme(mode)
+                self.assertEqual(self.app.palette().window().color().name(), PALETTES[key][0])
+            actions[2].trigger()
+            self.win.apply_current_theme(Qt.ColorScheme.Dark)
+            self.assertEqual(self.app.palette().window().color().name(), PALETTES["arctic"][0])
+            self.assertEqual(load_settings(path).dark_theme, "cosmic")
+        path.write_text('{"theme":"unknown"}')
+        self.assertEqual(load_settings(path).theme, "system")
+
+    def test_theme_hover_preview(self):
+        from theme_manager import PALETTES
+
+        original = self.app.palette().window().color()
+        with patch("crustel_launcher_gui.save_settings") as save:
+            for field, key in (("theme", "pink"), ("dark_theme", "dark"), ("light_theme", "light")):
+                group = self.win.theme_groups[field]
+                menu = group.parent()
+                menu.popup(self.win.mapToGlobal(self.win.rect().topLeft()))
+                action = group.actions()[1 if field == "theme" else 0]
+                QTest.mouseMove(menu, menu.actionGeometry(action).center())
+                QTest.qWait(180)
+                self.assertEqual(self.app.palette().window().color().name(), PALETTES[key][0])
+                self.assertEqual(getattr(self.settings, field), "system")
+                QTest.keyClick(menu, Qt.Key_Escape)
+                self.assertEqual(self.app.palette().window().color(), original)
+            save.assert_not_called()
+            menu = self.win.theme_menu
+            menu.popup(self.win.mapToGlobal(self.win.rect().topLeft()))
+            pos = menu.actionGeometry(menu.actions()[2]).center()
+            QTest.mouseMove(menu, pos)
+            QTest.qWait(180)
+            QTest.mouseClick(menu, Qt.LeftButton, pos=pos)
+            self.assertEqual(self.settings.theme, "arctic")
+            self.assertEqual(self.app.palette().window().color().name(), PALETTES["arctic"][0])
+            save.assert_called_once()
+
     def close_window(self):
         with patch("crustel_launcher_gui.stop_child_processes"):
             self.win.close()
@@ -84,6 +146,22 @@ class QtGuiTests(TestCase):
         self.assertEqual(view._result_tags, ("sky",))
         QTest.mouseClick(view.tags.viewport(), Qt.ForwardButton)
         self.assertEqual((view.mode, view.current_idx), ("single", 1))
+
+    def test_return_from_single_reveals_last_photo_in_large_grid(self):
+        view = self.viewer
+        grid = view.grid
+        files = self.files * 300
+        view.go("grid", files)
+        for back in (view.back_btn.click, view.switch_mode, view.photo.closeRequested.emit):
+            view.open_at(750)
+            view.move_image(1)
+            back()
+            self.assertEqual((view.mode, view.current_idx), ("grid", 751))
+            index = grid.images.index(751)
+            self.wait_for(lambda: grid.viewport().rect().contains(grid.visualRect(index)))
+            QTest.qWait(50)
+            self.assertTrue(grid.viewport().rect().contains(grid.visualRect(index)))
+            grid.select(0)
 
     def test_scroll_skips_queued_thumbnails_and_reloads_on_return(self):
         grid = self.viewer.grid
@@ -127,6 +205,194 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: view.photo.status is None)
         self.assertTrue(view.photo.scene().items())
 
+    def test_native_corners_only_when_detached(self):
+        with patch("analysis_panes.apply_window_corners", return_value=True) as corners:
+            for pane in self.win.panels:
+                pane.window_btn.click()
+                corners.assert_called_with(pane)
+                self.assertTrue(pane.native_corners)
+                pane.grab()
+                pane.window_btn.click()
+                self.assertFalse(pane.native_corners)
+
+    def test_detached_caption_uses_system_colors(self):
+        pane = self.win.picker
+        pane.window_btn.click()
+        self.app.processEvents()
+        with patch("theme_manager.sys.platform", "test"):
+            for scheme, color in ((Qt.ColorScheme.Dark, "#202020"), (Qt.ColorScheme.Light, "#ffffff")):
+                pane.refresh_caption(scheme)
+                self.assertEqual(pane.grab().toImage().pixelColor(5, 5).name(), color)
+        pane.window_btn.click()
+
+    def test_detach_and_restore_panels(self):
+        win = self.win
+        win.picker.query.setText("example.png")
+        original_width = win.viewer.width()
+        for first, second in (win.panels, win.panels[::-1]):
+            first.window_btn.click()
+            self.app.processEvents()
+            self.assertTrue(first.isWindow())
+            bounds = win.screen().availableGeometry()
+            expected_x = min(win.frameGeometry().right() + 13, bounds.right() + 1 - first.width())
+            self.assertEqual(first.x(), max(bounds.left(), expected_x))
+            self.assertTrue(first.windowFlags() & Qt.FramelessWindowHint)
+            self.assertTrue(first.min_btn.isVisible())
+            self.assertEqual(first.close_btn.geometry().right(), first.width() - 2)
+            self.assertEqual(first.min_btn.x() + first.min_btn.width(), first.max_btn.x())
+            self.assertEqual(first.max_btn.x() + first.max_btn.width(), first.close_btn.x())
+            self.assertEqual(first.resize_edges(first.rect().topLeft()), Qt.TopEdge | Qt.LeftEdge)
+            first.max_btn.click()
+            self.assertTrue(first.isMaximized())
+            first.max_btn.click()
+            self.assertFalse(first.isMaximized())
+            self.assertTrue(first.isVisible())
+            self.assertIs(win.sidebar.widget(0), second)
+            second.window_btn.click()
+            self.app.processEvents()
+            self.assertTrue(second.isWindow())
+            self.assertNotEqual(first.pos(), second.pos())
+            self.assertTrue(win.sidebar.isHidden())
+            self.assertGreater(win.viewer.width(), original_width)
+            first.close_btn.click()
+            self.app.processEvents()
+            self.assertFalse(first.isWindow())
+            self.assertTrue(first.close_btn.isHidden())
+            self.assertTrue(first.isVisible())
+            second.window_btn.click()
+            self.app.processEvents()
+            self.assertEqual([win.sidebar.widget(i) for i in range(2)], list(win.panels))
+            self.assertTrue(all(p.isVisible() and not p.isWindow() for p in win.panels))
+            self.assertEqual(win.picker.query.text(), "example.png")
+            self.assertAlmostEqual(original_width, win.viewer.width(), delta=2)
+
+    def test_detached_panels_share_viewer_and_close_with_main_window(self):
+        win = self.win
+        for pane in win.panels:
+            pane.window_btn.click()
+        self.wait_for(lambda: win.classifier.categories.images.rowCount())
+        win.classifier.choose(win.classifier.categories.images.index(0))
+        self.assertEqual(win.viewer.folder, ("nature",))
+        items = [("[95%]", self.files[1])]
+        with patch("analysis_panes.run_similar_search_process", return_value=(items, 0, "")):
+            win.viewer.find_btn.click()
+            self.wait_for(lambda: win.picker.items)
+        win.picker.open(0, True)
+        self.assertEqual(win.viewer.image_files, self.files[1:2])
+        with patch("crustel_launcher_gui.stop_child_processes"):
+            win.close()
+        self.assertFalse(any(p.isVisible() for p in win.panels))
+
+    def test_image_details_show_category_after_loading(self):
+        view = self.viewer
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[1] in pane.locations)
+        view.grid.select(1)
+        self.assertTrue(view.category_label.isVisible())
+        self.assertIn("nature / sky", view.category_label.text())
+        view.open_at(1)
+        self.assertTrue(view.category_label.isVisible())
+        pane.refresh_categories()
+        self.assertTrue(view.category_label.isHidden())
+        self.wait_for(view.category_label.isVisible)
+        self.assertIn("nature / sky", view.category_label.text())
+
+    def test_open_image_category_from_viewer_and_search(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[1] in pane.locations)
+        self.assertEqual(pane.category_actions(Path("unknown.png")), [])
+        self.win.picker.items = [("[95%]", self.files[1])]
+        for source, number, module in [(self.viewer, 1, "ui_panes"),
+                                       (self.win.picker, 0, "analysis_panes")]:
+            with patch(module + ".image_menu") as menu:
+                source.context(number, None)
+                actions = dict(menu.call_args.args[-1])
+                actions[t("viewer.ctx_open_category")]()
+            self.assertEqual(pane.level, ("nature",))
+            self.assertEqual(pane.categories.currentIndex().row(), 0)
+            self.assertEqual(self.viewer.folder, ("nature", "sky"))
+            self.assertEqual((self.viewer.mode, self.viewer.current_idx), ("grid", 1))
+            pane.up.click()
+
+    def test_category_preview_only_over_icon(self):
+        grid = self.win.classifier.categories
+        delegate = grid.itemDelegate()
+        viewport = grid.viewport()
+        self.wait_for(lambda: grid.images.rowCount())
+        grid.grab()
+        self.wait_for(lambda: self.files[0] in grid.images.icons)
+
+        def move(pos):
+            self.app.sendEvent(viewport, QMouseEvent(
+                QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton,
+                Qt.NoButton, Qt.NoModifier))
+
+        start = self.viewer.snapshot()
+        index = grid.images.index(0)
+        move(delegate.icon_rect(index).center())
+        self.wait_for(delegate.popup.isVisible)
+        seen = {delegate.current_path}
+        for _ in range(2):
+            self.assertTrue(delegate.timer.isActive())
+            delegate.timer.start(1)
+            self.wait_for(lambda: delegate.current_path not in seen)
+            seen.add(delegate.current_path)
+        self.assertEqual(seen, set(self.files))
+        self.assertEqual(start, self.viewer.snapshot())
+        move(grid.visualRect(index).center())
+        self.assertFalse(delegate.popup.isVisible())
+        self.assertFalse(delegate.timer.isActive())
+        for _ in range(2):
+            self.win.classifier.choose(grid.images.index(0))
+        move(delegate.icon_rect(grid.images.index(0)).center())
+        self.wait_for(delegate.popup.isVisible)
+        self.assertEqual(self.win.classifier.level, ("nature",))
+
+    def test_viewer_capture_names(self):
+        photo = Path("VRChat_2026-04-13_00-35-17.719_3840x2160.png")
+        self.assertEqual(thumbnail_caption(photo, "[95%] "), "[95%] 2026/04/13\n00:35:17.719")
+        self.assertEqual(thumbnail_caption(Path("VRChat_2026-04-13_00-35-17.png")),
+                         "2026/04/13\n00:35:17")
+        self.assertEqual(thumbnail_caption(Path("summer_trip.jpg")), "summer_trip.jpg")
+        self.assertEqual(self.viewer.status.toolTip(), str(self.files[0]))
+        self.assertIn(self.files[0].name, self.viewer.status.text())
+
+    def test_tag_keyword_search(self):
+        view = self.viewer
+        view.tag_input.setText("OO")
+        QTest.keyClick(view.tag_input, Qt.Key_Return)
+        self.assertEqual(view._result_tags, ("moon",))
+        self.assertEqual(view.image_files, self.files[::2])
+        view.tag_input.setText("missing")
+        view.tag_button.click()
+        self.assertTrue(view.tag_feedback.text())
+        view.tag_input.setText("sky")
+        view.tag_button.click()
+        self.assertEqual(view.image_files, self.files[:2])
+
+    def test_tags_expand_only_when_needed(self):
+        view = self.viewer
+        self.wait_for(lambda: view._visible_tags)
+        path = view.image_files[view.current_idx].absolute()
+        view._tag_index[path] = {f"long_tag_{i}": .8 for i in range(16)}
+        view.refresh_tags()
+        self.app.processEvents()
+        self.assertTrue(view.tag_more.isVisible())
+        line = view.tags.height()
+        self.assertLess(line, 40)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.assertGreater(view.tags.height(), line)
+        self.assertIn("long_tag_15", view.tags.toPlainText())
+        self.assertEqual(view.tag_more.text(), "▴  " + t("viewer.collapse_tags"))
+        view.tag_more.click()
+        self.assertEqual(view.tags.height(), line)
+        self.assertEqual(view.tag_more.text(), "▾  " + t("viewer.expand_tags"))
+        view._tag_index[path] = {"sky": .9}
+        view.refresh_tags()
+        self.app.processEvents()
+        self.assertTrue(view.tag_more.isHidden())
+
     def test_viewer_tags_history_metadata_and_single_image(self):
         view = self.viewer
         self.wait_for(lambda: len(view.grid.images.icons) == 3)
@@ -136,6 +402,11 @@ class QtGuiTests(TestCase):
         view._open_tag(1, combine=True)
         self.assertEqual(view.image_files, self.files[:1])
         self.assertEqual(view.tags.toPlainText().count("✓"), 2)
+        self.assertEqual(view.tag_label.text(), t("viewer.tags"))
+        self.assertTrue(view.tag_help.isVisible())
+        self.assertEqual(view.tag_help.toolTip(), t("viewer.tag_and"))
+        self.assertEqual(view.crumb_count.text(), "1")
+        self.assertEqual(view.category_label.x(), view.tags.x())
         view.navigate_back()
         self.assertEqual(view._result_tags, ("sky",))
         view.navigate_forward()
@@ -238,7 +509,6 @@ class QtGuiTests(TestCase):
         guide.show()
         guide.confirm.click()
         self.assertTrue(guide.run.isVisible())
-        pane.dry.setChecked(True)
         with patch("analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             guide.next.click()
             self.assertEqual(guide.index, 2)
@@ -268,7 +538,6 @@ class QtGuiTests(TestCase):
             self.wait_for(pane.run_btn.isEnabled)
             run.assert_called_once()
             self.assertFalse(run.call_args.args[2])
-            self.assertTrue(pane.dry.isChecked())
             self.assertTrue(guide.analysis_status.isVisible())
             self.assertTrue(guide.run.isEnabled())
             self.assertTrue(guide.previous.isEnabled())
@@ -347,13 +616,242 @@ class QtGuiTests(TestCase):
             self.win.change_language(self.win.lang.findData("en"))
         self.assertEqual(self.win.actions_by_key["common.settings"].text(), "Settings")
         pane = self.win.classifier
-        self.wait_for(lambda: pane.tree.topLevelItemCount())
-        pane.choose(pane.tree.topLevelItem(0).child(0), 0)
+        self.wait_for(lambda: pane.categories.images.rowCount())
+        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(pane.level, ("nature",))
+        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
+        pane.choose(pane.categories.images.index(0))
+        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
+        self.assertEqual(pane.level, ("nature",))
+        self.assertEqual(pane.categories.images.rowCount(), 1)
+        self.assertEqual(pane.keys, ["sky"])
+        self.assertIn("nature / sky", self.viewer.crumb.text())
         self.assertEqual(self.viewer.image_files, self.files)
+        self.assertEqual(self.viewer.mode, "grid")
+        pane.up.click()
+        self.assertEqual(pane.level, ())
+        self.assertFalse(pane.up.isEnabled())
         with patch("analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             pane.run_btn.click()
             self.wait_for(pane.run_btn.isEnabled)
             self.assertEqual(run.call_args.args[-1], self.settings.tag_model)
+            self.assertFalse(run.call_args.args[2])
+
+    def test_progress_moves_without_changing_reported_value(self):
+        for pane in self.win.panels:
+            with patch.object(pane.tasks, "run") as task:
+                pane.run(lambda: None, lambda result: None, "Working")
+            bar = pane.progress
+            for value in (0, 45):
+                bar.setValue(value)
+                bar.sweep.setCurrentTime(400)
+                first = bar.grab().toImage()
+                bar.sweep.setCurrentTime(800)
+                self.assertNotEqual(first, bar.grab().toImage())
+                self.assertEqual(bar.value(), value)
+            _, finish, fail = task.call_args.args
+            if pane is self.win.classifier:
+                finish(None)
+                self.assertEqual(bar.value(), 100)
+            else:
+                fail("Failed")
+                self.assertEqual(bar.value(), 0)
+            self.assertEqual(bar.sweep.state(), bar.sweep.State.Stopped)
+
+    def test_mode_help_tracks_selection_and_limit(self):
+        from similarity_cards import MODES
+        picker = self.win.picker
+        for index, mode in enumerate(MODES):
+            picker.mode_box.setCurrentIndex(index)
+            tip = picker.mode_help.toolTip()
+            self.assertEqual(tip, picker.mode_box.itemData(index, Qt.ToolTipRole))
+            self.assertIn(t("match.flow." + mode), tip)
+            self.assertIn("↓", tip)
+        picker.mode_box.setCurrentIndex(MODES.index("random"))
+        picker.limit.setValue(100)
+        self.assertIn(t("match.flow.pool", n=300), picker.mode_help.toolTip())
+        self.assertIn(t("match.flow.results", n=100), picker.mode_help.toolTip())
+
+    def test_similarity_chain_preview_and_favorites(self):
+        picker = self.win.picker
+        self.wait_for(lambda: self.viewer.collection.ready)
+        one = [("1. [総合 0.9920 | タグ 0.9870 | 見た目 1.0000] image", self.files[1])]
+        two = [("[87%]", self.files[2])]
+        with patch("analysis_panes.run_similar_search_process", side_effect=[(one, 0, ""), (two, 0, "")]) as run:
+            picker.search(self.files[0])
+            self.wait_for(lambda: picker.matches.reference is not None)
+            self.assertIn("99.20%", picker.history_box.currentText())
+            viewport = picker.grid.viewport()
+            rect = picker.grid.visualRect(picker.grid.images.index(0))
+            pos = rect.center()
+            self.app.sendEvent(viewport, QMouseEvent(
+                QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            self.wait_for(picker.matches.preview.isVisible)
+            self.assertIn("99.20%", picker.matches.caption.text())
+            self.assertNotIn("PERFECT", picker.matches.caption.text())
+            self.assertNotIn("hunt", self.viewer.collection.state)
+            self.app.sendEvent(viewport, QEvent(QEvent.Leave))
+            self.assertFalse(picker.matches.preview.isVisible())
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=picker.matches.heart(rect).center())
+            favorites = self.viewer.collection.state["hunt"]
+            self.assertEqual(len(favorites["pairs"]), 1)
+            self.assertEqual(favorites.get("xp", 0), 0)
+            self.assertFalse(favorites.get("unlocked"))
+            self.assertFalse(self.viewer.collection.explored)
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=rect.center())
+            self.assertEqual(self.viewer.collection.explored, {self.files[1]})
+            self.assertEqual(len(self.viewer.collection.state["hunt"]["pairs"]), 1)
+            self.viewer.show_shelf("favorites")
+            self.assertEqual(self.viewer.cards[0].paths, self.files[1:2])
+            picker.chain_btn.click()
+            self.wait_for(lambda: len(picker.history) == 2)
+            self.assertEqual(picker.current.trail, tuple(self.files[:2]))
+            picker.back_btn.click()
+            self.assertEqual(picker.items, one)
+            self.assertEqual(run.call_count, 2)
+            book = self.viewer.collection.state["hunt"]
+            self.assertIn("first", book["unlocked"])
+            self.assertIn("day", book["unlocked"])
+            self.assertEqual(len(book["pairs"]), 1)
+            self.assertGreater(book["xp"], 0)
+            picker.heart_result(0)
+            picker.heart_result(0)
+            self.assertEqual(self.viewer.collection.state["hunt"], book)
+            from trophy_room import TrophyRoom
+            room = TrophyRoom(picker)
+            self.assertEqual(room.paths, self.files[:2])
+            room.trophy_list.setCurrentRow(0)
+            room.open_pair()
+            self.assertEqual(self.viewer.image_files, self.files[:2])
+            self.win.reload()
+            self.wait_for(lambda: self.viewer.collection.ready)
+            self.assertEqual(self.viewer.collection.state["hunt"], book)
+
+    def test_discovery_rewards_are_per_photo_and_missions_reset_daily(self):
+        from datetime import date, timedelta
+        from discoveries import discover, level, missions
+        from similarity_cards import Search
+        self.wait_for(lambda: self.viewer.collection.ready)
+        library = self.viewer.collection
+        a, b, c = self.files
+        today = date(2026, 12, 20)
+        library.info = {a: (today, "A", ""), b: (date(2025, 5, 1), "B", ""), c: (today, "C", "")}
+        library.worlds = {"A": [a], "B": [b], "C": [c]}
+        tags = {a: {"sky": .8}, b: {"sky": .8, "starry_sky": .9}, c: {}}
+        entry = Search(a, 65, 20, "precise", [], tuple(range(6)))
+        new, xp = discover(library, entry, b, 55, tags, today)
+        self.assertEqual(set(new), {"first", "year", "world", "unseen", "surprise",
+                                    "chain", "season", "forgotten"})
+        self.assertEqual(xp, 5 + 10 + 20 + 10 + 5 + 30*8 + 30*3)
+        self.assertEqual(level(library.state["hunt"]), 4)
+        self.assertEqual(missions(library, tags, today)["stars"], 1)
+        self.assertEqual(missions(library, tags, today+timedelta(days=1))["pick"], 0)
+        entry.source = c
+        self.assertEqual(discover(library, entry, b, 95, tags, today), ([], 0))
+        self.assertEqual(library.state["hunt"]["xp"], xp)
+        self.assertFalse(library.state["hunt"].get("pairs"))
+
+    def test_level_up_toast_does_not_shift_grid(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.collection.state["hunt"] = {"xp": 99}
+        before = view.grid.geometry()
+        view.explore_thumbnail(view.grid.images.index(0))
+        self.app.processEvents()
+        toast = view.level_toast
+        self.assertTrue(toast.isVisible())
+        self.assertIn("Lv.1", toast.text())
+        self.assertIs(self.win.room_btn.parentWidget(), self.win.reload_btn.parentWidget())
+        self.assertLess(self.win.room_btn.x(), self.win.reload_btn.x())
+        from discoveries import level
+        current = level(view.collection.state["hunt"])
+        self.assertTrue(self.win.room_btn.text().startswith(f"Lv.{current} "))
+        with patch("crustel_launcher_gui.TrophyRoom") as room:
+            self.win.room_btn.click()
+            room.assert_called_once_with(self.win)
+            room.return_value.exec.assert_called_once()
+        self.assertTrue(toast.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertTrue(self.win.rect().contains(toast.geometry()))
+        self.assertEqual(view.grid.geometry(), before)
+        self.assertEqual(toast.life.interval(), 3000)
+        self.assertTrue(toast.countdown.isActive())
+        toast.life.start(400)
+        self.wait_for(lambda: toast.life.remainingTime() <= 200)
+        image = toast.grab().toImage()
+        y = round((toast.height() - 8) * image.devicePixelRatio())
+        self.assertEqual(image.pixelColor(image.width() // 4, y), toast.palette().highlight().color())
+        self.assertEqual(image.pixelColor(image.width() * 3 // 4, y), toast.palette().mid().color())
+        self.wait_for(toast.isHidden)
+        self.assertFalse(toast.countdown.isActive())
+
+    def test_exploration_clicks_are_shared_and_persistent(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.grid.select(1)
+        self.assertFalse(view.collection.explored)
+        rect = view.grid.visualRect(view.grid.images.index(1))
+        QTest.mouseClick(view.grid.viewport(), Qt.LeftButton, pos=rect.center())
+        self.assertEqual(view.collection.explored, {self.files[1]})
+        xp = view.collection.state["hunt"]["xp"]
+        self.assertGreater(xp, 0)
+        self.assertFalse(view.collection.favorites)
+        picker = self.win.picker
+        with patch("analysis_panes.run_similar_search_process", return_value=([("[95%]", self.files[1])], 0, "")):
+            picker.search(self.files[0])
+            self.wait_for(lambda: picker.items)
+        target = picker.grid.visualRect(picker.grid.images.index(0))
+        QTest.mouseClick(picker.grid.viewport(), Qt.LeftButton, pos=target.center())
+        self.assertEqual(view.collection.state["hunt"]["xp"], xp)
+        from trophy_room import TrophyRoom
+        room = TrophyRoom(picker)
+        self.assertEqual(room.paths, [self.files[1]])
+        room.close()
+        self.win.reload()
+        self.wait_for(lambda: view.collection.ready)
+        self.assertEqual(view.collection.explored, {self.files[1]})
+        self.assertEqual(view.collection.state["hunt"]["xp"], xp)
+
+    def test_combo_bonus_and_duplicate_click(self):
+        from discoveries import combo, discover
+        self.wait_for(lambda: self.viewer.collection.ready)
+        library = self.viewer.collection
+        for i in range(1, 52):
+            photo = self.root / f"click-{i}.png"
+            _, xp = discover(library, None, photo, None, {})
+            if i > 1:
+                self.assertEqual(xp, 15 + {5:10, 10:20, 25:50, 50:100}.get(i, 0))
+            self.assertEqual(discover(library, None, photo, None, {}), ([], 0))
+        self.assertEqual(combo(library.state["hunt"]), 1)
+
+    def test_similarity_filters_and_scores(self):
+        from similarity_cards import filter_results, score
+        from datetime import date
+        self.wait_for(lambda: self.viewer.collection.ready)
+        library = self.viewer.collection
+        a, b, c = self.files
+        library.info = {a: (date(2025, 1, 1), "one", ""), b: (date(2025, 1, 2), "two", ""),
+                        c: (date(2026, 1, 1), "one", "")}
+        library.seen.add(str(b))
+        library.favorites.add("photo:"+str(a))
+        tags = {a: {"blue_hair": .8}, c: {"blue_hair": .9}}
+        items = [("[95%]", b), ("[85%]", c)]
+        for mode, expected in (("other", b), ("time", c), ("look", c), ("hidden", c), ("precise", b), ("liked", c)):
+            self.assertEqual(filter_results(items, a, mode, 1, library, tags)[0][1], expected)
+        self.assertEqual(score("[95%]"), 95)
+        self.assertEqual(score("1. [総合 0.6034 | タグ 0.5000] file"), 60.34)
+
+    def test_folder_cover_does_not_change_file_order(self):
+        self.wait_for(lambda: self.viewer.collection.ready)
+        view = self.viewer
+        view.toggle_cover(self.files[2])
+        view.show_folders()
+        self.assertEqual(view.cards[0].paths[0], self.files[2])
+        view.open_at(0)
+        self.assertEqual(view.image_files, self.files)
+        view.toggle_cover(self.files[2])
+        view.show_folders()
+        self.assertEqual(view.cards[0].paths[0], self.files[0])
 
     def test_picker_copy_and_open(self):
         picker = self.win.picker
@@ -371,6 +869,96 @@ class QtGuiTests(TestCase):
         picker.copy_btn.click()
         self.wait_for(lambda: (Path(self.settings.pick_out_path()) / "1.png").is_file())
 
+    def test_world_cards_favorites_and_history(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.shelves["worlds"].click()
+        self.assertEqual(len(view.cards), 1)
+        self.assertEqual(view.cards[0].paths, self.files)
+        view.grid.grab()
+        rect = view.grid.visualRect(view.grid.images.index(0))
+        QTest.mouseClick(view.grid.viewport(), Qt.LeftButton, pos=view.card_delegate.star(rect).center())
+        self.assertTrue(view.cards[0].favorite)
+        view.shelves["favorites"].click()
+        self.assertEqual(view.cards[0].world, "wrld_01234567-89ab-cdef-0123-456789abcdef")
+        with patch("ui_panes.open_world") as visit:
+            view.world_btn.click()
+            visit.assert_called_once_with(None, view.cards[0].world)
+        view.open_at(0)
+        self.assertEqual(view.image_files, self.files)
+        view.navigate_back()
+        self.assertEqual(view.mode, "favorites")
+        self.win.reload()
+        self.wait_for(lambda: view.collection.ready)
+        view.show_shelf("favorites")
+        self.assertEqual(len(view.cards), 1)
+        view.toggle_favorite(0)
+        self.assertFalse(view.cards)
+
+    def test_memory_cards_and_progress(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.show_shelf("memories")
+        self.assertEqual(set(view.cards[0].paths), set(self.files))
+        view.show_shelf("awards")
+        self.assertTrue(view.cards[0].complete)
+        self.assertTrue(view.cards[0].show_progress)
+        self.assertEqual(view.cards[1].value, 3)
+        self.assertEqual(view.cards[2].value, 1)
+        view.open_at(0)
+        self.assertEqual(view.image_files, self.files)
+        view.show_folders()
+        self.assertEqual(view.cards[0].value, 3)
+        self.assertEqual(view.cards[0].goal, 3)
+        self.assertFalse(view.cards[0].show_progress)
+        view.set_tag_index({self.files[0]: {"sky": .9}})
+        self.assertTrue(view.cards[0].show_progress)
+        view.set_tag_index({})
+        self.assertTrue(view.cards[0].show_progress)
+
+    def test_folder_ranks_and_theme_counts(self):
+        from memory_collection import Card, Collection
+        for count, worlds, expected in (
+            (99, 0, "Common"), (100, 0, "Rare"), (500, 0, "Epic"),
+            (1000, 0, "Legendary"), (2000, 49, "Legendary"), (2000, 50, "Mythic"),
+        ):
+            card = Card("test", "test", self.files[:1]*count, world_count=worlds, folder=True)
+            self.assertEqual(card.rank, expected)
+            self.assertIn(expected, card.folder_tip())
+        index = {path: {"night": .8, "night_sky": .9} for path in self.files}
+        card = Collection(self.root).folders({"album": self.files}, index)[0]
+        self.assertTrue(card.theme)
+        self.assertIn("3 / 3", card.evidence)
+        self.assertFalse(card.show_progress)
+
+    def test_folder_stack_samples_start_middle_and_end(self):
+        grid = self.viewer.grid
+        paths = [self.root / f"sample-{i}.png" for i in range(5)]
+        for path in paths:
+            Image.new("RGB", (60, 90)).save(path)
+        self.viewer.groups = {"album": paths}
+        self.viewer.show_folders()
+        covers = grid.images.covers(0)
+        self.assertEqual(covers, (paths[0], paths[2], paths[4]))
+        grid.grab()
+        self.wait_for(lambda: all(path in grid.images.icons for path in covers))
+        self.assertFalse(set(paths[1::2]).intersection(grid.images.icons))
+        viewport = grid.viewport()
+        pos = grid.visualRect(grid.images.index(0)).center()
+        self.app.sendEvent(viewport, QMouseEvent(
+            QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton,
+            Qt.NoButton, Qt.NoModifier))
+        delegate = self.viewer.card_delegate
+        self.assertTrue(delegate.timer.isActive())
+        delegate.advance()
+        self.assertTrue(delegate.fade.isActive())
+        grid.grab()
+        self.wait_for(lambda: paths[1] in grid.images.icons)
+        self.app.sendEvent(viewport, QEvent(QEvent.Leave))
+        self.assertFalse(delegate.timer.isActive())
+        self.assertFalse(delegate.fade.isActive())
+        self.assertEqual(delegate.slide, 0)
+
     def test_folder_navigation_and_damaged_db(self):
         sub = self.root / "extra"
         sub.mkdir()
@@ -379,7 +967,13 @@ class QtGuiTests(TestCase):
         self.win.reload()
         self.wait_for(lambda: self.viewer.mode == "folders")
         self.wait_for(lambda: self.win.classifier.status.text())
-        self.viewer.open_at(self.viewer.combo.findData("extra") - 1)
+        model = self.viewer.grid.images
+        row = self.viewer.combo.findData("extra") - 1
+        self.assertEqual(model.covers(row), [sub / "more.png"])
+        self.assertEqual(model.index(row).data(Qt.ToolTipRole).splitlines()[0], str(sub))
+        self.viewer.open_at(row)
+        self.assertIsNone(model.folders)
         self.assertEqual(self.viewer.image_files, [sub / "more.png"])
         self.viewer.navigate_back()
         self.assertEqual(self.viewer.mode, "folders")
+        self.assertEqual(model.covers(row), [sub / "more.png"])
