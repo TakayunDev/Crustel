@@ -130,6 +130,10 @@ def apply_theme(app, theme="system"):
         QListView::item:hover, QTreeView::item:hover {{ background: {hover}; }}
         QListView::item:selected, QTreeView::item:selected {{ background: {accent}; color: white; }}
         QLabel[muted="true"] {{ color: {muted}; }}
+        QLabel#levelToast {{
+            background: {card}; color: {fg}; border: 2px solid {link};
+            border-radius: 10px; padding: 12px 18px 19px;
+        }}
         QLabel[heading="true"] {{ font-weight: 600; font-size: 17px; }}
         QSplitter::handle {{ background: {bg}; }}
         QProgressBar {{ border: none; background: {border}; border-radius: 3px; }}

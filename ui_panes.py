@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 import image_actions
 from image_actions.vrchat import open_world
 from memory_collection import Card, Collection, scan_library
-from collection_cards import CardDelegate, CollectionNotice
+from collection_cards import CardDelegate, CollectionNotice, LevelToast
 from discoveries import combo, discover, level
 from app_logic import scan_images_and_groups
 from i18n_manager import t
@@ -126,6 +126,7 @@ class ViewerPane(QGroupBox):
         self.world_btn = button("", self.visit_world)
         self.world_btn.hide()
         self.notice = CollectionNotice()
+        self.level_toast = LevelToast()
         self.photo = Photo()
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.photo)
@@ -417,7 +418,11 @@ class ViewerPane(QGroupBox):
             text = "   ·   ".join(t("hunt."+key) for key in new[:2])
             if len(new) > 2:
                 text += f"  +{len(new)-2}"
-            self.notice.announce(f"★  Lv.{level(book)}    {text}    +{xp} XP", celebrate=True)
+            if level(book) > level(previous):
+                message = f"★  Lv.{level(previous)} → Lv.{level(book)}    +{xp} XP"
+                self.level_toast.present(grid.window(), message + ("\n" + text if text else ""))
+            else:
+                self.notice.announce(f"★  Lv.{level(book)}    {text}    +{xp} XP", celebrate=True)
 
     def select(self, number):
         self.current_idx = number

@@ -83,6 +83,55 @@ class CollectionNotice(QLabel):
                     painter.drawEllipse(x, y, 4, 4)
 
 
+class LevelToast(CollectionNotice):
+    """Overlay the window where the XP was earned without moving its contents."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("levelToast")
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setWordWrap(True)
+        self.life.setTimerType(Qt.PreciseTimer)
+        self.countdown = QTimer(self)
+        self.countdown.setInterval(33)
+        self.countdown.timeout.connect(self.update)
+        self.life.timeout.connect(self.countdown.stop)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.life.isActive():
+            return
+        track = QRect(12, self.height() - 10, self.width() - 24, 4)
+        remaining = self.life.remainingTime() / self.life.interval()
+        with QPainter(self) as painter:
+            painter.fillRect(track, self.palette().mid())
+            track.setWidth(round(track.width() * remaining))
+            painter.fillRect(track, self.palette().highlight())
+
+    def present(self, window, text):
+        if self.parentWidget() is not window:
+            if self.parentWidget() is not None:
+                self.parentWidget().removeEventFilter(self)
+            self.setParent(window)
+            window.installEventFilter(self)
+        self.announce(text, celebrate=True)
+        self.countdown.start()
+        self.reposition()
+        self.raise_()
+
+    def reposition(self):
+        window = self.parentWidget()
+        width = min(self.sizeHint().width() + 40, max(1, window.width() - 32))
+        height = self.heightForWidth(width)
+        self.setGeometry(window.width() - width - 16, max(0, window.height() - height - 16),
+                         width, height)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize and self.isVisible():
+            self.reposition()
+        return super().eventFilter(obj, event)
+
+
 class CardDelegate(QStyledItemDelegate):
     favorite = Signal(int)
 

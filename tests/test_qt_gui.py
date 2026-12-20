@@ -642,6 +642,30 @@ class QtGuiTests(TestCase):
         self.assertEqual(library.state["hunt"]["xp"], xp)
         self.assertFalse(library.state["hunt"].get("pairs"))
 
+    def test_level_up_toast_does_not_shift_grid(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.collection.state["hunt"] = {"xp": 99}
+        before = view.grid.geometry()
+        view.explore_thumbnail(view.grid.images.index(0))
+        self.app.processEvents()
+        toast = view.level_toast
+        self.assertTrue(toast.isVisible())
+        self.assertIn("Lv.1", toast.text())
+        self.assertTrue(toast.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertTrue(self.win.rect().contains(toast.geometry()))
+        self.assertEqual(view.grid.geometry(), before)
+        self.assertEqual(toast.life.interval(), 3000)
+        self.assertTrue(toast.countdown.isActive())
+        toast.life.start(400)
+        self.wait_for(lambda: toast.life.remainingTime() <= 200)
+        image = toast.grab().toImage()
+        y = round((toast.height() - 8) * image.devicePixelRatio())
+        self.assertEqual(image.pixelColor(image.width() // 4, y), toast.palette().highlight().color())
+        self.assertEqual(image.pixelColor(image.width() * 3 // 4, y), toast.palette().mid().color())
+        self.wait_for(toast.isHidden)
+        self.assertFalse(toast.countdown.isActive())
+
     def test_exploration_clicks_are_shared_and_persistent(self):
         view = self.viewer
         self.wait_for(lambda: view.collection.ready)
