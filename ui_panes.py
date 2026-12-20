@@ -10,7 +10,7 @@ import re
 from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QCompleter, QGroupBox, QLineEdit, QMenu, QSizePolicy,
+    QApplication, QComboBox, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
     QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -91,6 +91,8 @@ class ViewerPane(QGroupBox):
         self.tag_feedback = label(muted=True)
         self.tag_input.textChanged.connect(self.tag_feedback.clear)
         self.crumb = label(heading=True)
+        self.crumb_count = label(muted=True)
+        self.crumb_count.setObjectName("crumbCount")
         self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta_btn = button("", self.update_details)
         self.meta_btn.setCheckable(True)
@@ -106,17 +108,34 @@ class ViewerPane(QGroupBox):
         self.tags.anchorClicked.connect(lambda url: self._open_tag(
             int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier)))
         self.tag_label = label(muted=True)
-        self.details = QWidget()
-        block = QVBoxLayout(self.details)
-        block.setContentsMargins(0, 0, 0, 0)
-        block.addWidget(row(self.meta_btn, self.summary))
+        self.tag_help = label("?")
+        self.tag_help.setObjectName("tagHelp")
+        self.tag_help.setFixedSize(18, 18)
+        self.tag_help.setAlignment(Qt.AlignCenter)
+        self.tag_help.setCursor(Qt.WhatsThisCursor)
+        self.category_title = label(muted=True)
         self.category_label = label()
         self.category_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.category_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        block.addWidget(self.category_label)
         self.classifier.categories_changed.connect(self.refresh_category)
-        block.addWidget(self.metadata)
-        block.addWidget(row(self.tag_label, self.tags))
+
+        self.details = QWidget()
+        self.details.setObjectName("imageDetails")
+        self.details.setAttribute(Qt.WA_StyledBackground)
+        block = QGridLayout(self.details)
+        block.setContentsMargins(10, 7, 10, 7)
+        block.setHorizontalSpacing(12)
+        block.setVerticalSpacing(5)
+        block.setColumnStretch(1, 1)
+        block.addWidget(self.meta_btn, 0, 0)
+        block.addWidget(self.summary, 0, 1)
+        block.addWidget(self.metadata, 1, 0, 1, 2)
+        block.addWidget(self.category_title, 2, 0, Qt.AlignCenter)
+        block.addWidget(self.category_label, 2, 1)
+        block.addWidget(row(self.tag_label, self.tag_help), 3, 0, Qt.AlignHCenter | Qt.AlignTop)
+        block.addWidget(self.tags, 3, 1)
+        self.tags.setObjectName("imageTags")
+        self.tags.document().setDocumentMargin(0)
         self.details.hide()
         self.stack = QStackedWidget()
         self.grid = ImageGrid(tasks, size=136, icon_height=77)
@@ -154,7 +173,7 @@ class ViewerPane(QGroupBox):
         layout = QVBoxLayout(self)
         layout.addWidget(row(self.back_btn, self.next_btn, self.folders_btn, self.combo, self.toggle))
         layout.addWidget(row(self.tag_input, self.tag_button, self.tag_feedback))
-        layout.addWidget(row(self.crumb, *self.shelves.values()))
+        layout.addWidget(row(self.crumb, self.crumb_count, *self.shelves.values()))
         layout.addWidget(self.notice)
         layout.addWidget(self.details)
         layout.addWidget(self.stack, 1)
@@ -194,7 +213,10 @@ class ViewerPane(QGroupBox):
         self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
         self.tag_button.setText(t("viewer.tag_search"))
         self.tag_feedback.clear()
-        self.tag_label.setText(t("viewer.tags") + "\n" + t("viewer.tag_and"))
+        self.category_title.setText(t("viewer.category"))
+        self.tag_label.setText(t("viewer.tags"))
+        self.tag_help.setToolTip(t("viewer.tag_and"))
+        self.tag_help.setAccessibleName(t("viewer.tag_and"))
         self.find_btn.setText(t("viewer.to_similar"))
         self.combo.clear()
         self.combo.addItem(t("common.all"))
@@ -378,7 +400,8 @@ class ViewerPane(QGroupBox):
         count = f"{len(self.image_files):,}"
         if self.mode == "awards":
             count = f"{sum(c.complete for c in self.cards)} / {count}"
-        self.crumb.setText(f"{title}   ·   {count}")
+        self.crumb.setText(title)
+        self.crumb_count.setText(count)
         self.crumb.setToolTip(title)
         self.stack.setCurrentWidget(self.photo if single else self.grid)
         if single:
@@ -603,7 +626,8 @@ class ViewerPane(QGroupBox):
         location = None
         if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
             location = self.classifier.locations.get(self.image_files[self.current_idx])
-        text = f"{t('viewer.category')}  {location[0]} / {location[1]}" if location else ""
+        text = f"{location[0]} / {location[1]}" if location else ""
+        self.category_title.setVisible(bool(text))
         self.category_label.setText(text)
         self.category_label.setToolTip(text)
         self.category_label.setVisible(bool(text))

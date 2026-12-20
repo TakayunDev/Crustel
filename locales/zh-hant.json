@@ -120,7 +120,7 @@
   "tutorial.similar.body": "若顯示資料夾，連按兩下即可開啟。在參考圖片上按右鍵，選擇「{similar}」。連按兩下右上方「{results}」的結果即可在檢視器中查看。",
   "tutorial.tags.title": "依標籤篩選",
   "tutorial.tags.body": "在「{tags}」中點選標籤，按住 Ctrl 點選可新增或移除條件。每個標籤的分數都須達到 35%，結果依最低分由高至低排列。按「{back}」返回。",
-  "viewer.tag_and": "Ctrl+點擊取交集",
+  "viewer.tag_and": "點擊標籤進行搜尋。\n按住 Ctrl 點擊可新增或移除 AND 條件。",
   "tutorial.metadata.title": "查看圖片資訊",
   "tutorial.metadata.body": "選擇圖片，按一下檢視器上方的「{metadata}」，即可查看圖片記錄的拍攝時間、相機資訊及 XMP 欄位。再按一次即可收合。",
   "tutorial.world.title": "開啟 VRChat 世界",
