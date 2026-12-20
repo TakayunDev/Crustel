@@ -147,6 +147,22 @@ class QtGuiTests(TestCase):
         QTest.mouseClick(view.tags.viewport(), Qt.ForwardButton)
         self.assertEqual((view.mode, view.current_idx), ("single", 1))
 
+    def test_return_from_single_reveals_last_photo_in_large_grid(self):
+        view = self.viewer
+        grid = view.grid
+        files = self.files * 300
+        view.go("grid", files)
+        for back in (view.back_btn.click, view.switch_mode, view.photo.closeRequested.emit):
+            view.open_at(750)
+            view.move_image(1)
+            back()
+            self.assertEqual((view.mode, view.current_idx), ("grid", 751))
+            index = grid.images.index(751)
+            self.wait_for(lambda: grid.viewport().rect().contains(grid.visualRect(index)))
+            QTest.qWait(50)
+            self.assertTrue(grid.viewport().rect().contains(grid.visualRect(index)))
+            grid.select(0)
+
     def test_scroll_skips_queued_thumbnails_and_reloads_on_return(self):
         grid = self.viewer.grid
         model = grid.images

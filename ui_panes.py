@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, Signal
+from PySide6.QtCore import QEvent, QPersistentModelIndex, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
@@ -299,9 +299,27 @@ class ViewerPane(QGroupBox):
                 self._search_result_badges, self._result_tags)
 
     def apply(self, state):
+        returning = self.mode == "single" and state[0] == "grid"
+        previous_files, previous_idx = self.image_files, self.current_idx
         (self.mode, self.folder, self.image_files, self.current_idx,
          self._search_result_badges, self._result_tags) = state
+        if returning and self.image_files is previous_files:
+            self.current_idx = previous_idx
         self.render()
+        if returning and self.current_idx >= 0:
+            target = QPersistentModelIndex(self.grid.currentIndex())
+
+            def reveal():
+                if not target.isValid() or self.mode != "grid" or self.grid.currentIndex() != target:
+                    return
+                # QListView lays out large grids in batches after the model reset.
+                index = self.grid.currentIndex()
+                if not self.grid.visualRect(index).isValid():
+                    QTimer.singleShot(16, self.grid, reveal)
+                    return
+                self.grid.scrollTo(index, self.grid.ScrollHint.PositionAtCenter)
+
+            QTimer.singleShot(0, self.grid, reveal)
 
     def go(self, mode, files, number=0, folder=None, badges=None, tags=()):
         if self.image_files or self.mode in SHELVES:
