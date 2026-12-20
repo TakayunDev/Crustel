@@ -354,6 +354,29 @@ class QtGuiTests(TestCase):
         view.tag_button.click()
         self.assertEqual(view.image_files, self.files[:2])
 
+    def test_tags_expand_only_when_needed(self):
+        view = self.viewer
+        self.wait_for(lambda: view._visible_tags)
+        path = view.image_files[view.current_idx].absolute()
+        view._tag_index[path] = {f"long_tag_{i}": .8 for i in range(16)}
+        view.refresh_tags()
+        self.app.processEvents()
+        self.assertTrue(view.tag_more.isVisible())
+        line = view.tags.height()
+        self.assertLess(line, 40)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.assertGreater(view.tags.height(), line)
+        self.assertIn("long_tag_15", view.tags.toPlainText())
+        self.assertEqual(view.tag_more.text(), "▴  " + t("viewer.collapse_tags"))
+        view.tag_more.click()
+        self.assertEqual(view.tags.height(), line)
+        self.assertEqual(view.tag_more.text(), "▾  " + t("viewer.expand_tags"))
+        view._tag_index[path] = {"sky": .9}
+        view.refresh_tags()
+        self.app.processEvents()
+        self.assertTrue(view.tag_more.isHidden())
+
     def test_viewer_tags_history_metadata_and_single_image(self):
         view = self.viewer
         self.wait_for(lambda: len(view.grid.images.icons) == 3)

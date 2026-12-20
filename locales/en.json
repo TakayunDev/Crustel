@@ -191,6 +191,8 @@
   "viewer.metadata": "Metadata",
   "viewer.modified": "Modified",
   "viewer.no_metadata": "No embedded metadata to display.",
+  "viewer.expand_tags": "Show all",
+  "viewer.collapse_tags": "Collapse",
   "viewer.tags": "Tags",
   "viewer.tags_missing": "Run classification to display tags.",
   "viewer.title": "Image Viewer",

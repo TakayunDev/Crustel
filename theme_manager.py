@@ -132,6 +132,14 @@ def apply_theme(app, theme="system"):
         QLabel[muted="true"] {{ color: {muted}; }}
         QWidget#imageDetails {{ background: {bg}; border-radius: 8px; }}
         QTextBrowser#imageTags {{ background: transparent; border: none; padding: 0; }}
+        QPushButton#tagMore {{
+            padding: 1px 8px; color: {fg}; background: {card}; border: 1px solid {border};
+            border-radius: 5px; font-size: 12px; font-weight: 600;
+        }}
+        QPushButton#tagMore:hover, QPushButton#tagMore:focus {{
+            background: {hover}; border-color: {link};
+        }}
+        QPushButton#tagMore:pressed {{ background: {border}; }}
         QLabel#crumbCount {{ background: {bg}; border-radius: 8px; padding: 2px 7px; }}
         QLabel#helpIcon {{
             color: {muted}; border: 1px solid {muted}; border-radius: 9px;

@@ -191,6 +191,8 @@
   "viewer.metadata": "메타데이터",
   "viewer.modified": "수정일",
   "viewer.no_metadata": "표시할 내장 메타데이터가 없습니다.",
+  "viewer.expand_tags": "모두 보기",
+  "viewer.collapse_tags": "접기",
   "viewer.tags": "태그",
   "viewer.tags_missing": "분류를 실행하면 태그가 표시됩니다.",
   "viewer.title": "이미지 뷰어",

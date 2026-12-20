@@ -23,7 +23,7 @@ from app_logic import scan_images_and_groups
 from i18n_manager import t
 from image_grid import ImageGrid, Photo, decode
 from image_metadata import read_image_metadata
-from image_tags import DISPLAY_LIMIT, matching_images
+from image_tags import matching_images
 from qt_support import button, image_menu, invoke, label, row
 
 
@@ -103,7 +103,13 @@ class ViewerPane(QGroupBox):
         self.metadata.setOpenLinks(False)
         self.metadata.anchorClicked.connect(self._open_link)
         self.tags = QTextBrowser()
-        self.tags.setFixedHeight(65)
+        self.tags.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tag_more = button("", self.toggle_tags)
+        self.tag_more.setObjectName("tagMore")
+        self.tag_more.setCursor(Qt.PointingHandCursor)
+        self.tag_more.hide()
+        self.tags_expanded = False
+        self.tag_width = 0
         self.tags.setOpenLinks(False)
         self.tags.anchorClicked.connect(lambda url: self._open_tag(
             int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier)))
@@ -128,12 +134,13 @@ class ViewerPane(QGroupBox):
         block.setVerticalSpacing(5)
         block.setColumnStretch(1, 1)
         block.addWidget(self.meta_btn, 0, 0)
-        block.addWidget(self.summary, 0, 1)
-        block.addWidget(self.metadata, 1, 0, 1, 2)
+        block.addWidget(self.summary, 0, 1, 1, 2)
+        block.addWidget(self.metadata, 1, 0, 1, 3)
         block.addWidget(self.category_title, 2, 0, Qt.AlignCenter)
-        block.addWidget(self.category_label, 2, 1)
+        block.addWidget(self.category_label, 2, 1, 1, 2)
         block.addWidget(row(self.tag_label, self.tag_help), 3, 0, Qt.AlignHCenter | Qt.AlignTop)
         block.addWidget(self.tags, 3, 1)
+        block.addWidget(self.tag_more, 3, 2, Qt.AlignTop)
         self.tags.setObjectName("imageTags")
         self.tags.document().setDocumentMargin(0)
         self.details.hide()
@@ -189,6 +196,8 @@ class ViewerPane(QGroupBox):
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind == QEvent.Resize and watched is self.tags.viewport():
+            self.layout_tags()
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
             button = event.button()
             if button in (Qt.BackButton, Qt.ForwardButton):
@@ -603,6 +612,35 @@ class ViewerPane(QGroupBox):
                 [(f"[{score:.0%}]", path) for path, score in matches], selected, result_tags=tags
             )
 
+    def toggle_tags(self):
+        self.tags_expanded = not self.tags_expanded
+        self.layout_tags()
+
+    def layout_tags(self):
+        # Measure the full column, including space occupied by the toggle.
+        margin = self.details.layout().contentsMargins().right()
+        available = self.details.width() - margin - self.tags.x()
+        overflow = self.tag_width > available
+        self.tag_more.setVisible(overflow)
+        expanded = overflow and self.tags_expanded
+        action = t("viewer.collapse_tags" if expanded else "viewer.expand_tags")
+        self.tag_more.setText(("▴  " if expanded else "▾  ") + action)
+        self.tag_more.setAccessibleName(action)
+        self.tags.setLineWrapMode(QTextBrowser.WidgetWidth if expanded else QTextBrowser.NoWrap)
+        self.tags.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if expanded else Qt.ScrollBarAlwaysOff)
+        line = self.tags.fontMetrics().lineSpacing() + 3
+        height = int(self.tags.document().size().height()) + 2 if expanded else line
+        self.tags.setFixedHeight(max(line, min(height, line * 6)))
+        if not expanded:
+            self.tags.horizontalScrollBar().setValue(0)
+            self.tags.verticalScrollBar().setValue(0)
+
+    def measure_tags(self):
+        self.tags_expanded = False
+        self.tags.setLineWrapMode(QTextBrowser.NoWrap)
+        self.tag_width = self.tags.document().idealWidth()
+        self.layout_tags()
+
     def refresh_tags(self):
         self._visible_tags = []
         if self.mode in CARD_MODES or self.current_idx < 0:
@@ -610,10 +648,9 @@ class ViewerPane(QGroupBox):
         scores = self._tag_index.get(self.image_files[self.current_idx].absolute())
         if not scores:
             self.tags.setPlainText(t("viewer.tags_missing") if scores is None else "—")
+            self.measure_tags()
             return
-        names = list(scores)[:DISPLAY_LIMIT]
-        names.extend(name for name in self._result_tags if name in scores and name not in names)
-        self._visible_tags = [(name, scores[name]) for name in names]
+        self._visible_tags = list(scores.items())
         links = []
         for i, (name, score) in enumerate(self._visible_tags):
             text = f"{escape(name)} {score:.0%}"
@@ -621,6 +658,7 @@ class ViewerPane(QGroupBox):
                 text = f'<b style="background:#295ab9;color:white"> ✓ {text} </b>'
             links.append(f'<a href="{i}">{text}</a>')
         self.tags.setHtml(" &nbsp; · &nbsp; ".join(links))
+        self.measure_tags()
 
     def refresh_category(self):
         location = None

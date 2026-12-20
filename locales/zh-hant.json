@@ -191,6 +191,8 @@
   "viewer.metadata": "中繼資料",
   "viewer.modified": "修改時間",
   "viewer.no_metadata": "沒有可顯示的內嵌中繼資料。",
+  "viewer.expand_tags": "全部展開",
+  "viewer.collapse_tags": "收合",
   "viewer.tags": "標籤",
   "viewer.tags_missing": "執行分類後即可查看標籤。",
   "viewer.title": "圖片瀏覽器",

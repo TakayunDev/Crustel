@@ -191,6 +191,8 @@
   "viewer.metadata": "Métadonnées",
   "viewer.modified": "Modifié le",
   "viewer.no_metadata": "Aucune métadonnée intégrée à afficher.",
+  "viewer.expand_tags": "Tout afficher",
+  "viewer.collapse_tags": "Réduire",
   "viewer.tags": "Tags",
   "viewer.tags_missing": "Lancez la catégorisation pour afficher les tags.",
   "viewer.title": "Visionneuse d’images",

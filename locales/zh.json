@@ -191,6 +191,8 @@
   "viewer.metadata": "元数据",
   "viewer.modified": "修改时间",
   "viewer.no_metadata": "没有可显示的嵌入式元数据。",
+  "viewer.expand_tags": "展开全部",
+  "viewer.collapse_tags": "收起",
   "viewer.tags": "标签",
   "viewer.tags_missing": "运行分类后可查看标签。",
   "viewer.title": "图片浏览器",
