@@ -284,6 +284,23 @@ def run_similar_search_process(
     return parsed, returncode, "\n".join(stderr_lines)
 
 
+def redownload_tag_model(repo_id: str, cache_dir: Path) -> None:
+    """Refresh the files used by timm and the WD tag reader."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import RemoteEntryNotFoundError
+
+    def download(filename):
+        hf_hub_download(repo_id=repo_id, filename=filename,
+                        cache_dir=cache_dir, force_download=True)
+
+    download("config.json")
+    download("selected_tags.csv")
+    try:
+        download("model.safetensors")
+    except RemoteEntryNotFoundError:
+        download("pytorch_model.bin")
+
+
 def run_classify_process(
     img_dir: Path,
     db_path: str,
@@ -291,6 +308,7 @@ def run_classify_process(
     on_line: Callable[[str, int], None],
     tag_model: str = DEFAULT_TAG_MODEL,
     *,
+    no_cache: bool = False,
     cancel_event: threading.Event | None = None,
 ) -> tuple[int, str, str] | None:
     """Return None when this classification was cancelled."""
@@ -307,6 +325,8 @@ def run_classify_process(
     )
     if dry_run:
         cmd.append("--dry-run")
+    if no_cache:
+        cmd.append("--no-cache")
 
     proc = subprocess.Popen(
         cmd,

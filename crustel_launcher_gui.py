@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from analysis_panes import ClassifierPane, PickerPane
 from discoveries import level
 from trophy_room import TrophyRoom
-from app_logic import stop_child_processes
+from app_logic import redownload_tag_model, stop_child_processes
 from config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
 from i18n_manager import set_language, t
 from image_tags import load_image_tags
@@ -87,8 +87,10 @@ def _get_commit_id() -> str:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent, settings):
+    def __init__(self, parent, settings, launcher=None):
         super().__init__(parent)
+        self.launcher = launcher or parent
+        self.downloading = False
         self.setWindowTitle(t("settings.title"))
         self.setMinimumWidth(620)
         self.settings = settings
@@ -105,12 +107,44 @@ class SettingsDialog(QDialog):
         self.model = QComboBox()
         self.model.addItems(TAG_MODELS)
         self.model.setCurrentText(settings.tag_model)
-        form.addRow(t("settings.tag_model"), self.model)
+        self.download_btn = button(t("settings.redownload"), self.redownload)
+        self.download_btn.setEnabled(self.launcher.classifier.run_btn.isEnabled())
+        form.addRow(t("settings.tag_model"), row(self.model, self.download_btn))
         hint = label(t("settings.tag_model_hint"), muted=True)
         hint.setWordWrap(True)
         form.addRow(hint)
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+
+    def reject(self):
+        if not self.downloading:
+            super().reject()
+
+    def redownload(self):
+        settings = self.values()
+        target = Path(settings.db_path()).parent / "models"
+        if QMessageBox.question(
+            self, t("settings.redownload"),
+            t("settings.download_prompt", model=settings.tag_model, folder=target),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
+        self.downloading = True
+        self.setEnabled(False)
+        self.download_btn.setText(t("settings.downloading"))
+
+        def finish(error=None):
+            self.downloading = False
+            self.setEnabled(True)
+            self.download_btn.setText(t("settings.redownload"))
+            if error is not None:
+                QMessageBox.warning(self, t("common.error"), str(error))
+            else:
+                QMessageBox.information(self, t("settings.redownload"), t("settings.download_done"))
+
+        self.launcher.tasks.run(
+            lambda: redownload_tag_model(settings.tag_model, target), finish, finish
+        )
 
     def browse(self, entry):
         path = QFileDialog.getExistingDirectory(self, t("common.select"), entry.text())
@@ -368,7 +402,7 @@ class SingleWindowLauncher(QMainWindow):
 
     def edit_settings(self):
         owner = self.tutorial if self.tutorial.isVisible() else self
-        dialog = SettingsDialog(owner, self.settings)
+        dialog = SettingsDialog(owner, self.settings, self)
         if dialog.exec() == QDialog.Accepted:
             updated = dialog.values()
             if updated != self.settings:

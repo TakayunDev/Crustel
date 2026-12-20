@@ -370,6 +370,7 @@ class ClassifierPane(WorkerPane):
         super().__init__(tasks)
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
+        self.rebuild_btn = button("", self.confirm_rebuild)
         self.state_changed.connect(self.refresh_stop)
         self.categories = ImageGrid(tasks, size=256)
         self.categories.use_preview_list()
@@ -385,7 +386,7 @@ class ClassifierPane(WorkerPane):
         self.level = ()
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
-        self.layout_box.addWidget(row(self.up, self.location, self.run_btn))
+        self.layout_box.addWidget(row(self.up, self.location, self.rebuild_btn, self.run_btn))
         self.layout_box.addWidget(self.categories, 1)
         self.add_progress(self.stop_btn)
         self.generation = 0
@@ -395,6 +396,7 @@ class ClassifierPane(WorkerPane):
         self.setTitle(t("classifier.title"))
         self.log_btn.refresh_language()
         self.run_btn.setText(t("classifier.run"))
+        self.rebuild_btn.setText(t("classifier.rebuild"))
         self.refresh_stop()
         self.up.setToolTip(t("common.back"))
         self.update_location()
@@ -472,6 +474,7 @@ class ClassifierPane(WorkerPane):
         self.tasks.run(partial(load_categories, Path(self.settings.db_path())), loaded, failed)
 
     def refresh_stop(self):
+        self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
         stopping = self.cancel_event.is_set()
         self.stop_btn.setVisible(not self.run_btn.isEnabled())
         self.stop_btn.setEnabled(not stopping)
@@ -482,7 +485,17 @@ class ClassifierPane(WorkerPane):
             self.cancel_event.set()
             self.state_changed.emit()
 
-    def start(self, resume=None):
+    def confirm_rebuild(self):
+        settings = self.settings
+        answer = QMessageBox.question(
+            self, t("classifier.rebuild"),
+            t("classifier.rebuild_prompt", folder=settings.img_dir, model=settings.tag_model),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if answer == QMessageBox.Yes and settings is self.settings:
+            self.start(no_cache=True)
+
+    def start(self, resume=None, *, no_cache=False):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
@@ -490,6 +503,8 @@ class ClassifierPane(WorkerPane):
         self.cancel_event = Event()
         work = partial(run_classify_process, Path(settings.img_dir), db, False,
                        self.line.emit, settings.tag_model, cancel_event=self.cancel_event)
+        if no_cache:
+            work = partial(work, no_cache=True)
 
         def done(result):
             if result is None:

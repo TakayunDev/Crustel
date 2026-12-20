@@ -18,7 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from config_manager import LauncherSettings, TAG_MODELS
 from crustel_launcher_gui import SettingsDialog, SingleWindowLauncher
@@ -574,6 +574,21 @@ class QtGuiTests(TestCase):
             self.assertEqual(pane.result_key, "common.done")
         guide.close()
 
+    def test_rebuild_requires_confirmation_and_skips_cache_once(self):
+        pane = self.win.classifier
+        with patch("analysis_panes.run_classify_process", return_value=None) as run, \
+                patch.object(QMessageBox, "question", side_effect=[QMessageBox.No, QMessageBox.Yes]):
+            pane.rebuild_btn.click()
+            run.assert_not_called()
+            pane.rebuild_btn.click()
+            self.assertFalse(pane.rebuild_btn.isEnabled())
+            self.wait_for(pane.rebuild_btn.isEnabled)
+            self.assertTrue(run.call_args.kwargs["no_cache"])
+            pane.run_btn.click()
+            self.wait_for(pane.run_btn.isEnabled)
+            self.assertEqual(run.call_count, 2)
+            self.assertFalse(run.call_args.kwargs.get("no_cache", False))
+
     def test_main_cancel_does_not_resume_similarity_search(self):
         pane = self.win.classifier
         def wait_for_stop(*args, cancel_event):
@@ -601,6 +616,41 @@ class QtGuiTests(TestCase):
             guide.previous.click()
             self.assertEqual(guide.index, 0)
         guide.close()
+
+    def test_model_redownload_uses_selected_model_and_cache(self):
+        set_language("ja")
+        dialog = SettingsDialog(self.win, self.settings)
+        self.assertEqual(dialog.download_btn.text(), "再ダウンロード")
+        dialog.model.setCurrentIndex(1)
+        target = dialog.values().cache_path() / "models"
+        with patch.object(QMessageBox, "question", side_effect=[QMessageBox.No, QMessageBox.Yes]) as question, \
+                patch.object(QMessageBox, "information") as info, \
+                patch("huggingface_hub.hf_hub_download") as download:
+            dialog.download_btn.click()
+            prompt = question.call_args.args[2]
+            for text in (dialog.model.currentText(), str(target), "大容量の通信", "混在", "全件再解析"):
+                self.assertIn(text, prompt)
+            download.assert_not_called()
+            dialog.download_btn.click()
+            self.assertFalse(dialog.isEnabled())
+            self.assertEqual(dialog.download_btn.text(), "ダウンロード中…")
+            self.wait_for(dialog.isEnabled)
+            info.assert_called_once()
+            self.assertIn("全件再解析", info.call_args.args[2])
+            self.assertIn("今回ダウンロードしたモデルを使って", info.call_args.args[2])
+            self.assertEqual(download.call_count, 3)
+            for filename in ("config.json", "selected_tags.csv", "model.safetensors"):
+                download.assert_any_call(repo_id=dialog.model.currentText(), filename=filename,
+                                         cache_dir=target, force_download=True)
+
+    def test_model_redownload_failure_allows_retry(self):
+        dialog = SettingsDialog(self.win, self.settings)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+                patch.object(QMessageBox, "warning") as warning, \
+                patch("huggingface_hub.hf_hub_download", side_effect=OSError("offline")):
+            dialog.download_btn.click()
+            self.wait_for(dialog.download_btn.isEnabled)
+            self.assertEqual(warning.call_args.args[-1], "offline")
 
     def test_settings_languages_tutorial_and_classification(self):
         dialog = SettingsDialog(self.win, self.settings)
