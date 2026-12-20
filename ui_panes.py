@@ -109,7 +109,7 @@ class ViewerPane(QGroupBox):
             int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier)))
         self.tag_label = label(muted=True)
         self.tag_help = label("?")
-        self.tag_help.setObjectName("tagHelp")
+        self.tag_help.setObjectName("helpIcon")
         self.tag_help.setFixedSize(18, 18)
         self.tag_help.setAlignment(Qt.AlignCenter)
         self.tag_help.setCursor(Qt.WhatsThisCursor)

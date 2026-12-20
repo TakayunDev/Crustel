@@ -46,6 +46,10 @@ def difference(info, a, b):
     return abs((day-other).days), bool(world and destination and world != destination)
 
 
+def candidate_count(mode, limit):
+    return limit if mode == "precise" else max(200, limit * 3)
+
+
 def filter_results(items, source, mode, limit, library, tags):
     pool = list(items)
     if mode == "look":

@@ -599,6 +599,20 @@ class QtGuiTests(TestCase):
             self.assertEqual(run.call_args.args[-1], self.settings.tag_model)
             self.assertFalse(run.call_args.args[2])
 
+    def test_mode_help_tracks_selection_and_limit(self):
+        from similarity_cards import MODES
+        picker = self.win.picker
+        for index, mode in enumerate(MODES):
+            picker.mode_box.setCurrentIndex(index)
+            tip = picker.mode_help.toolTip()
+            self.assertEqual(tip, picker.mode_box.itemData(index, Qt.ToolTipRole))
+            self.assertIn(t("match.flow." + mode), tip)
+            self.assertIn("↓", tip)
+        picker.mode_box.setCurrentIndex(MODES.index("random"))
+        picker.limit.setValue(100)
+        self.assertIn(t("match.flow.pool", n=300), picker.mode_help.toolTip())
+        self.assertIn(t("match.flow.results", n=100), picker.mode_help.toolTip())
+
     def test_similarity_chain_preview_and_favorites(self):
         picker = self.win.picker
         self.wait_for(lambda: self.viewer.collection.ready)

@@ -3,6 +3,7 @@
 
 """Qt controls for classification and similarity worker processes."""
 from functools import partial
+from html import escape
 from pathlib import Path
 import shutil
 from threading import Event
@@ -23,7 +24,7 @@ from image_grid import ImageGrid
 from discoveries import combo, level, save_pair
 from theme_manager import apply_window_corners, windows_caption_colors
 from trophy_room import TrophyRoom
-from similarity_cards import MODES, MatchDelegate, Search, filter_results, preview_image, score
+from similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
 from qt_support import LogButton, button, image_menu, label, row, stop_button
 
 
@@ -489,6 +490,13 @@ class PickerPane(WorkerPane):
         self.history_box.activated.connect(self.restore_search)
         self.mode_box = QComboBox()
         self.mode_box.addItems(MODES)
+        self.mode_help = label("?")
+        self.mode_help.setObjectName("helpIcon")
+        self.mode_help.setFixedSize(18, 18)
+        self.mode_help.setAlignment(Qt.AlignCenter)
+        self.mode_help.setCursor(Qt.WhatsThisCursor)
+        self.mode_help.setToolTipDuration(15000)
+        self.mode_box.currentIndexChanged.connect(self.update_mode_help)
         self.back_btn = button("←", self.back)
         self.chain_btn = button("", self.chain)
         self.room_btn = button("", self.show_room)
@@ -508,6 +516,7 @@ class PickerPane(WorkerPane):
         self.limit = QSpinBox()
         self.limit.setRange(1, 10000)
         self.limit.setValue(20)
+        self.limit.valueChanged.connect(self.refresh_mode_flows)
         self.weight_label = label()
         self.limit_label = label()
         self.grid = ImageGrid(tasks, 156, multiple=True)
@@ -523,7 +532,7 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
         self.layout_box.addWidget(row(self.weight_label, self.weight, self.weight_value,
                                        self.limit_label, self.limit))
-        self.layout_box.addWidget(row(self.mode_box, self.chain_btn, self.room_btn))
+        self.layout_box.addWidget(row(self.mode_box, self.mode_help, self.chain_btn, self.room_btn))
         self.layout_box.addWidget(row(self.back_btn, self.history_box))
         self.layout_box.addWidget(self.grid, 1)
         self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
@@ -536,6 +545,7 @@ class PickerPane(WorkerPane):
         self.history_box.setPlaceholderText(t("match.history"))
         for i, key in enumerate(MODES):
             self.mode_box.setItemText(i, t("match."+key))
+        self.refresh_mode_flows()
         self.refresh_actions()
         self.log_btn.refresh_language()
         self.query.setPlaceholderText(t("picker.query_label"))
@@ -563,6 +573,25 @@ class PickerPane(WorkerPane):
             self.activateWindow()
         self.query.setText(str(path))
         self.start(chain=any(item[1] == path for item in self.items))
+
+    def refresh_mode_flows(self):
+        limit = self.limit.value()
+        for i, mode in enumerate(MODES):
+            steps = [t("match.flow.source")]
+            if mode != "precise":
+                steps.append(t("match.flow.pool", n=candidate_count(mode, limit)))
+            steps.extend([t("match.flow." + mode), t("match.flow.results", n=limit)])
+            title = escape(self.mode_box.itemText(i))
+            flow = "<br>↓<br>".join(escape(step) for step in steps)
+            tip = f'<div align="center"><b>{title}</b><br><br>{flow}</div>'
+            self.mode_box.setItemData(i, tip, Qt.ToolTipRole)
+            self.mode_box.setItemData(i, " → ".join(steps), Qt.AccessibleDescriptionRole)
+        self.update_mode_help()
+
+    def update_mode_help(self):
+        self.mode_help.setToolTip(self.mode_box.currentData(Qt.ToolTipRole))
+        self.mode_help.setAccessibleName(self.mode_box.currentText())
+        self.mode_help.setAccessibleDescription(self.mode_box.currentData(Qt.AccessibleDescriptionRole))
 
     def context(self, number, pos):
         extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
@@ -714,7 +743,7 @@ class PickerPane(WorkerPane):
                 source = Path(text.partition(": ")[2]).absolute()
             self.line.emit(text, step)
 
-        pool_size = limit if mode == "precise" else max(200, limit*3)
+        pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
                        str(pool_size), Path(settings.img_dir), report)
 
