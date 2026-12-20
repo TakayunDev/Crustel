@@ -57,6 +57,66 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_theme_menu_and_persistence(self):
+        from config_manager import THEMES, load_settings, save_settings
+        from theme_manager import PALETTES
+
+        path = self.root / "settings.json"
+        actions = self.win.theme_groups["theme"].actions()
+        self.assertEqual(tuple(a.data() for a in actions), THEMES)
+        self.assertTrue(actions[0].isChecked())
+        with patch("crustel_launcher_gui.save_settings", lambda settings: save_settings(settings, path)):
+            for action in actions[1:] + actions[:1]:
+                action.trigger()
+                self.app.processEvents()
+                theme = action.data()
+                self.assertTrue(action.isChecked())
+                self.assertEqual(load_settings(path).theme, theme)
+                self.assertEqual(SettingsDialog(self.win, self.settings).values().theme, theme)
+                if theme != "system":
+                    self.assertEqual(self.win.palette().window().color().name(), PALETTES[theme][0])
+            self.win.theme_groups["light_theme"].actions()[1].trigger()
+            self.win.theme_groups["dark_theme"].actions()[-1].trigger()
+            saved = load_settings(path)
+            self.assertEqual((saved.light_theme, saved.dark_theme), ("pink", "cosmic"))
+            self.assertEqual(SettingsDialog(self.win, saved).values(), saved)
+            for mode, key in [(Qt.ColorScheme.Dark, "cosmic"), (Qt.ColorScheme.Light, "pink")]:
+                self.win.apply_current_theme(mode)
+                self.assertEqual(self.app.palette().window().color().name(), PALETTES[key][0])
+            actions[2].trigger()
+            self.win.apply_current_theme(Qt.ColorScheme.Dark)
+            self.assertEqual(self.app.palette().window().color().name(), PALETTES["arctic"][0])
+            self.assertEqual(load_settings(path).dark_theme, "cosmic")
+        path.write_text('{"theme":"unknown"}')
+        self.assertEqual(load_settings(path).theme, "system")
+
+    def test_theme_hover_preview(self):
+        from theme_manager import PALETTES
+
+        original = self.app.palette().window().color()
+        with patch("crustel_launcher_gui.save_settings") as save:
+            for field, key in (("theme", "pink"), ("dark_theme", "dark"), ("light_theme", "light")):
+                group = self.win.theme_groups[field]
+                menu = group.parent()
+                menu.popup(self.win.mapToGlobal(self.win.rect().topLeft()))
+                action = group.actions()[1 if field == "theme" else 0]
+                QTest.mouseMove(menu, menu.actionGeometry(action).center())
+                QTest.qWait(180)
+                self.assertEqual(self.app.palette().window().color().name(), PALETTES[key][0])
+                self.assertEqual(getattr(self.settings, field), "system")
+                QTest.keyClick(menu, Qt.Key_Escape)
+                self.assertEqual(self.app.palette().window().color(), original)
+            save.assert_not_called()
+            menu = self.win.theme_menu
+            menu.popup(self.win.mapToGlobal(self.win.rect().topLeft()))
+            pos = menu.actionGeometry(menu.actions()[2]).center()
+            QTest.mouseMove(menu, pos)
+            QTest.qWait(180)
+            QTest.mouseClick(menu, Qt.LeftButton, pos=pos)
+            self.assertEqual(self.settings.theme, "arctic")
+            self.assertEqual(self.app.palette().window().color().name(), PALETTES["arctic"][0])
+            save.assert_called_once()
+
     def close_window(self):
         with patch("crustel_launcher_gui.stop_child_processes"):
             self.win.close()

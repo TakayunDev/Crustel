@@ -1,20 +1,38 @@
 # SPDX-FileCopyrightText: 2026 Crustel contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Qt palette and shared controls, following the OS color scheme."""
+"""Qt palette and shared controls, with system and fox color schemes."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 
 
-def apply_theme(app):
-    dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
-    if dark:
-        bg, card, fg, muted, border, accent, hover = (
-            "#151920", "#202632", "#edf2fb", "#a7b4c9", "#384354", "#375ec5", "#303c51")
-    else:
-        bg, card, fg, muted, border, accent, hover = (
-            "#f0f3f8", "#ffffff", "#182439", "#53647b", "#ccd5e2", "#245ac8", "#e5edfb")
-    link = "#91bcff" if dark else accent
+# Window, surface, text, secondary text, border, accent, hover, link.
+PALETTES = {
+    "dark": ("#151920", "#202632", "#edf2fb", "#a7b4c9", "#384354", "#375ec5", "#303c51", "#91bcff"),
+    "light": ("#f0f3f8", "#ffffff", "#182439", "#53647b", "#ccd5e2", "#245ac8", "#e5edfb", "#245ac8"),
+    "pink": ("#ffe7ef", "#fff9fb", "#491c37", "#86506b", "#edb5cc", "#bc2868", "#ffd1e4", "#ac205a"),
+    "arctic": ("#dff4fb", "#f7fdff", "#0e3449", "#416880", "#a4d7e7", "#006c91", "#c0eafa", "#006088"),
+    "bond": ("#101113", "#202124", "#fff5df", "#cdbfa7", "#574d39", "#88621f", "#403625", "#f6ce83"),
+    "nine": ("#210e15", "#35151d", "#fff2d7", "#e0b3a1", "#794134", "#b72e24", "#60272a", "#ffbe59"),
+    "snow": ("#f3f2fc", "#ffffff", "#292940", "#615e80", "#d4d2ec", "#6656a4", "#e4dffc", "#5a4a9a"),
+    "cosmic": ("#0e1029", "#1d1e42", "#f1efff", "#bcb9e4", "#45467b", "#7550cf", "#35346a", "#78e4f7"),
+}
+
+
+def theme_icon(theme):
+    colors = PALETTES.get(theme, PALETTES["light"])
+    pixmap = QPixmap(32, 32)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(Qt.transparent)
+    with QPainter(pixmap) as painter:
+        for x, color in zip((0, 5, 10), (colors[0], colors[5], colors[7] if theme != "system" else "#151920")):
+            painter.fillRect(x, 2, 5, 12, QColor(color))
+    return QIcon(pixmap)
+
+
+def apply_theme(app, theme="system"):
+    system = "dark" if app.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
+    bg, card, fg, muted, border, accent, hover, link = PALETTES.get(theme, PALETTES[system])
     pal = QPalette()
     for role, color in {
         "Window": bg, "WindowText": fg, "Base": card, "AlternateBase": bg,

@@ -12,8 +12,10 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--worker"]:
     run_worker(sys.argv[2:])
     raise SystemExit(0)
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCursor, QIcon
+from dataclasses import replace
+
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter,
@@ -22,11 +24,11 @@ from PySide6.QtWidgets import (
 
 from analysis_panes import ClassifierPane, PickerPane
 from app_logic import stop_child_processes
-from config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS
+from config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
 from i18n_manager import set_language, t
 from image_tags import load_image_tags
 from qt_support import Tasks, button, label, row
-from theme_manager import apply_theme
+from theme_manager import apply_theme, theme_icon
 from tutorial import Tutorial
 from ui_panes import ViewerPane
 
@@ -87,7 +89,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(t("settings.title"))
         self.setMinimumWidth(620)
-        self.lang = settings.lang
+        self.settings = settings
         form = QFormLayout(self)
         form.setContentsMargins(20, 20, 20, 20)
         form.setVerticalSpacing(12)
@@ -114,14 +116,15 @@ class SettingsDialog(QDialog):
             entry.setText(path)
 
     def values(self):
-        return LauncherSettings(self.images.text(), self.cache.text(), self.db.text(),
-                                self.lang, self.model.currentText()).normalized()
+        return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
+                       db_name=self.db.text(), tag_model=self.model.currentText()).normalized()
 
 
 class SingleWindowLauncher(QMainWindow):
     def __init__(self, settings=None, first_run=True):
         super().__init__()
         self.settings = settings or load_settings()
+        self.apply_current_theme()
         set_language(self.settings.lang)
         self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
         self.tasks = Tasks(self)
@@ -210,6 +213,31 @@ class SingleWindowLauncher(QMainWindow):
 
     def create_menus(self):
         self.file_menu = self.menuBar().addMenu("")
+        self.theme_menu = self.menuBar().addMenu("")
+        self.theme_groups = {}
+        self.preview_menu = None
+        self.preview_active = False
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.timeout.connect(self.preview_theme)
+        for field in ("theme", "light_theme", "dark_theme"):
+            if field == "light_theme":
+                self.theme_menu.addSeparator()
+            menu = self.theme_menu if field == "theme" else self.theme_menu.addMenu("")
+            menu.installEventFilter(self)
+            if menu != self.theme_menu:
+                menu.menuAction().hovered.connect(self.cancel_theme_preview)
+            group = QActionGroup(menu)
+            self.theme_groups[field] = group
+            for theme in THEMES:
+                icon = field.split("_")[0] if field != "theme" and theme == "system" else theme
+                action = menu.addAction(theme_icon(icon), "")
+                action.setData(theme)
+                action.setCheckable(True)
+                group.addAction(action)
+                action.setChecked(theme == getattr(self.settings, field))
+            group.hovered.connect(lambda action, key=field: self.queue_theme_preview(key, action))
+            group.triggered.connect(lambda action, key=field: self.change_theme(key, action))
         self.help_menu = self.menuBar().addMenu("")
         self.actions_by_key = {}
         for menu, key, callback, shortcut in (
@@ -225,6 +253,64 @@ class SingleWindowLauncher(QMainWindow):
                 action.setShortcut(shortcut)
             self.actions_by_key[key] = action
 
+    def eventFilter(self, obj, event):
+        if obj is self.preview_menu and event.type() in (QEvent.Leave, QEvent.Hide):
+            self.cancel_theme_preview()
+        return super().eventFilter(obj, event)
+
+    def queue_theme_preview(self, field, action):
+        self.preview_menu = self.theme_groups[field].parent()
+        self.preview_field = field
+        self.preview_action = action
+        self.preview_timer.start(100)
+
+    def preview_theme(self):
+        menu = self.preview_menu
+        if not menu or not menu.isVisible() or menu.activeAction() != self.preview_action:
+            self.cancel_theme_preview()
+            return
+        self.preview_active = True
+        theme = self.preview_action.data()
+        if theme == "system" and self.preview_field != "theme":
+            theme = "dark" if self.preview_field == "dark_theme" else "light"
+        self.apply_current_theme(override=theme)
+
+    def cancel_theme_preview(self):
+        self.preview_timer.stop()
+        self.preview_menu = None
+        if self.preview_active:
+            self.preview_active = False
+            self.apply_current_theme()
+
+    def apply_current_theme(self, scheme=None, *, override=None):
+        app = QApplication.instance()
+        theme = override or self.settings.theme
+        if theme == "system":
+            if scheme is None:
+                scheme = app.styleHints().colorScheme()
+            dark = scheme == Qt.ColorScheme.Dark
+            theme = self.settings.dark_theme if dark else self.settings.light_theme
+            if theme == "system":
+                theme = "dark" if dark else "light"
+        apply_theme(app, theme)
+
+    def change_theme(self, field, action):
+        self.cancel_theme_preview()
+        setattr(self.settings, field, action.data())
+        self.apply_current_theme()
+        save_settings(self.settings)
+        self.refresh_theme_labels()
+
+    def refresh_theme_labels(self):
+        for field, group in self.theme_groups.items():
+            for action in group.actions():
+                key = action.data()
+                if field != "theme" and key == "system":
+                    key = "default"
+                action.setText(t("theme." + key))
+            if field != "theme":
+                group.parent().setTitle(f"{t('menu.' + field)}  ·  {group.checkedAction().text()}")
+
     def change_language(self, index):
         self.settings.lang = set_language(self.lang.itemData(index))
         save_settings(self.settings)
@@ -233,6 +319,8 @@ class SingleWindowLauncher(QMainWindow):
     def refresh_language(self):
         self.setWindowTitle(t("app.title"))
         self.file_menu.setTitle(t("menu.file"))
+        self.theme_menu.setTitle(t("menu.theme"))
+        self.refresh_theme_labels()
         self.help_menu.setTitle(t("menu.help"))
         for key, action in self.actions_by_key.items():
             action.setText(t(key))
@@ -338,7 +426,6 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Crustel")
     app.setStyle("Fusion")
-    apply_theme(app)
     if sys.argv[1:] == ["--check-qt"]:
         import PySide6
         import shiboken6
@@ -349,8 +436,8 @@ def main():
             print(json.dumps({"PySide6": PySide6.__file__, "shiboken6": shiboken6.__file__,
                               "Qt": qVersion(), "platform": app.platformName()}))
         return 0
-    app.styleHints().colorSchemeChanged.connect(lambda scheme: apply_theme(app))
     window = SingleWindowLauncher()
+    app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)
     window.show()
     return app.exec()
 
