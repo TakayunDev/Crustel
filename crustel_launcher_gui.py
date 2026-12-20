@@ -189,24 +189,37 @@ class SingleWindowLauncher(QMainWindow):
                 self.panel_sizes = self.sidebar.sizes()
             else:
                 self.column_sizes = self.horizontal.sizes()
-            position = pane.mapToGlobal(pane.rect().topLeft())
+            main = self.frameGeometry()
             bounds = pane.screen().availableGeometry()
             width = max(480, pane.width())
             height = max(400, self.panel_sizes[self.panels.index(pane)])
-            pane.setParent(None, Qt.Window)
+            pane.setParent(None, Qt.Window | Qt.FramelessWindowHint)
             pane.setWindowIcon(self.windowIcon())
             if not self.sidebar.count():
                 self.sidebar.hide()
             pane.resize(min(width, bounds.width() - 16), min(height, bounds.height() - 48))
-            x = min(position.x(), bounds.right() - pane.width() - 16)
-            y = min(position.y(), bounds.bottom() - pane.height() - 48)
+            gap = 12
+            right_limit = bounds.right() + 1 - pane.width()
+            bottom_limit = bounds.bottom() + 1 - pane.height()
+            x = min(main.right() + 1 + gap, right_limit)
+            y = max(bounds.top(), min(main.top(), bottom_limit))
             other = self.classifier if pane is self.picker else self.picker
-            if other.isWindow() and other.frameGeometry().intersects(pane.rect().translated(x, y)):
+            if other.isWindow() and not other.isMinimized():
                 frame = other.frameGeometry()
-                if frame.left() - bounds.left() >= pane.width() + 24:
-                    x = frame.left() - pane.width() - 24
-                else:
-                    x = min(frame.right() + 16, bounds.right() - pane.width() - 16)
+                if frame.intersects(pane.rect().translated(x, y)):
+                    below = frame.bottom() + 1 + gap
+                    above = frame.top() - gap - pane.height()
+                    if below <= bottom_limit:
+                        y = below
+                    elif above >= bounds.top():
+                        y = above
+                    elif frame.right() + 1 + gap <= right_limit:
+                        x = frame.right() + 1 + gap
+                    elif frame.left() - gap - pane.width() >= bounds.left():
+                        x = frame.left() - gap - pane.width()
+                    else:
+                        # Keep both title bars reachable on small screens.
+                        y = bottom_limit if frame.top() < bounds.center().y() else bounds.top()
             pane.move(max(bounds.left(), x), max(bounds.top(), y))
             pane.show()
         pane.update_window_button()

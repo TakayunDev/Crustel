@@ -189,6 +189,26 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: view.photo.status is None)
         self.assertTrue(view.photo.scene().items())
 
+    def test_native_corners_only_when_detached(self):
+        with patch("analysis_panes.apply_window_corners", return_value=True) as corners:
+            for pane in self.win.panels:
+                pane.window_btn.click()
+                corners.assert_called_with(pane)
+                self.assertTrue(pane.native_corners)
+                pane.grab()
+                pane.window_btn.click()
+                self.assertFalse(pane.native_corners)
+
+    def test_detached_caption_uses_system_colors(self):
+        pane = self.win.picker
+        pane.window_btn.click()
+        self.app.processEvents()
+        with patch("theme_manager.sys.platform", "test"):
+            for scheme, color in ((Qt.ColorScheme.Dark, "#202020"), (Qt.ColorScheme.Light, "#ffffff")):
+                pane.refresh_caption(scheme)
+                self.assertEqual(pane.grab().toImage().pixelColor(5, 5).name(), color)
+        pane.window_btn.click()
+
     def test_detach_and_restore_panels(self):
         win = self.win
         win.picker.query.setText("example.png")
@@ -197,16 +217,31 @@ class QtGuiTests(TestCase):
             first.window_btn.click()
             self.app.processEvents()
             self.assertTrue(first.isWindow())
+            bounds = win.screen().availableGeometry()
+            expected_x = min(win.frameGeometry().right() + 13, bounds.right() + 1 - first.width())
+            self.assertEqual(first.x(), max(bounds.left(), expected_x))
+            self.assertTrue(first.windowFlags() & Qt.FramelessWindowHint)
+            self.assertTrue(first.min_btn.isVisible())
+            self.assertEqual(first.close_btn.geometry().right(), first.width() - 2)
+            self.assertEqual(first.min_btn.x() + first.min_btn.width(), first.max_btn.x())
+            self.assertEqual(first.max_btn.x() + first.max_btn.width(), first.close_btn.x())
+            self.assertEqual(first.resize_edges(first.rect().topLeft()), Qt.TopEdge | Qt.LeftEdge)
+            first.max_btn.click()
+            self.assertTrue(first.isMaximized())
+            first.max_btn.click()
+            self.assertFalse(first.isMaximized())
             self.assertTrue(first.isVisible())
             self.assertIs(win.sidebar.widget(0), second)
             second.window_btn.click()
             self.app.processEvents()
             self.assertTrue(second.isWindow())
+            self.assertNotEqual(first.pos(), second.pos())
             self.assertTrue(win.sidebar.isHidden())
             self.assertGreater(win.viewer.width(), original_width)
-            first.close()
+            first.close_btn.click()
             self.app.processEvents()
             self.assertFalse(first.isWindow())
+            self.assertTrue(first.close_btn.isHidden())
             self.assertTrue(first.isVisible())
             second.window_btn.click()
             self.app.processEvents()

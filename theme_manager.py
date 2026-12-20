@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Qt palette and shared controls, with system and fox color schemes."""
+import sys
+
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 
 
 # Window, surface, text, secondary text, border, accent, hover, link.
@@ -17,6 +19,43 @@ PALETTES = {
     "snow": ("#f3f2fc", "#ffffff", "#292940", "#615e80", "#d4d2ec", "#6656a4", "#e4dffc", "#5a4a9a"),
     "cosmic": ("#0e1029", "#1d1e42", "#f1efff", "#bcb9e4", "#45467b", "#7550cf", "#35346a", "#78e4f7"),
 }
+
+
+def apply_window_corners(widget):
+    """Let Windows handle normal, snapped and maximized corner shapes."""
+    if QGuiApplication.platformName() != "windows" or sys.getwindowsversion().build < 22000:
+        return False
+    from ctypes import byref, c_int, c_void_p, sizeof, windll
+
+    dwmwa_window_corner_preference = 33
+    round_corners = c_int(2)  # DWMWCP_ROUND
+    result = windll.dwmapi.DwmSetWindowAttribute(
+        c_void_p(int(widget.winId())), dwmwa_window_corner_preference,
+        byref(round_corners), sizeof(round_corners))
+    return result == 0
+
+
+def windows_caption_colors(dark, active):
+    background = QColor("#202020" if dark else "#ffffff")
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM") as key:
+                if winreg.QueryValueEx(key, "ColorPrevalence")[0]:
+                    name = "AccentColor" if active else "AccentColorInactive"
+                    value = winreg.QueryValueEx(key, name)[0]
+                    # DWM stores the red channel in the low byte.
+                    background = QColor(value & 255, (value >> 8) & 255, (value >> 16) & 255)
+        except OSError:
+            pass  # Inactive accent and other personalization values are optional.
+    channels = (background.redF(), background.greenF(), background.blueF())
+    linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in channels]
+    luminance = sum(v * weight for v, weight in zip(linear, (.2126, .7152, .0722)))
+    foreground = QColor("white" if luminance < .179 else "black")
+    if not active:
+        foreground.setAlpha(160)
+    return background, foreground
 
 
 def theme_icon(theme):
@@ -63,6 +102,13 @@ def apply_theme(app, theme="system"):
         QPushButton:disabled {{ background: {bg}; color: {muted}; border-color: {border}; }}
         QPushButton#windowButton {{ padding: 0; border-color: transparent; background: transparent; }}
         QPushButton#windowButton:hover, QPushButton#windowButton:focus {{ background: {hover}; }}
+        QPushButton#captionButton, QPushButton#captionClose {{
+            padding: 0; border: none; border-radius: 0; background: transparent;
+        }}
+        QPushButton#captionButton:hover, QPushButton#captionButton:focus {{ background: rgba(128,128,128,45); }}
+        QPushButton#captionButton:pressed {{ background: rgba(128,128,128,80); }}
+        QPushButton#captionClose:hover {{ background: #c42b1c; color: white; }}
+        QPushButton#captionClose:pressed {{ background: #a52216; color: white; }}
         QPushButton#logButton, QPushButton#stopButton {{
             padding: 3px 7px; font-size: 12px; border-radius: 4px;
         }}

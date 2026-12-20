@@ -9,8 +9,8 @@ from threading import Event
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QSize, Signal, Qt
-from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QSize, Signal, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
@@ -21,6 +21,7 @@ from app_logic import estimate_progress_from_line, run_classify_process, run_sim
 from i18n_manager import t
 from image_grid import ImageGrid
 from discoveries import combo, level, save_pair
+from theme_manager import apply_window_corners, windows_caption_colors
 from trophy_room import TrophyRoom
 from similarity_cards import MODES, MatchDelegate, Search, filter_results, preview_image, score
 from qt_support import LogButton, button, image_menu, label, row, stop_button
@@ -51,7 +52,9 @@ class WindowButton(QPushButton):
         super().paintEvent(event)
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QPen(self.palette().link().color(), 1.6, Qt.SolidLine, Qt.RoundCap))
+            pane = self.parentWidget()
+            color = pane.caption_fg if pane.isWindow() else self.palette().link().color()
+            painter.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap))
             painter.drawLine(13, 7, 6, 7)
             painter.drawLine(6, 7, 6, 20)
             painter.drawLine(6, 20, 19, 20)
@@ -65,6 +68,39 @@ class WindowButton(QPushButton):
                 painter.drawLine(20, 6, 20, 11)
 
 
+CAPTION_HEIGHT = 34
+
+
+class CaptionButton(QPushButton):
+    def __init__(self, parent, action, callback):
+        super().__init__(parent)
+        self.action = action
+        self.setObjectName("captionClose" if action == "close" else "captionButton")
+        self.setFixedSize(46, CAPTION_HEIGHT - 1)
+        self.setCursor(Qt.ArrowCursor)
+        self.clicked.connect(callback)
+        self.hide()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as painter:
+            painter.translate(self.width() // 2, self.height() // 2)
+            closing = self.action == "close" and (self.underMouse() or self.isDown())
+            painter.setPen(QColor("white") if closing else self.parentWidget().caption_fg)
+            if self.action == "minimize":
+                painter.drawLine(-5, 0, 5, 0)
+            elif self.action == "close":
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.drawLine(-5, -5, 5, 5)
+                painter.drawLine(-5, 5, 5, -5)
+            elif self.parentWidget().isMaximized():
+                painter.drawRect(-5, -3, 8, 8)
+                painter.drawPolyline([QPoint(-3, -3), QPoint(-3, -5), QPoint(5, -5),
+                                      QPoint(5, 3), QPoint(3, 3)])
+            else:
+                painter.drawRect(-5, -5, 10, 10)
+
+
 class WorkerPane(QGroupBox):
     toggle_window = Signal()
     line = Signal(str, int)
@@ -75,8 +111,16 @@ class WorkerPane(QGroupBox):
         self.tasks = tasks
         self.result_key = None
         self.layout_box = QVBoxLayout(self)
+        self.docked_margins = self.layout_box.contentsMargins()
+        self.native_corners = False
+        self.caption_bg, self.caption_fg = QColor(), QColor()
+        QGuiApplication.styleHints().colorSchemeChanged.connect(self.refresh_caption)
         self.window_btn = WindowButton(self)
         self.window_btn.clicked.connect(self.toggle_window.emit)
+        self.setMouseTracking(True)
+        self.min_btn = CaptionButton(self, "minimize", self.showMinimized)
+        self.max_btn = CaptionButton(self, "maximize", self.toggle_maximized)
+        self.close_btn = CaptionButton(self, "close", self.close)
         self.run_btn = button("", self.start, primary=True)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -93,16 +137,132 @@ class WorkerPane(QGroupBox):
         self.progress.setFixedHeight(5)
         self.line.connect(self.on_line, Qt.QueuedConnection)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.native_corners = self.isWindow() and apply_window_corners(self)
+
+    def refresh_caption(self, scheme=None):
+        if self.isWindow():
+            if scheme is None:
+                scheme = QGuiApplication.styleHints().colorScheme()
+            self.caption_bg, self.caption_fg = windows_caption_colors(
+                scheme == Qt.ColorScheme.Dark, self.isActiveWindow())
+            self.update(0, 0, self.width(), CAPTION_HEIGHT)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isWindow():
+            return
+        with QPainter(self) as painter:
+            palette = self.palette()
+            painter.fillRect(0, 0, self.width(), CAPTION_HEIGHT, self.caption_bg)
+            painter.setPen(palette.link().color() if self.isActiveWindow() else palette.mid().color())
+            if self.native_corners and not self.isMaximized():
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 8, 8)
+                painter.setRenderHint(QPainter.Antialiasing, False)
+            else:
+                painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+            painter.setPen(palette.mid().color())
+            painter.drawLine(1, CAPTION_HEIGHT, self.width() - 2, CAPTION_HEIGHT)
+            self.windowIcon().paint(painter, 10, 9, 16, 16)
+            painter.setPen(self.caption_fg)
+            font = self.font()
+            font.setBold(False)
+            painter.setFont(font)
+            width = max(0, self.window_btn.x() - 40)
+            title = painter.fontMetrics().elidedText(self.windowTitle(), Qt.ElideRight, width)
+            painter.drawText(34, 0, width, CAPTION_HEIGHT, Qt.AlignLeft | Qt.AlignVCenter, title)
+
+    def toggle_maximized(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange:
+            self.refresh_caption()
+        if event.type() == QEvent.WindowStateChange:
+            self.update_window_button()
+
+    def resize_edges(self, pos):
+        edges = Qt.Edge(0)
+        if self.isWindow() and not self.isMaximized():
+            if pos.x() < 5:
+                edges |= Qt.LeftEdge
+            elif pos.x() >= self.width() - 5:
+                edges |= Qt.RightEdge
+            if pos.y() < 5:
+                edges |= Qt.TopEdge
+            elif pos.y() >= self.height() - 5:
+                edges |= Qt.BottomEdge
+        return edges
+
+    def mouseMoveEvent(self, event):
+        edges = self.resize_edges(event.position().toPoint())
+        if edges in (Qt.LeftEdge, Qt.RightEdge):
+            self.setCursor(Qt.SizeHorCursor)
+        elif edges in (Qt.TopEdge, Qt.BottomEdge):
+            self.setCursor(Qt.SizeVerCursor)
+        elif edges:
+            diagonal = edges in (Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.BottomEdge)
+            self.setCursor(Qt.SizeFDiagCursor if diagonal else Qt.SizeBDiagCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        if self.isWindow() and event.button() == Qt.LeftButton:
+            edges = self.resize_edges(event.position().toPoint())
+            if edges:
+                self.windowHandle().startSystemResize(edges)
+                return
+            if event.position().toPoint().y() < CAPTION_HEIGHT:
+                self.windowHandle().startSystemMove()
+                return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.isWindow() and event.button() == Qt.LeftButton and event.position().toPoint().y() < CAPTION_HEIGHT:
+            self.toggle_maximized()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def update_window_button(self):
+        self.refresh_caption()
+        self.unsetCursor()
+        margins = self.docked_margins
+        self.layout_box.setContentsMargins(margins.left(), margins.top() + (9 if self.isWindow() else 0),
+                                           margins.right(), margins.bottom())
+        self.max_btn.update()
+        self.update()
+        for control, key in ((self.min_btn, "common.minimize"),
+                             (self.max_btn, "common.restore" if self.isMaximized() else "common.maximize"),
+                             (self.close_btn, "tutorial.close")):
+            control.setVisible(self.isWindow())
+            control.setToolTip(t(key))
+            control.setAccessibleName(t(key))
         self.setWindowTitle(f"{self.title()} — Crustel")
         action = t("common.dock" if self.isWindow() else "common.detach")
+        self.window_btn.setObjectName("captionButton" if self.isWindow() else "windowButton")
+        self.window_btn.style().unpolish(self.window_btn)
+        self.window_btn.style().polish(self.window_btn)
         self.window_btn.setToolTip(action)
         self.window_btn.setAccessibleName(action)
         self.window_btn.update()
         self.position_window_button()
 
     def position_window_button(self):
-        self.window_btn.move(self.width() - self.window_btn.width() - 10, 4)
+        right = self.width() - 10
+        if self.isWindow():
+            right = self.width() - 1
+            for control in (self.close_btn, self.max_btn, self.min_btn):
+                right -= control.width()
+                control.move(right, 1)
+            right -= 6
+        self.window_btn.move(right - self.window_btn.width(), 5)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
