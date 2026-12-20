@@ -267,7 +267,7 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.settings = self.picker.settings = self.settings
         self.picker.show_results([])
         self.picker.grid.images.icons.clear()
-        self.viewer.reload(self.settings.img_dir)
+        self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
         self.classifier.refresh_categories()
         self.reload_tags()
 

@@ -45,22 +45,25 @@ def decode(path, size=None):
 
 
 class ImageList(QAbstractListModel):
-    def __init__(self, parent, tasks, size):
+    def __init__(self, parent, tasks, size, icon_height):
         super().__init__(parent)
         self.tasks = tasks
         self.size = size
         self.items = []
+        self.folders = self.cards = None
         self.pending = {}
         self.icons = OrderedDict()
-        self.placeholder = QPixmap(size, size)
+        self.placeholder = QPixmap(size, icon_height)
         self.placeholder.fill(Qt.transparent)
 
-    def replace(self, items):
+    def replace(self, items, *, cards=None):
         for _, job in self.pending.values():
             job.cancel()
         self.pending.clear()
         self.beginResetModel()
         self.items = items
+        self.cards = cards
+        self.folders = [c.paths for c in cards] if cards is not None else None
         self.endResetModel()
 
     def rowCount(self, parent=QModelIndex()):
@@ -73,7 +76,12 @@ class ImageList(QAbstractListModel):
         if role == Qt.DisplayRole:
             return text
         if role == Qt.ToolTipRole:
-            return str(path)
+            if self.cards is None:
+                return str(path)
+            card = self.cards[index.row()]
+            if card.folder:
+                return card.folder_tip()
+            return f"{card.title}  ·  {card.subtitle}"
         if role != Qt.DecorationRole:
             return None
         if path in self.icons:
@@ -83,11 +91,25 @@ class ImageList(QAbstractListModel):
         return QIcon(self.placeholder)
 
     def request(self, index):
-        _, path = self.items[index.row()]
-        if path not in self.icons and path not in self.pending and not self.tasks.closed:
+        if self.folders is not None:
+            for path in self.covers(index.row()):
+                self.request_path(index, path)
+        else:
+            self.request_path(index, self.items[index.row()][1])
+
+    def covers(self, row):
+        paths = self.folders[row]
+        if len(paths) <= 3:
+            return paths
+        return (paths[0], paths[len(paths) // 2], paths[-1])
+
+    def request_path(self, index, path):
+        if path in self.icons:
+            self.icons.move_to_end(path)
+        elif path not in self.pending and not self.tasks.closed:
             token = self.items
             done = partial(self._loaded, token, index.row(), path)
-            job = self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None))
+            job = self.tasks.run(partial(decode, path, 208 if self.cards is not None else self.size), done, lambda error: done(None))
             self.pending[path] = (index.row(), job)
 
     def cancel_outside(self, view):
@@ -117,7 +139,7 @@ class ThumbnailDelegate(QStyledItemDelegate):
         icon = model.icons.get(path)
         if icon is None or icon.isNull():
             rect = option.rect
-            area = QRect(rect.left(), rect.top(), rect.width(), model.size)
+            area = QRect(rect.left(), rect.top(), rect.width(), option.decorationSize.height())
             draw_status(painter, area, option.palette, icon is not None,
                         bool(option.state & QStyle.State_Selected))
 
@@ -239,17 +261,20 @@ class ImageGrid(QListView):
     menuRequested = Signal(int, object)
     chosen = Signal(int)
 
-    def __init__(self, tasks, size=144, multiple=False):
+    def __init__(self, tasks, size=144, multiple=False, icon_height=None):
         super().__init__()
-        self.images = ImageList(self, tasks, size)
+        icon_height = icon_height or size
+        self.images = ImageList(self, tasks, size, icon_height)
         self.setModel(self.images)
-        self.setItemDelegate(ThumbnailDelegate(self))
+        self.thumbnails = ThumbnailDelegate(self)
+        self.setItemDelegate(self.thumbnails)
+        self.setMouseTracking(True)
         self.setViewMode(QListView.IconMode)
         self.setMovement(QListView.Static)
         self.setResizeMode(QListView.Adjust)
         self.setLayoutMode(QListView.Batched)
         self.setUniformItemSizes(True)
-        self.setIconSize(QSize(size, size))
+        self.setIconSize(QSize(size, icon_height))
         self.setGridSize(QSize(size + 24, size + 54))
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setWordWrap(True)

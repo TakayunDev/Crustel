@@ -25,6 +25,7 @@ from crustel_launcher_gui import SettingsDialog, SingleWindowLauncher
 from i18n_manager import get_language, set_language
 from theme_manager import apply_theme
 from tutorial import STEPS
+from ui_panes import thumbnail_caption
 
 
 class QtGuiTests(TestCase):
@@ -203,6 +204,15 @@ class QtGuiTests(TestCase):
             self.win.classifier.choose(grid.images.index(0))
         move(delegate.icon_rect(grid.images.index(0)).center())
         self.assertFalse(delegate.popup.isVisible())
+
+    def test_viewer_capture_names(self):
+        photo = Path("VRChat_2026-04-13_00-35-17.719_3840x2160.png")
+        self.assertEqual(thumbnail_caption(photo, "[95%] "), "[95%] 2026/04/13\n00:35:17.719")
+        self.assertEqual(thumbnail_caption(Path("VRChat_2026-04-13_00-35-17.png")),
+                         "2026/04/13\n00:35:17")
+        self.assertEqual(thumbnail_caption(Path("summer_trip.jpg")), "summer_trip.jpg")
+        self.assertEqual(self.viewer.status.toolTip(), str(self.files[0]))
+        self.assertIn(self.files[0].name, self.viewer.status.text())
 
     def test_tag_keyword_search(self):
         view = self.viewer
@@ -474,6 +484,96 @@ class QtGuiTests(TestCase):
         picker.copy_btn.click()
         self.wait_for(lambda: (Path(self.settings.pick_out_path()) / "1.png").is_file())
 
+    def test_world_cards_favorites_and_history(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.shelves["worlds"].click()
+        self.assertEqual(len(view.cards), 1)
+        self.assertEqual(view.cards[0].paths, self.files)
+        view.grid.grab()
+        rect = view.grid.visualRect(view.grid.images.index(0))
+        QTest.mouseClick(view.grid.viewport(), Qt.LeftButton, pos=view.card_delegate.star(rect).center())
+        self.assertTrue(view.cards[0].favorite)
+        view.shelves["favorites"].click()
+        self.assertEqual(view.cards[0].world, "wrld_01234567-89ab-cdef-0123-456789abcdef")
+        with patch("ui_panes.open_world") as visit:
+            view.world_btn.click()
+            visit.assert_called_once_with(None, view.cards[0].world)
+        view.open_at(0)
+        self.assertEqual(view.image_files, self.files)
+        view.navigate_back()
+        self.assertEqual(view.mode, "favorites")
+        self.win.reload()
+        self.wait_for(lambda: view.collection.ready)
+        view.show_shelf("favorites")
+        self.assertEqual(len(view.cards), 1)
+        view.toggle_favorite(0)
+        self.assertFalse(view.cards)
+
+    def test_memory_cards_and_progress(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.show_shelf("memories")
+        self.assertEqual(set(view.cards[0].paths), set(self.files))
+        view.show_shelf("awards")
+        self.assertTrue(view.cards[0].complete)
+        self.assertTrue(view.cards[0].show_progress)
+        self.assertEqual(view.cards[1].value, 3)
+        self.assertEqual(view.cards[2].value, 1)
+        view.open_at(0)
+        self.assertEqual(view.image_files, self.files)
+        view.show_folders()
+        self.assertEqual(view.cards[0].value, 3)
+        self.assertEqual(view.cards[0].goal, 3)
+        self.assertFalse(view.cards[0].show_progress)
+        view.set_tag_index({self.files[0]: {"sky": .9}})
+        self.assertTrue(view.cards[0].show_progress)
+        view.set_tag_index({})
+        self.assertTrue(view.cards[0].show_progress)
+
+    def test_folder_ranks_and_theme_counts(self):
+        from memory_collection import Card, Collection
+        for count, worlds, expected in (
+            (99, 0, "Common"), (100, 0, "Rare"), (500, 0, "Epic"),
+            (1000, 0, "Legendary"), (2000, 49, "Legendary"), (2000, 50, "Mythic"),
+        ):
+            card = Card("test", "test", self.files[:1]*count, world_count=worlds, folder=True)
+            self.assertEqual(card.rank, expected)
+            self.assertIn(expected, card.folder_tip())
+        index = {path: {"night": .8, "night_sky": .9} for path in self.files}
+        card = Collection(self.root).folders({"album": self.files}, index)[0]
+        self.assertTrue(card.theme)
+        self.assertIn("3 / 3", card.evidence)
+        self.assertFalse(card.show_progress)
+
+    def test_folder_stack_samples_start_middle_and_end(self):
+        grid = self.viewer.grid
+        paths = [self.root / f"sample-{i}.png" for i in range(5)]
+        for path in paths:
+            Image.new("RGB", (60, 90)).save(path)
+        self.viewer.groups = {"album": paths}
+        self.viewer.show_folders()
+        covers = grid.images.covers(0)
+        self.assertEqual(covers, (paths[0], paths[2], paths[4]))
+        grid.grab()
+        self.wait_for(lambda: all(path in grid.images.icons for path in covers))
+        self.assertFalse(set(paths[1::2]).intersection(grid.images.icons))
+        viewport = grid.viewport()
+        pos = grid.visualRect(grid.images.index(0)).center()
+        self.app.sendEvent(viewport, QMouseEvent(
+            QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton,
+            Qt.NoButton, Qt.NoModifier))
+        delegate = self.viewer.card_delegate
+        self.assertTrue(delegate.timer.isActive())
+        delegate.advance()
+        self.assertTrue(delegate.fade.isActive())
+        grid.grab()
+        self.wait_for(lambda: paths[1] in grid.images.icons)
+        self.app.sendEvent(viewport, QEvent(QEvent.Leave))
+        self.assertFalse(delegate.timer.isActive())
+        self.assertFalse(delegate.fade.isActive())
+        self.assertEqual(delegate.slide, 0)
+
     def test_folder_navigation_and_damaged_db(self):
         sub = self.root / "extra"
         sub.mkdir()
@@ -482,7 +582,13 @@ class QtGuiTests(TestCase):
         self.win.reload()
         self.wait_for(lambda: self.viewer.mode == "folders")
         self.wait_for(lambda: self.win.classifier.status.text())
-        self.viewer.open_at(self.viewer.combo.findData("extra") - 1)
+        model = self.viewer.grid.images
+        row = self.viewer.combo.findData("extra") - 1
+        self.assertEqual(model.covers(row), [sub / "more.png"])
+        self.assertEqual(model.index(row).data(Qt.ToolTipRole).splitlines()[0], str(sub))
+        self.viewer.open_at(row)
+        self.assertIsNone(model.folders)
         self.assertEqual(self.viewer.image_files, [sub / "more.png"])
         self.viewer.navigate_back()
         self.assertEqual(self.viewer.mode, "folders")
+        self.assertEqual(model.covers(row), [sub / "more.png"])
