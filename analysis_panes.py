@@ -21,9 +21,8 @@ from PySide6.QtWidgets import (
 from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
 from i18n_manager import t
 from image_grid import ImageGrid
-from discoveries import combo, level, save_pair
+from discoveries import combo, save_pair
 from theme_manager import apply_window_corners, windows_caption_colors
-from trophy_room import TrophyRoom
 from similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
 from qt_support import LogButton, button, image_menu, label, row, stop_button
 
@@ -499,7 +498,6 @@ class PickerPane(WorkerPane):
         self.mode_box.currentIndexChanged.connect(self.update_mode_help)
         self.back_btn = button("←", self.back)
         self.chain_btn = button("", self.chain)
-        self.room_btn = button("", self.show_room)
         self.state_changed.connect(self.refresh_actions)
         self.items = []
         self.query = QLineEdit()
@@ -532,7 +530,7 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
         self.layout_box.addWidget(row(self.weight_label, self.weight, self.weight_value,
                                        self.limit_label, self.limit))
-        self.layout_box.addWidget(row(self.mode_box, self.mode_help, self.chain_btn, self.room_btn))
+        self.layout_box.addWidget(row(self.mode_box, self.mode_help, self.chain_btn))
         self.layout_box.addWidget(row(self.back_btn, self.history_box))
         self.layout_box.addWidget(self.grid, 1)
         self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
@@ -614,25 +612,17 @@ class PickerPane(WorkerPane):
             widget.setEnabled(idle)
         depth = len(self.current.trail)-1 if self.current else 0
         self.chain_btn.setText(t("match.chain", n=depth))
-        book = self.viewer.collection.state.get("hunt", {}) if self.viewer.collection else {}
-        self.room_btn.setText(f"Lv.{level(book)}  "+t("hunt.room"))
-        self.room_btn.setToolTip(t("hunt.hint"))
 
     def update_exploration(self):
         self.grid.viewport().update()
         self.refresh_actions()
         book = self.viewer.collection.state["hunt"]
-        self.status.setText(f"Lv.{level(book)}   ·   {book['xp'] % 100}/100 XP   ·   {combo(book)} COMBO")
+        self.status.setText(f"{book['xp'] % 100}/100 XP   ·   {combo(book)} COMBO")
 
     def explore_result(self, index):
         if self.current and index.isValid():
             raw, path = self.items[index.row()]
             self.viewer.explore(self.grid, index, path, self.current, score(raw))
-
-    def show_room(self):
-        room = TrophyRoom(self)
-        room.exec()
-        room.deleteLater()
 
     def heart_result(self, number):
         raw, path = self.items[number]

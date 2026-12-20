@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from analysis_panes import ClassifierPane, PickerPane
+from discoveries import level
+from trophy_room import TrophyRoom
 from app_logic import stop_child_processes
 from config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
 from i18n_manager import set_language, t
@@ -146,11 +148,13 @@ class SingleWindowLauncher(QMainWindow):
         self.lang.activated.connect(self.change_language)
         self.info = label(muted=True)
         self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.room_btn = button("", self.show_room)
+        self.viewer.explored.connect(self.refresh_level)
         self.reload_btn = button("", self.reload)
         central = QWidget()
         self.setCentralWidget(central)
         box = QVBoxLayout(central)
-        box.addWidget(row(label("Crustel", heading=True), self.info, self.reload_btn, self.lang))
+        box.addWidget(row(label("Crustel", heading=True), self.info, self.room_btn, self.reload_btn, self.lang))
         self.horizontal = horizontal = QSplitter()
         self.sidebar = vertical = QSplitter(Qt.Vertical)
         for splitter in (horizontal, vertical):
@@ -338,11 +342,23 @@ class SingleWindowLauncher(QMainWindow):
         for key, action in self.actions_by_key.items():
             action.setText(t(key))
         self.reload_btn.setText(t("common.reload"))
+        self.refresh_level()
         self.update_info()
         for pane in (self.viewer, self.picker, self.classifier, self.tutorial):
             pane.refresh_language()
         for pane in self.panels:
             pane.update_window_button()
+
+    def refresh_level(self):
+        library = self.viewer.collection
+        book = library.state.get("hunt", {}) if library else {}
+        self.room_btn.setText(f"Lv.{level(book)}  {t('hunt.room')}")
+        self.room_btn.setToolTip(t("hunt.hint"))
+
+    def show_room(self):
+        room = TrophyRoom(self)
+        room.exec()
+        room.deleteLater()
 
     def update_info(self):
         summary = t("top.summary", img_dir=self.settings.img_dir,
@@ -367,6 +383,7 @@ class SingleWindowLauncher(QMainWindow):
         self.update_info()
         self.classifier.settings = self.picker.settings = self.settings
         self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
+        self.refresh_level()
         self.picker.reset_searches()
         self.picker.grid.images.icons.clear()
         self.classifier.refresh_categories()

@@ -702,6 +702,15 @@ class QtGuiTests(TestCase):
         toast = view.level_toast
         self.assertTrue(toast.isVisible())
         self.assertIn("Lv.1", toast.text())
+        self.assertIs(self.win.room_btn.parentWidget(), self.win.reload_btn.parentWidget())
+        self.assertLess(self.win.room_btn.x(), self.win.reload_btn.x())
+        from discoveries import level
+        current = level(view.collection.state["hunt"])
+        self.assertTrue(self.win.room_btn.text().startswith(f"Lv.{current} "))
+        with patch("crustel_launcher_gui.TrophyRoom") as room:
+            self.win.room_btn.click()
+            room.assert_called_once_with(self.win)
+            room.return_value.exec.assert_called_once()
         self.assertTrue(toast.testAttribute(Qt.WA_TransparentForMouseEvents))
         self.assertTrue(self.win.rect().contains(toast.geometry()))
         self.assertEqual(view.grid.geometry(), before)
