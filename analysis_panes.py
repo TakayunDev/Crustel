@@ -29,16 +29,19 @@ from qt_support import LogButton, button, image_menu, label, row, stop_button
 
 def load_categories(db):
     grouped = {}
+    locations = {}
     if db.exists():
         with db.open("rb") as stream, np.load(stream, allow_pickle=False) as data:
             if not {"files", "top_labels", "sub_labels"}.issubset(data.files):
-                return grouped
+                return grouped, locations
             for name, top, sub in zip(data["files"].tolist(), data["top_labels"].tolist(),
                                       data["sub_labels"].tolist(), strict=True):
                 path = Path(name)
                 if path.is_file():
-                    grouped.setdefault(top, {}).setdefault(sub, []).append(path)
-    return grouped
+                    album = grouped.setdefault(top, {}).setdefault(sub, [])
+                locations[path] = (top, sub, len(album))
+                album.append(path)
+    return grouped, locations
 
 
 class WindowButton(QPushButton):
@@ -316,6 +319,7 @@ class WorkerPane(QGroupBox):
 
 class ClassifierPane(WorkerPane):
     classified = Signal()
+    categories_changed = Signal()
     selected = Signal(object, object, int)
 
     def __init__(self, tasks):
@@ -333,6 +337,7 @@ class ClassifierPane(WorkerPane):
         self.location = label()
         self.location.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.groups = {}
+        self.locations = {}
         self.level = ()
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
@@ -359,56 +364,60 @@ class ClassifierPane(WorkerPane):
     def show_level(self, level):
         self.level = level
         self.update_location()
-        albums = []
-        if len(level) == 2:
-            paths = self.groups[level[0]][level[1]]
-            items = [(p.name, p) for p in paths]
-        else:
-            groups = self.groups[level[0]] if level else self.groups
-            self.keys = sorted(groups)
-            items = []
-            for key in self.keys:
-                group = groups[key]
-                paths = group if level else [p for child in group.values() for p in child]
-                albums.append(paths)
-                items.append((f"{key}  ({len(paths):,})", paths[0]))
+        groups = self.groups[level[0]] if level else self.groups
+        self.keys = sorted(groups)
+        self.albums = []
+        items = []
+        for key in self.keys:
+            group = groups[key]
+            paths = group if level else [p for child in group.values() for p in child]
+            self.albums.append(paths)
+            items.append((f"{key}  ({len(paths):,})", paths[0]))
         self.categories.images.replace(items)
-        self.categories.itemDelegate().albums = albums
+        self.categories.itemDelegate().albums = self.albums
         self.categories.scrollToTop()
 
     def choose(self, index):
         if not index.isValid():
             return
-        if len(self.level) == 2:
-            paths = self.groups[self.level[0]][self.level[1]]
-            self.selected.emit(self.level, paths, index.row())
-            return
-        self.show_level((*self.level, self.keys[index.row()]))
-        self.preview_category()
-
-    def preview_category(self):
-        children = self.groups[self.level[0]]
-        paths = (children[self.level[1]] if len(self.level) == 2 else
-                 [path for group in children.values() for path in group])
-        self.selected.emit(self.level, paths, -1)
+        folder = (*self.level, self.keys[index.row()])
+        paths = self.albums[index.row()]
+        if not self.level:
+            self.show_level(folder)
+        self.selected.emit(folder, paths, -1)
 
     def go_up(self):
         if self.level:
-            self.show_level(self.level[:-1])
-            if self.level:
-                self.preview_category()
+            self.show_level(())
+
+    def category_actions(self, path):
+        if path not in self.locations:
+            return []
+        return [(t("viewer.ctx_open_category"), partial(self.open_category, path))]
+
+    def open_category(self, path):
+        location = self.locations.get(path)
+        if location is None:
+            return
+        top, sub, number = location
+        self.show_level((top,))
+        self.categories.select(self.keys.index(sub))
+        self.selected.emit((top, sub), self.groups[top][sub], number)
 
     def refresh_categories(self):
         self.generation += 1
         token = self.generation
         self.groups = {}
+        self.locations = {}
+        self.categories_changed.emit()
         self.categories.images.icons.clear()
         self.show_level(())
 
-        def loaded(groups):
+        def loaded(result):
             if token != self.generation:
                 return
-            self.groups = groups
+            self.groups, self.locations = result
+            self.categories_changed.emit()
             self.show_level(())
 
         def failed(exc):
@@ -558,7 +567,9 @@ class PickerPane(WorkerPane):
     def context(self, number, pos):
         extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
                  (t("picker.copy_selected"), self.copy_selected)]
-        image_menu(self, pos, self.items[number][1], self.search, extra)
+        path = self.items[number][1]
+        extra.extend(self.classifier.category_actions(path))
+        image_menu(self, pos, path, self.search, extra)
 
     def open(self, number, single):
         if self.items:

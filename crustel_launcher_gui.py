@@ -129,8 +129,8 @@ class SingleWindowLauncher(QMainWindow):
         self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
         self.tasks = Tasks(self)
         self.tag_generation = 0
-        self.viewer = ViewerPane(self.tasks)
         self.classifier = ClassifierPane(self.tasks)
+        self.viewer = ViewerPane(self.tasks, self.classifier)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.viewer.similar.connect(self.picker.search)

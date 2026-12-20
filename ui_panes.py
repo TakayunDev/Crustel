@@ -50,9 +50,10 @@ class ViewerPane(QGroupBox):
     explored = Signal()
     indexing = Signal(int, int)
 
-    def __init__(self, tasks):
+    def __init__(self, tasks, classifier):
         super().__init__()
         self.tasks = tasks
+        self.classifier = classifier
         self.all_image_files = []
         self.image_files = []
         self.groups = {}
@@ -109,6 +110,11 @@ class ViewerPane(QGroupBox):
         block = QVBoxLayout(self.details)
         block.setContentsMargins(0, 0, 0, 0)
         block.addWidget(row(self.meta_btn, self.summary))
+        self.category_label = label()
+        self.category_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.category_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        block.addWidget(self.category_label)
+        self.classifier.categories_changed.connect(self.refresh_category)
         block.addWidget(self.metadata)
         block.addWidget(row(self.tag_label, self.tags))
         self.details.hide()
@@ -284,7 +290,7 @@ class ViewerPane(QGroupBox):
             self.apply(self.forward.pop())
 
     def show_category(self, level, paths, number):
-        self.go("single" if number >= 0 else "grid", paths, max(0, number), folder=level)
+        self.go("grid", paths, max(0, number), folder=level)
 
     def show_folders(self):
         if self.groups:
@@ -514,7 +520,7 @@ class ViewerPane(QGroupBox):
         elif number >= 0:
             path = self.image_files[number]
             fixed = self.collection.state.get("covers", {}).get(str(path.parent)) == str(path)
-            extra = []
+            extra = self.classifier.category_actions(path)
             if fixed or "photo:"+str(path) in self.collection.favorites:
                 extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
             image_menu(self, pos, path, self.similar.emit, extra)
@@ -593,7 +599,17 @@ class ViewerPane(QGroupBox):
             links.append(f'<a href="{i}">{text}</a>')
         self.tags.setHtml(" &nbsp; · &nbsp; ".join(links))
 
+    def refresh_category(self):
+        location = None
+        if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
+            location = self.classifier.locations.get(self.image_files[self.current_idx])
+        text = f"{t('viewer.category')}  {location[0]} / {location[1]}" if location else ""
+        self.category_label.setText(text)
+        self.category_label.setToolTip(text)
+        self.category_label.setVisible(bool(text))
+
     def update_details(self):
+        self.refresh_category()
         for job in (self.photo_job, self.metadata_job):
             if job:
                 job.cancel()

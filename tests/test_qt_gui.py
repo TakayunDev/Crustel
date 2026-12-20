@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QApplication
 
 from config_manager import LauncherSettings, TAG_MODELS
 from crustel_launcher_gui import SettingsDialog, SingleWindowLauncher
-from i18n_manager import get_language, set_language
+from i18n_manager import get_language, set_language, t
 from theme_manager import apply_theme
 from tutorial import STEPS
 from ui_panes import thumbnail_caption
@@ -267,6 +267,37 @@ class QtGuiTests(TestCase):
             win.close()
         self.assertFalse(any(p.isVisible() for p in win.panels))
 
+    def test_image_details_show_category_after_loading(self):
+        view = self.viewer
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[1] in pane.locations)
+        view.grid.select(1)
+        self.assertTrue(view.category_label.isVisible())
+        self.assertIn("nature / sky", view.category_label.text())
+        view.open_at(1)
+        self.assertTrue(view.category_label.isVisible())
+        pane.refresh_categories()
+        self.assertTrue(view.category_label.isHidden())
+        self.wait_for(view.category_label.isVisible)
+        self.assertIn("nature / sky", view.category_label.text())
+
+    def test_open_image_category_from_viewer_and_search(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[1] in pane.locations)
+        self.assertEqual(pane.category_actions(Path("unknown.png")), [])
+        self.win.picker.items = [("[95%]", self.files[1])]
+        for source, number, module in [(self.viewer, 1, "ui_panes"),
+                                       (self.win.picker, 0, "analysis_panes")]:
+            with patch(module + ".image_menu") as menu:
+                source.context(number, None)
+                actions = dict(menu.call_args.args[-1])
+                actions[t("viewer.ctx_open_category")]()
+            self.assertEqual(pane.level, ("nature",))
+            self.assertEqual(pane.categories.currentIndex().row(), 0)
+            self.assertEqual(self.viewer.folder, ("nature", "sky"))
+            self.assertEqual((self.viewer.mode, self.viewer.current_idx), ("grid", 1))
+            pane.up.click()
+
     def test_category_preview_only_over_icon(self):
         grid = self.win.classifier.categories
         delegate = grid.itemDelegate()
@@ -298,7 +329,8 @@ class QtGuiTests(TestCase):
         for _ in range(2):
             self.win.classifier.choose(grid.images.index(0))
         move(delegate.icon_rect(grid.images.index(0)).center())
-        self.assertFalse(delegate.popup.isVisible())
+        self.wait_for(delegate.popup.isVisible)
+        self.assertEqual(self.win.classifier.level, ("nature",))
 
     def test_viewer_capture_names(self):
         photo = Path("VRChat_2026-04-13_00-35-17.719_3840x2160.png")
@@ -546,16 +578,15 @@ class QtGuiTests(TestCase):
         self.assertEqual(pane.level, ("nature",))
         self.assertTrue(pane.categories.itemDelegate().preview_enabled)
         pane.choose(pane.categories.images.index(0))
-        self.assertFalse(pane.categories.itemDelegate().preview_enabled)
-        self.assertEqual(pane.categories.images.rowCount(), 3)
+        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
+        self.assertEqual(pane.level, ("nature",))
+        self.assertEqual(pane.categories.images.rowCount(), 1)
+        self.assertEqual(pane.keys, ["sky"])
         self.assertIn("nature / sky", self.viewer.crumb.text())
         self.assertEqual(self.viewer.image_files, self.files)
-        pane.choose(pane.categories.images.index(1))
-        self.assertEqual((self.viewer.mode, self.viewer.current_idx), ("single", 1))
+        self.assertEqual(self.viewer.mode, "grid")
         pane.up.click()
-        self.assertEqual((pane.level, self.viewer.mode), (("nature",), "grid"))
-        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
-        pane.up.click()
+        self.assertEqual(pane.level, ())
         self.assertFalse(pane.up.isEnabled())
         with patch("analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             pane.run_btn.click()
