@@ -468,6 +468,153 @@ class QtGuiTests(TestCase):
             self.assertEqual(run.call_args.args[-1], self.settings.tag_model)
             self.assertFalse(run.call_args.args[2])
 
+    def test_similarity_chain_preview_and_favorites(self):
+        picker = self.win.picker
+        self.wait_for(lambda: self.viewer.collection.ready)
+        one = [("1. [総合 0.9920 | タグ 0.9870 | 見た目 1.0000] image", self.files[1])]
+        two = [("[87%]", self.files[2])]
+        with patch("analysis_panes.run_similar_search_process", side_effect=[(one, 0, ""), (two, 0, "")]) as run:
+            picker.search(self.files[0])
+            self.wait_for(lambda: picker.matches.reference is not None)
+            self.assertIn("99.20%", picker.history_box.currentText())
+            viewport = picker.grid.viewport()
+            rect = picker.grid.visualRect(picker.grid.images.index(0))
+            pos = rect.center()
+            self.app.sendEvent(viewport, QMouseEvent(
+                QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            self.wait_for(picker.matches.preview.isVisible)
+            self.assertIn("99.20%", picker.matches.caption.text())
+            self.assertNotIn("PERFECT", picker.matches.caption.text())
+            self.assertNotIn("hunt", self.viewer.collection.state)
+            self.app.sendEvent(viewport, QEvent(QEvent.Leave))
+            self.assertFalse(picker.matches.preview.isVisible())
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=picker.matches.heart(rect).center())
+            favorites = self.viewer.collection.state["hunt"]
+            self.assertEqual(len(favorites["pairs"]), 1)
+            self.assertEqual(favorites.get("xp", 0), 0)
+            self.assertFalse(favorites.get("unlocked"))
+            self.assertFalse(self.viewer.collection.explored)
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=rect.center())
+            self.assertEqual(self.viewer.collection.explored, {self.files[1]})
+            self.assertEqual(len(self.viewer.collection.state["hunt"]["pairs"]), 1)
+            self.viewer.show_shelf("favorites")
+            self.assertEqual(self.viewer.cards[0].paths, self.files[1:2])
+            picker.chain_btn.click()
+            self.wait_for(lambda: len(picker.history) == 2)
+            self.assertEqual(picker.current.trail, tuple(self.files[:2]))
+            picker.back_btn.click()
+            self.assertEqual(picker.items, one)
+            self.assertEqual(run.call_count, 2)
+            book = self.viewer.collection.state["hunt"]
+            self.assertIn("first", book["unlocked"])
+            self.assertIn("day", book["unlocked"])
+            self.assertEqual(len(book["pairs"]), 1)
+            self.assertGreater(book["xp"], 0)
+            picker.heart_result(0)
+            picker.heart_result(0)
+            self.assertEqual(self.viewer.collection.state["hunt"], book)
+            from trophy_room import TrophyRoom
+            room = TrophyRoom(picker)
+            self.assertEqual(room.paths, self.files[:2])
+            room.trophy_list.setCurrentRow(0)
+            room.open_pair()
+            self.assertEqual(self.viewer.image_files, self.files[:2])
+            self.win.reload()
+            self.wait_for(lambda: self.viewer.collection.ready)
+            self.assertEqual(self.viewer.collection.state["hunt"], book)
+
+    def test_discovery_rewards_are_per_photo_and_missions_reset_daily(self):
+        from datetime import date, timedelta
+        from discoveries import discover, level, missions
+        from similarity_cards import Search
+        self.wait_for(lambda: self.viewer.collection.ready)
+        library = self.viewer.collection
+        a, b, c = self.files
+        today = date(2026, 12, 20)
+        library.info = {a: (today, "A", ""), b: (date(2025, 5, 1), "B", ""), c: (today, "C", "")}
+        library.worlds = {"A": [a], "B": [b], "C": [c]}
+        tags = {a: {"sky": .8}, b: {"sky": .8, "starry_sky": .9}, c: {}}
+        entry = Search(a, 65, 20, "precise", [], tuple(range(6)))
+        new, xp = discover(library, entry, b, 55, tags, today)
+        self.assertEqual(set(new), {"first", "year", "world", "unseen", "surprise",
+                                    "chain", "season", "forgotten"})
+        self.assertEqual(xp, 5 + 10 + 20 + 10 + 5 + 30*8 + 30*3)
+        self.assertEqual(level(library.state["hunt"]), 4)
+        self.assertEqual(missions(library, tags, today)["stars"], 1)
+        self.assertEqual(missions(library, tags, today+timedelta(days=1))["pick"], 0)
+        entry.source = c
+        self.assertEqual(discover(library, entry, b, 95, tags, today), ([], 0))
+        self.assertEqual(library.state["hunt"]["xp"], xp)
+        self.assertFalse(library.state["hunt"].get("pairs"))
+
+    def test_exploration_clicks_are_shared_and_persistent(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.grid.select(1)
+        self.assertFalse(view.collection.explored)
+        rect = view.grid.visualRect(view.grid.images.index(1))
+        QTest.mouseClick(view.grid.viewport(), Qt.LeftButton, pos=rect.center())
+        self.assertEqual(view.collection.explored, {self.files[1]})
+        xp = view.collection.state["hunt"]["xp"]
+        self.assertGreater(xp, 0)
+        self.assertFalse(view.collection.favorites)
+        picker = self.win.picker
+        with patch("analysis_panes.run_similar_search_process", return_value=([("[95%]", self.files[1])], 0, "")):
+            picker.search(self.files[0])
+            self.wait_for(lambda: picker.items)
+        target = picker.grid.visualRect(picker.grid.images.index(0))
+        QTest.mouseClick(picker.grid.viewport(), Qt.LeftButton, pos=target.center())
+        self.assertEqual(view.collection.state["hunt"]["xp"], xp)
+        from trophy_room import TrophyRoom
+        room = TrophyRoom(picker)
+        self.assertEqual(room.paths, [self.files[1]])
+        room.close()
+        self.win.reload()
+        self.wait_for(lambda: view.collection.ready)
+        self.assertEqual(view.collection.explored, {self.files[1]})
+        self.assertEqual(view.collection.state["hunt"]["xp"], xp)
+
+    def test_combo_bonus_and_duplicate_click(self):
+        from discoveries import combo, discover
+        self.wait_for(lambda: self.viewer.collection.ready)
+        library = self.viewer.collection
+        for i in range(1, 52):
+            photo = self.root / f"click-{i}.png"
+            _, xp = discover(library, None, photo, None, {})
+            if i > 1:
+                self.assertEqual(xp, 15 + {5:10, 10:20, 25:50, 50:100}.get(i, 0))
+            self.assertEqual(discover(library, None, photo, None, {}), ([], 0))
+        self.assertEqual(combo(library.state["hunt"]), 1)
+
+    def test_similarity_filters_and_scores(self):
+        from similarity_cards import filter_results, score
+        from datetime import date
+        self.wait_for(lambda: self.viewer.collection.ready)
+        library = self.viewer.collection
+        a, b, c = self.files
+        library.info = {a: (date(2025, 1, 1), "one", ""), b: (date(2025, 1, 2), "two", ""),
+                        c: (date(2026, 1, 1), "one", "")}
+        library.seen.add(str(b))
+        library.favorites.add("photo:"+str(a))
+        tags = {a: {"blue_hair": .8}, c: {"blue_hair": .9}}
+        items = [("[95%]", b), ("[85%]", c)]
+        for mode, expected in (("other", b), ("time", c), ("look", c), ("hidden", c), ("precise", b), ("liked", c)):
+            self.assertEqual(filter_results(items, a, mode, 1, library, tags)[0][1], expected)
+        self.assertEqual(score("[95%]"), 95)
+        self.assertEqual(score("1. [総合 0.6034 | タグ 0.5000] file"), 60.34)
+
+    def test_folder_cover_does_not_change_file_order(self):
+        self.wait_for(lambda: self.viewer.collection.ready)
+        view = self.viewer
+        view.toggle_cover(self.files[2])
+        view.show_folders()
+        self.assertEqual(view.cards[0].paths[0], self.files[2])
+        view.open_at(0)
+        self.assertEqual(view.image_files, self.files)
+        view.toggle_cover(self.files[2])
+        view.show_folders()
+        self.assertEqual(view.cards[0].paths[0], self.files[0])
+
     def test_picker_copy_and_open(self):
         picker = self.win.picker
         self.assertEqual(picker.weight_value.text(), "65%")

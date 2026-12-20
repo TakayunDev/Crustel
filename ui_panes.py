@@ -16,8 +16,9 @@ from PySide6.QtWidgets import (
 
 import image_actions
 from image_actions.vrchat import open_world
-from memory_collection import Collection, scan_library
+from memory_collection import Card, Collection, scan_library
 from collection_cards import CardDelegate, CollectionNotice
+from discoveries import combo, discover, level
 from app_logic import scan_images_and_groups
 from i18n_manager import t
 from image_grid import ImageGrid, Photo, decode
@@ -46,6 +47,7 @@ CARD_MODES = ("folders", *SHELVES)
 
 class ViewerPane(QGroupBox):
     similar = Signal(object)
+    explored = Signal()
     indexing = Signal(int, int)
 
     def __init__(self, tasks):
@@ -131,6 +133,7 @@ class ViewerPane(QGroupBox):
         for area in (self.grid, self.photo, self.tags, self.metadata):
             area.viewport().installEventFilter(self)
         self.grid.chosen.connect(self.select)
+        self.grid.clicked.connect(self.explore_thumbnail)
         self.grid.doubleClicked.connect(lambda index: self.open_at(index.row()))
         self.grid.menuRequested.connect(self.context)
         self.photo.closeRequested.connect(self.switch_mode)
@@ -197,6 +200,7 @@ class ViewerPane(QGroupBox):
         scan_id = self.scan_id
         self.root = Path(root)
         self.collection = Collection(cache)
+        self.grid.explored = self.collection.explored
         self.scan_count = 0
         self.cards = []
         self.notice.hide()
@@ -294,7 +298,7 @@ class ViewerPane(QGroupBox):
             self.render()
         library = self.collection
         if library and library.ready and self._tag_index:
-            unlocked = {card.key for card in library.awards(self.all_image_files, self._tag_index) if card.complete}
+            unlocked = {card.key for card in library.awards(self.all_image_files, self._tag_index) if card.complete and not card.key.startswith("award:hunt:")}
             previous = set(library.state.get("unlocked", []))
             if unlocked - previous:
                 library.state["unlocked"] = sorted(unlocked | previous)
@@ -319,6 +323,8 @@ class ViewerPane(QGroupBox):
                 cards += library.atlas() + library.memories(self.all_image_files)
                 cards += library.awards(self.all_image_files, self._tag_index)
                 cards = [card for card in cards if card.key in library.favorites]
+                cards.extend(Card("photo:"+str(path), path.name, [path], t("picker.title"))
+                             for path in self.all_image_files if "photo:"+str(path) in library.favorites)
         for card in cards:
             card.favorite = card.key in library.favorites
         return cards
@@ -382,6 +388,36 @@ class ViewerPane(QGroupBox):
             self.grid.select(self.current_idx)
         if single or self.current_idx < 0:
             self.select(self.current_idx)
+
+    def explore_thumbnail(self, index):
+        if self.mode == "grid" and index.isValid():
+            self.explore(self.grid, index, self.image_files[index.row()])
+
+    def explore(self, grid, index, path, entry=None, value=None):
+        library = self.collection
+        if path in library.explored:
+            return
+        library.ensure_info(path, entry.source if entry else path)
+        previous = library.state.get("hunt", {})
+        new, xp = discover(library, entry, path, value, self._tag_index)
+        if not xp:
+            return
+        if not library.save():
+            library.explored.discard(path)
+            library.state["hunt"] = previous
+            self.notice.announce(t("memory.failed"))
+            return
+        book = library.state["hunt"]
+        grid.show_xp(index, xp, combo(book))
+        self.grid.viewport().update()
+        self.explored.emit()
+        if self.mode == "awards":
+            self.render()
+        if new or level(book) > level(previous):
+            text = "   ·   ".join(t("hunt."+key) for key in new[:2])
+            if len(new) > 2:
+                text += f"  +{len(new)-2}"
+            self.notice.announce(f"★  Lv.{level(book)}    {text}    +{xp} XP", celebrate=True)
 
     def select(self, number):
         self.current_idx = number
@@ -450,6 +486,20 @@ class ViewerPane(QGroupBox):
         if self.current_idx >= 0:
             self.similar.emit(self.image_files[self.current_idx])
 
+    def toggle_cover(self, path):
+        covers = self.collection.state.setdefault("covers", {})
+        key = str(path.parent)
+        before = covers.copy()
+        if covers.get(key) == str(path):
+            covers.pop(key)
+        else:
+            covers[key] = str(path)
+        if not self.collection.save():
+            self.collection.state["covers"] = before
+            self.notice.announce(t("memory.failed"))
+        else:
+            self.notice.announce(t("common.done"))
+
     def context(self, number, pos):
         if self.mode in CARD_MODES:
             menu = QMenu(self)
@@ -457,7 +507,12 @@ class ViewerPane(QGroupBox):
             menu.exec(pos)
             menu.deleteLater()
         elif number >= 0:
-            image_menu(self, pos, self.image_files[number], self.similar.emit)
+            path = self.image_files[number]
+            fixed = self.collection.state.get("covers", {}).get(str(path.parent)) == str(path)
+            extra = []
+            if fixed or "photo:"+str(path) in self.collection.favorites:
+                extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
+            image_menu(self, pos, path, self.similar.emit, extra)
 
     def set_tag_index(self, index):
         self._tag_index = index

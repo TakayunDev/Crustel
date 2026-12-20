@@ -15,6 +15,7 @@ from PIL import Image
 from PySide6.QtCore import QIODevice, QSaveFile
 
 from i18n_manager import t
+from discoveries import HIDDEN, TROPHIES
 from image_actions.vrchat import WORLD_ID
 from image_metadata import _xmp_fields, _exif_fields
 
@@ -175,12 +176,29 @@ class Collection:
         self.favorites = set(self.state.get("favorites", []))
         self.previous = self.state.get("counts", {})
         self.seen = set(self.state.get("viewed", []))
+        book = self.state.get("hunt", {})
+        # Older versions linked each trophy to an index in the favorite pair list.
+        for key, record in book.get("unlocked", {}).items():
+            if isinstance(record, int):
+                book["unlocked"][key] = book["pairs"][record]
+        self.explored = {Path(p) for p in book.get("explored", [])}
 
     def save(self):
         self.state.update(favorites=sorted(self.favorites), viewed=sorted(self.seen))
         out = QSaveFile(str(self.file))
         data = json.dumps(self.state, ensure_ascii=False).encode()
         return (out.open(QIODevice.WriteOnly) and out.write(data) == len(data) and out.commit())
+
+    def ensure_info(self, *paths):
+        """Look up just the clicked images while the initial background scan is running."""
+        if self.ready:
+            return
+        for path in paths:
+            if path not in self.info:
+                try:
+                    self.info[path] = photo_info(path, path.stat().st_mtime)
+                except OSError:
+                    continue
 
     def populate(self, info, groups):
         self.info = info
@@ -218,6 +236,10 @@ class Collection:
                     worlds.add(self.info[path][1])
             detail = " · ".join(k.replace("_", " ") for k, _ in tags.most_common(2))
             theme, evidence = folder_theme(themes, analyzed, len(worlds), len(paths))
+            cover = self.state.get("covers", {}).get(str(paths[0].parent))
+            if cover and Path(cover) in paths:
+                chosen = Path(cover)
+                paths = [chosen] + [path for path in paths if path != chosen]
             cards.append(Card(str(paths[0].parent), name, paths, detail, analyzed, len(paths),
                               world_count=len(worlds), folder=True, theme=theme, evidence=evidence))
         return self.decorate(cards)
@@ -276,4 +298,14 @@ class Collection:
             ("summer", {"fireworks"}, 10), ("sea", {"beach", "ocean"}, 100),
             ("stars", {"starry_sky", "star_(sky)"}, 100)):
             add(key, [p for p in analyzed if not tags.isdisjoint(index[p])], goal)
+        book = self.state.get("hunt", {})
+        available = set(files)
+        for key in TROPHIES:
+            record = book.get("unlocked", {}).get(key)
+            paths = []
+            if record:
+                paths = [p for p in (Path(record["source"]), Path(record["photo"])) if p in available]
+            name = "???" if key in HIDDEN and not record else t("hunt."+key)
+            result.append(Card("award:hunt:"+key, name, paths,
+                               record["date"] if record else t("hunt.rule_"+key), int(bool(record)), 1))
         return result

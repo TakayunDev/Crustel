@@ -9,10 +9,10 @@ from threading import Event
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import Signal, Qt
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtCore import QSize, Signal, Qt
+from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QSlider, QFileDialog, QGroupBox,
+    QComboBox, QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
@@ -20,6 +20,9 @@ from PySide6.QtWidgets import (
 from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
 from i18n_manager import t
 from image_grid import ImageGrid
+from discoveries import combo, level, save_pair
+from trophy_room import TrophyRoom
+from similarity_cards import MODES, MatchDelegate, Search, filter_results, preview_image, score
 from qt_support import LogButton, button, image_menu, label, row, stop_button
 
 
@@ -304,9 +307,23 @@ class ClassifierPane(WorkerPane):
 class PickerPane(WorkerPane):
     openResults = Signal(object, int, bool)
 
-    def __init__(self, tasks, classifier):
+    def __init__(self, tasks, classifier, viewer):
         super().__init__(tasks)
+        self.viewer = viewer
         self.classifier = classifier
+        self.current = None
+        self.history = []
+        self.generation = 0
+        self.history_box = QComboBox()
+        self.history_box.setIconSize(QSize(54, 32))
+        self.history_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.history_box.activated.connect(self.restore_search)
+        self.mode_box = QComboBox()
+        self.mode_box.addItems(MODES)
+        self.back_btn = button("←", self.back)
+        self.chain_btn = button("", self.chain)
+        self.room_btn = button("", self.show_room)
+        self.state_changed.connect(self.refresh_actions)
         self.items = []
         self.query = QLineEdit()
         self.query.returnPressed.connect(self.start)
@@ -324,7 +341,12 @@ class PickerPane(WorkerPane):
         self.limit.setValue(20)
         self.weight_label = label()
         self.limit_label = label()
-        self.grid = ImageGrid(tasks, 100, multiple=True)
+        self.grid = ImageGrid(tasks, 156, multiple=True)
+        self.grid.setGridSize(QSize(116, 86))
+        self.matches = MatchDelegate(self)
+        self.grid.clicked.connect(self.explore_result)
+        self.viewer.explored.connect(self.update_exploration)
+        self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
         self.grid.menuRequested.connect(self.context)
         self.view_btn = button("", lambda: self.open(self.grid.currentIndex().row(), False))
@@ -332,6 +354,8 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
         self.layout_box.addWidget(row(self.weight_label, self.weight, self.weight_value,
                                        self.limit_label, self.limit))
+        self.layout_box.addWidget(row(self.mode_box, self.chain_btn, self.room_btn))
+        self.layout_box.addWidget(row(self.back_btn, self.history_box))
         self.layout_box.addWidget(self.grid, 1)
         self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
         self.add_progress()
@@ -339,6 +363,11 @@ class PickerPane(WorkerPane):
 
     def refresh_language(self):
         self.setTitle(t("picker.title"))
+        self.back_btn.setToolTip(t("common.back"))
+        self.history_box.setPlaceholderText(t("match.history"))
+        for i, key in enumerate(MODES):
+            self.mode_box.setItemText(i, t("match."+key))
+        self.refresh_actions()
         self.log_btn.refresh_language()
         self.query.setPlaceholderText(t("picker.query_label"))
         self.browse.setToolTip(t("common.browse"))
@@ -356,13 +385,15 @@ class PickerPane(WorkerPane):
             self.query.setText(path)
 
     def search(self, path):
+        if not self.run_btn.isEnabled():
+            return
         if self.isWindow():
             if self.isMinimized():
                 self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
             self.raise_()
             self.activateWindow()
         self.query.setText(str(path))
-        self.start()
+        self.start(chain=any(item[1] == path for item in self.items))
 
     def context(self, number, pos):
         extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
@@ -371,18 +402,110 @@ class PickerPane(WorkerPane):
 
     def open(self, number, single):
         if self.items:
-            self.openResults.emit(self.items, max(0, number), single)
+            captions = [(f"[{score(raw):.2f}%]", path) for raw, path in self.items]
+            self.openResults.emit(captions, max(0, number), single)
 
-    def show_results(self, items):
-        self.items = items
-        self.grid.images.replace([(raw.partition("]")[0] + "]\n" + path.name
-                                   if "]" in raw else path.name, path) for raw, path in items])
-        if items:
+    def refresh_actions(self):
+        idle = self.run_btn.isEnabled()
+        self.back_btn.setEnabled(idle and self.history_box.currentIndex() > 0)
+        self.history_box.setEnabled(idle and bool(self.history))
+        self.chain_btn.setEnabled(idle and bool(self.items))
+        for widget in (self.mode_box, self.weight, self.limit, self.query, self.browse):
+            widget.setEnabled(idle)
+        depth = len(self.current.trail)-1 if self.current else 0
+        self.chain_btn.setText(t("match.chain", n=depth))
+        book = self.viewer.collection.state.get("hunt", {}) if self.viewer.collection else {}
+        self.room_btn.setText(f"Lv.{level(book)}  "+t("hunt.room"))
+        self.room_btn.setToolTip(t("hunt.hint"))
+
+    def update_exploration(self):
+        self.grid.viewport().update()
+        self.refresh_actions()
+        book = self.viewer.collection.state["hunt"]
+        self.status.setText(f"Lv.{level(book)}   ·   {book['xp'] % 100}/100 XP   ·   {combo(book)} COMBO")
+
+    def explore_result(self, index):
+        if self.current and index.isValid():
+            raw, path = self.items[index.row()]
+            self.viewer.explore(self.grid, index, path, self.current, score(raw))
+
+    def show_room(self):
+        room = TrophyRoom(self)
+        room.exec()
+        room.deleteLater()
+
+    def heart_result(self, number):
+        raw, path = self.items[number]
+        key = "photo:" + str(path)
+        library = self.viewer.collection
+        previous = library.state.get("hunt", {})
+        adding = key not in library.favorites
+        library.favorites.symmetric_difference_update({key})
+        if adding:
+            library.ensure_info(path, self.current.source)
+            save_pair(library, self.current, path, score(raw), self.viewer._tag_index)
+        if not library.save():
+            library.favorites.symmetric_difference_update({key})
+            library.state["favorites"] = sorted(library.favorites)
+            library.state["hunt"] = previous
+            self.status.setText(t("memory.failed"))
+            return
+        self.refresh_actions()
+        self.grid.viewport().update()
+        if self.viewer.mode == "favorites":
+            self.viewer.render()
+        if adding:
+            self.status.setText("♥  " + t("hunt.pairs"))
+        else:
+            self.status.setText(t("picker.done_count", count=len(self.items)))
+
+    def reset_searches(self):
+        self.generation += 1
+        self.history.clear()
+        self.history_box.clear()
+        self.present(None)
+
+    def chain(self):
+        row_index = self.grid.currentIndex().row()
+        if 0 <= row_index < len(self.items):
+            self.search(self.items[row_index][1])
+
+    def back(self):
+        self.restore_search(self.history_box.currentIndex()-1)
+
+    def restore_search(self, number):
+        if not 0 <= number < len(self.history):
+            return
+        self.history_box.setCurrentIndex(number)
+        entry = self.history[number]
+        self.query.setText(str(entry.source))
+        self.weight.setValue(entry.weight)
+        self.limit.setValue(entry.limit)
+        self.mode_box.setCurrentIndex(MODES.index(entry.mode))
+        self.present(entry)
+
+    def present(self, entry):
+        self.current = entry
+        self.matches.reference = None
+        self.items = entry.items if entry else []
+        self.grid.images.replace([(f"{score(raw):.2f}%  {path.name}", path) for raw, path in self.items])
+        if self.items:
             self.grid.select(0)
-        self.copy_btn.setEnabled(bool(items))
-        self.view_btn.setEnabled(bool(items))
+        self.copy_btn.setEnabled(bool(self.items))
+        self.view_btn.setEnabled(bool(self.items))
+        self.refresh_actions()
+        if not entry:
+            return
+        self.status.setText(t("picker.done_count", count=len(self.items)))
+        def loaded(image):
+            if self.current is entry:
+                self.matches.reference = QPixmap.fromImage(image)
+                self.history_box.setItemIcon(self.history_box.currentIndex(), QIcon(self.matches.reference))
+                if self.matches.number >= 0:
+                    self.matches.delay.start()
+        self.tasks.run(partial(preview_image, entry.source), loaded, lambda error: None)
 
-    def start(self):
+    def start(self, *, chain=False):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
@@ -400,20 +523,55 @@ class PickerPane(WorkerPane):
                                     t("picker.db_missing_prompt")) == QMessageBox.Yes:
                 self.classifier.start(self.start)
             return
-        self.show_results([])
-        work = partial(run_similar_search_process, query, db, str(self.weight.value() / 100),
-                       str(self.limit.value()), Path(settings.img_dir),
-                       lambda text, step, count: self.line.emit(text, step))
+        mode = MODES[self.mode_box.currentIndex()]
+        if mode == "liked" and not any(key.startswith("photo:") for key in self.viewer.collection.favorites):
+            self.status.setText(t("hunt.hint"))
+            return
+        if mode in ("other", "time") and not self.viewer.collection.ready:
+            self.status.setText(t("viewer.collecting"))
+            return
+        weight, limit = self.weight.value(), self.limit.value()
+        previous = self.current.trail if chain and self.current else ()
+        source = Path(query).absolute()
+        generation = self.generation
+        self.present(None)
+        self.history_box.setCurrentIndex(-1)
+
+        def report(text, step, count):
+            nonlocal source
+            if text.startswith("基準画像: "):
+                source = Path(text.partition(": ")[2]).absolute()
+            self.line.emit(text, step)
+
+        pool_size = limit if mode == "precise" else max(200, limit*3)
+        work = partial(run_similar_search_process, query, db, str(weight / 100),
+                       str(pool_size), Path(settings.img_dir), report)
 
         def done(result):
             items, code, errors = result
-            if settings is not self.settings:
+            if settings is not self.settings or generation != self.generation:
                 return
             if code:
                 self.failed(errors or t("picker.exit_code", code=code))
                 return
-            self.show_results(items)
-            self.status.setText(t("picker.done_count", count=len(items)))
+            if not items:
+                self.status.setText(t("common.no_result"))
+                return
+            filtered = filter_results(items, source, mode, limit, self.viewer.collection,
+                                      self.viewer._tag_index)
+            trail = (*previous, source) if source not in previous else (source,)
+            entry = Search(source, weight, limit, mode, filtered, trail)
+            self.history.append(entry)
+            if len(self.history) > 30:
+                self.history.pop(0)
+                self.history_box.removeItem(0)
+            best = max((score(raw) for raw, _ in filtered), default=0)
+            count = t("viewer.folder_count", count=len(filtered))
+            summary = f"{best:.2f}%  ·  {count}  ·  {source.name}" if filtered else source.name
+            self.history_box.addItem(summary)
+            self.history_box.setCurrentIndex(len(self.history)-1)
+            self.history_box.setItemData(len(self.history)-1, str(source), Qt.ToolTipRole)
+            self.present(entry)
 
         self.run(work, done, t("picker.searching_status"))
 

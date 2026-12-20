@@ -9,7 +9,7 @@ from random import shuffle
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
@@ -142,6 +142,9 @@ class ThumbnailDelegate(QStyledItemDelegate):
             area = QRect(rect.left(), rect.top(), rect.width(), option.decorationSize.height())
             draw_status(painter, area, option.palette, icon is not None,
                         bool(option.state & QStyle.State_Selected))
+        elif self.parent().explored is not None:
+            self.parent().draw_marker(painter, option.rect.adjusted(5, 5, -5, 0),
+                                      path in self.parent().explored)
 
 
 class PreviewDelegate(QStyledItemDelegate):
@@ -263,8 +266,17 @@ class ImageGrid(QListView):
 
     def __init__(self, tasks, size=144, multiple=False, icon_height=None):
         super().__init__()
+        self.explored = None
+        self.reward = QLabel(self.viewport())
+        self.reward.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.reward.setStyleSheet("background:#172945; color:#ffdc84; border-radius:8px; padding:4px; font-size:11px;")
+        self.reward.hide()
+        self.animation = QTimer(self)
+        self.animation.setInterval(30)
+        self.animation.timeout.connect(self.float_reward)
         icon_height = icon_height or size
         self.images = ImageList(self, tasks, size, icon_height)
+        self.images.modelAboutToBeReset.connect(self.reward.hide)
         self.setModel(self.images)
         self.thumbnails = ThumbnailDelegate(self)
         self.setItemDelegate(self.thumbnails)
@@ -285,6 +297,45 @@ class ImageGrid(QListView):
             lambda current, old: self.chosen.emit(current.row()) if current.isValid() else None)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
+
+    @staticmethod
+    def draw_marker(painter, rect, explored):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        center = rect.topLeft()
+        center.setX(center.x()+12)
+        center.setY(center.y()+12)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(16, 30, 55, 190))
+        radius = 9 if explored else 6
+        painter.drawEllipse(center, radius, radius)
+        if explored:
+            painter.setPen(QPen(QColor("#83f5c4"), 2, Qt.SolidLine, Qt.RoundCap))
+            painter.translate(center)
+            painter.drawLine(-4, 0, -1, 3)
+            painter.drawLine(-1, 3, 4, -3)
+        else:
+            painter.setBrush(QColor("#ffda73"))
+            painter.drawEllipse(center, 3, 3)
+        painter.restore()
+
+    def show_xp(self, index, xp, combo):
+        self.reward.setText(f"+{xp} XP  ·  ×{combo}")
+        self.reward.adjustSize()
+        center = self.visualRect(index).center()
+        self.reward.move(center.x()-self.reward.width()//2, center.y())
+        self.reward.raise_()
+        self.reward.show()
+        self.frame = 0
+        self.animation.start()
+
+    def float_reward(self):
+        self.frame += 1
+        if self.frame >= 32 or not self.reward.isVisible():
+            self.animation.stop()
+            self.reward.hide()
+        elif self.frame <= 22:
+            self.reward.move(self.reward.x(), self.reward.y()-1)
 
     def use_preview_list(self):
         self.setViewMode(QListView.ListMode)

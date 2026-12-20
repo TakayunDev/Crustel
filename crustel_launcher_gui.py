@@ -128,7 +128,7 @@ class SingleWindowLauncher(QMainWindow):
         self.tag_generation = 0
         self.viewer = ViewerPane(self.tasks)
         self.classifier = ClassifierPane(self.tasks)
-        self.picker = PickerPane(self.tasks, self.classifier)
+        self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.viewer.similar.connect(self.picker.search)
         self.picker.openResults.connect(
@@ -265,9 +265,9 @@ class SingleWindowLauncher(QMainWindow):
     def reload(self):
         self.update_info()
         self.classifier.settings = self.picker.settings = self.settings
-        self.picker.show_results([])
-        self.picker.grid.images.icons.clear()
         self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
+        self.picker.reset_searches()
+        self.picker.grid.images.icons.clear()
         self.classifier.refresh_categories()
         self.reload_tags()
 
