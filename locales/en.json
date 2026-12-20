@@ -1,5 +1,4 @@
 {
-  "classifier.preview_only": "Dry run",
   "classifier.categories": "Categories",
   "viewer.tag_keyword": "Enter a tag keyword",
   "viewer.tag_search": "Search tags",
@@ -121,7 +120,6 @@
   "picker.select_copy_target": "Select one or more items to copy.",
   "picker.copied_msg": "Copied {count} images to {dest}.",
   "classifier.title": "2-Tier Category Classifier",
-  "classifier.dry_run": "Dry run (preview without moving)",
   "classifier.run": "Run Classifier",
   "classifier.stop": "Stop",
   "classifier.stopping": "Stopping…",

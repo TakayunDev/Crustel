@@ -1,5 +1,4 @@
 {
-  "classifier.preview_only": "미리 보기",
   "classifier.categories": "카테고리",
   "viewer.tag_keyword": "태그 키워드 입력",
   "viewer.tag_search": "태그 검색",
@@ -121,7 +120,6 @@
   "picker.select_copy_target": "복사할 항목을 선택하세요.",
   "picker.copied_msg": "이미지 {count}개를 {dest}(으)로 복사했습니다.",
   "classifier.title": "2단계 이미지 분류",
-  "classifier.dry_run": "시험 실행 (미리 보기)",
   "classifier.run": "분류 실행",
   "classifier.stop": "중지",
   "classifier.stopping": "중지 중…",

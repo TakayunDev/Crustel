@@ -1,5 +1,4 @@
 {
-  "classifier.preview_only": "Probelauf",
   "classifier.categories": "Kategorien",
   "viewer.tag_keyword": "Tag-Stichwort eingeben",
   "viewer.tag_search": "Tags suchen",
@@ -121,7 +120,6 @@
   "picker.select_copy_target": "Wähle die Bilder aus, die kopiert werden sollen.",
   "picker.copied_msg": "{count} Bilder wurden nach {dest} kopiert.",
   "classifier.title": "Zweistufige Bildkategorisierung",
-  "classifier.dry_run": "Probelauf (Dateien werden nicht verschoben)",
   "classifier.run": "Kategorisierung starten",
   "classifier.stop": "Abbrechen",
   "classifier.stopping": "Wird beendet…",

@@ -11,7 +11,7 @@ import zipfile
 import numpy as np
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QSlider, QFileDialog, QGroupBox,
+    QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QSpinBox, QVBoxLayout,
 )
@@ -106,7 +106,6 @@ class ClassifierPane(WorkerPane):
 
     def __init__(self, tasks):
         super().__init__(tasks)
-        self.dry = QCheckBox()
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
         self.state_changed.connect(self.refresh_stop)
@@ -123,7 +122,7 @@ class ClassifierPane(WorkerPane):
         self.level = ()
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
-        self.layout_box.addWidget(row(self.up, self.location, self.dry, self.run_btn))
+        self.layout_box.addWidget(row(self.up, self.location, self.run_btn))
         self.layout_box.addWidget(self.categories, 1)
         self.add_progress(self.stop_btn)
         self.generation = 0
@@ -134,8 +133,6 @@ class ClassifierPane(WorkerPane):
         self.log_btn.refresh_language()
         self.run_btn.setText(t("classifier.run"))
         self.refresh_stop()
-        self.dry.setText(t("classifier.preview_only"))
-        self.dry.setToolTip(t("classifier.dry_run"))
         self.up.setToolTip(t("common.back"))
         self.update_location()
 
@@ -218,14 +215,13 @@ class ClassifierPane(WorkerPane):
             self.cancel_event.set()
             self.state_changed.emit()
 
-    def start(self, resume=None, *, force_full=False):
+    def start(self, resume=None):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
-        dry = self.dry.isChecked() and resume is None and not force_full
         db = settings.db_path()
         self.cancel_event = Event()
-        work = partial(run_classify_process, Path(settings.img_dir), db, dry,
+        work = partial(run_classify_process, Path(settings.img_dir), db, False,
                        self.line.emit, settings.tag_model, cancel_event=self.cancel_event)
 
         def done(result):
@@ -241,14 +237,13 @@ class ClassifierPane(WorkerPane):
             if code:
                 self.failed(errors or output or t("picker.exit_code", code=code))
                 return
-            if not dry and not zipfile.is_zipfile(db):
+            if not zipfile.is_zipfile(db):
                 self.failed(t("picker.db_missing_after_classify", path=db))
                 return
             self.status.setText(t("common.done"))
-            if not dry:
-                self.result_key = "common.done"
-                self.refresh_categories()
-                self.classified.emit()
+            self.result_key = "common.done"
+            self.refresh_categories()
+            self.classified.emit()
             if resume:
                 resume()
 

@@ -1,5 +1,4 @@
 {
-  "classifier.preview_only": "移動せず確認",
   "classifier.categories": "カテゴリ一覧",
   "viewer.tag_keyword": "キーワードでタグを検索",
   "viewer.tag_search": "タグ検索",
@@ -121,7 +120,6 @@
   "picker.select_copy_target": "コピーしたい候補を選択してください。",
   "picker.copied_msg": "{count} 枚を {dest} へコピーしました。",
   "classifier.title": "カテゴリ分け（2階層）",
-  "classifier.dry_run": "ドライラン（移動せず確認）",
   "classifier.run": "分類を実行",
   "classifier.stop": "中止",
   "classifier.stopping": "中止中…",

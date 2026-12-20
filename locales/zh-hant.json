@@ -1,5 +1,4 @@
 {
-  "classifier.preview_only": "僅預覽",
   "classifier.categories": "分類",
   "viewer.tag_keyword": "輸入標籤關鍵字",
   "viewer.tag_search": "搜尋標籤",
@@ -121,7 +120,6 @@
   "picker.select_copy_target": "請選取要複製的圖片。",
   "picker.copied_msg": "已將 {count} 張圖片複製到 {dest}。",
   "classifier.title": "兩層圖片分類",
-  "classifier.dry_run": "試執行（僅預覽）",
   "classifier.run": "開始分類",
   "classifier.stop": "停止",
   "classifier.stopping": "正在停止…",

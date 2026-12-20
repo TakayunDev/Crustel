@@ -118,7 +118,7 @@ class Tutorial(QDialog):
 
     def start_analysis(self):
         self.log_toggle.setChecked(True)
-        self.classifier.start(force_full=True)
+        self.classifier.start()
 
     def follow_log(self):
         bar = self.log.verticalScrollBar()

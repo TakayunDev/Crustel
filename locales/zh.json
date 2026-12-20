@@ -1,5 +1,4 @@
 {
-  "classifier.preview_only": "仅预览",
   "classifier.categories": "分类",
   "viewer.tag_keyword": "输入标签关键词",
   "viewer.tag_search": "搜索标签",
@@ -121,7 +120,6 @@
   "picker.select_copy_target": "请选择要复制的图片。",
   "picker.copied_msg": "已将 {count} 张图片复制到 {dest}。",
   "classifier.title": "两级图片分类",
-  "classifier.dry_run": "试运行（仅预览）",
   "classifier.run": "开始分类",
   "classifier.stop": "停止",
   "classifier.stopping": "正在停止…",

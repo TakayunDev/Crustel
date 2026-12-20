@@ -285,7 +285,6 @@ class QtGuiTests(TestCase):
         guide.show()
         guide.confirm.click()
         self.assertTrue(guide.run.isVisible())
-        pane.dry.setChecked(True)
         with patch("analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             guide.next.click()
             self.assertEqual(guide.index, 2)
@@ -315,7 +314,6 @@ class QtGuiTests(TestCase):
             self.wait_for(pane.run_btn.isEnabled)
             run.assert_called_once()
             self.assertFalse(run.call_args.args[2])
-            self.assertTrue(pane.dry.isChecked())
             self.assertTrue(guide.analysis_status.isVisible())
             self.assertTrue(guide.run.isEnabled())
             self.assertTrue(guide.previous.isEnabled())
@@ -415,6 +413,7 @@ class QtGuiTests(TestCase):
             pane.run_btn.click()
             self.wait_for(pane.run_btn.isEnabled)
             self.assertEqual(run.call_args.args[-1], self.settings.tag_model)
+            self.assertFalse(run.call_args.args[2])
 
     def test_picker_copy_and_open(self):
         picker = self.win.picker

@@ -110,8 +110,7 @@ class TutorialPreview(QWidget):
             button(468, 193, 152, t("common.cancel"))
             pointer(568, 138)
         elif step == "analysis":
-            box(40, 89, 16, 16, p["bg_input"], p["fg_sub"])
-            label(68, 97, t("classifier.dry_run"))
+            label(40, 97, t("classifier.categories"))
             button(40, 125, 260, t("classifier.run"), True)
             box(40, 201, 580, 8, p["bg_btn"])
             box(40, 201, 370, 8, p["accent"])

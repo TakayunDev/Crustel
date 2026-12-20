@@ -1,5 +1,4 @@
 {
-  "classifier.preview_only": "Simulation",
   "classifier.categories": "Catégories",
   "viewer.tag_keyword": "Mot-clé du tag",
   "viewer.tag_search": "Rechercher un tag",
@@ -121,7 +120,6 @@
   "picker.select_copy_target": "Sélectionnez les images à copier.",
   "picker.copied_msg": "{count} image(s) copiée(s) dans {dest}.",
   "classifier.title": "Catégorisation des images en deux niveaux",
-  "classifier.dry_run": "Simulation (sans déplacer les fichiers)",
   "classifier.run": "Lancer la catégorisation",
   "classifier.stop": "Arrêter",
   "classifier.stopping": "Arrêt en cours…",
