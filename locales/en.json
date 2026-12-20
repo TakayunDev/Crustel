@@ -1,4 +1,6 @@
 {
+  "common.detach": "Detach",
+  "common.dock": "Dock",
   "classifier.categories": "Categories",
   "viewer.tag_keyword": "Enter a tag keyword",
   "viewer.tag_search": "Search tags",

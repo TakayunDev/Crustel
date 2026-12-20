@@ -10,10 +10,11 @@ import zipfile
 
 import numpy as np
 from PySide6.QtCore import Signal, Qt
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
     QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
-    QSpinBox, QVBoxLayout,
+    QPushButton, QSpinBox, QVBoxLayout,
 )
 
 from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
@@ -36,7 +37,33 @@ def load_categories(db):
     return grouped
 
 
+class WindowButton(QPushButton):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("windowButton")
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(self.palette().link().color(), 1.6, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(13, 7, 6, 7)
+            painter.drawLine(6, 7, 6, 20)
+            painter.drawLine(6, 20, 19, 20)
+            painter.drawLine(19, 20, 19, 13)
+            painter.drawLine(12, 14, 20, 6)
+            if self.parentWidget().isWindow():
+                painter.drawLine(12, 14, 12, 9)
+                painter.drawLine(12, 14, 17, 14)
+            else:
+                painter.drawLine(20, 6, 15, 6)
+                painter.drawLine(20, 6, 20, 11)
+
+
 class WorkerPane(QGroupBox):
+    toggle_window = Signal()
     line = Signal(str, int)
     state_changed = Signal()
 
@@ -45,6 +72,8 @@ class WorkerPane(QGroupBox):
         self.tasks = tasks
         self.result_key = None
         self.layout_box = QVBoxLayout(self)
+        self.window_btn = WindowButton(self)
+        self.window_btn.clicked.connect(self.toggle_window.emit)
         self.run_btn = button("", self.start, primary=True)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -60,6 +89,28 @@ class WorkerPane(QGroupBox):
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(5)
         self.line.connect(self.on_line, Qt.QueuedConnection)
+
+    def update_window_button(self):
+        self.setWindowTitle(f"{self.title()} — Crustel")
+        action = t("common.dock" if self.isWindow() else "common.detach")
+        self.window_btn.setToolTip(action)
+        self.window_btn.setAccessibleName(action)
+        self.window_btn.update()
+        self.position_window_button()
+
+    def position_window_button(self):
+        self.window_btn.move(self.width() - self.window_btn.width() - 10, 4)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.position_window_button()
+
+    def closeEvent(self, event):
+        if self.isWindow():
+            event.ignore()
+            self.toggle_window.emit()
+        else:
+            super().closeEvent(event)
 
     def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
@@ -305,6 +356,11 @@ class PickerPane(WorkerPane):
             self.query.setText(path)
 
     def search(self, path):
+        if self.isWindow():
+            if self.isMinimized():
+                self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+            self.raise_()
+            self.activateWindow()
         self.query.setText(str(path))
         self.start()
 

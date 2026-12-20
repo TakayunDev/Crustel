@@ -148,15 +148,17 @@ class SingleWindowLauncher(QMainWindow):
         self.setCentralWidget(central)
         box = QVBoxLayout(central)
         box.addWidget(row(label("Crustel", heading=True), self.info, self.reload_btn, self.lang))
-        horizontal = QSplitter()
-        vertical = QSplitter(Qt.Vertical)
+        self.horizontal = horizontal = QSplitter()
+        self.sidebar = vertical = QSplitter(Qt.Vertical)
         for splitter in (horizontal, vertical):
             splitter.setChildrenCollapsible(False)
             splitter.setHandleWidth(8)
         horizontal.addWidget(self.viewer)
         horizontal.addWidget(vertical)
-        vertical.addWidget(self.picker)
-        vertical.addWidget(self.classifier)
+        self.panels = (self.picker, self.classifier)
+        for pane in self.panels:
+            vertical.addWidget(pane)
+            pane.toggle_window.connect(lambda pane=pane: self.toggle_panel(pane))
         horizontal.setSizes([860, 455])
         vertical.setSizes([500, 250])
         box.addWidget(horizontal, 1)
@@ -168,6 +170,43 @@ class SingleWindowLauncher(QMainWindow):
         self.move(bounds.center() - self.rect().center())
         if first_run:
             QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def toggle_panel(self, pane):
+        if pane.isWindow():
+            pane.setWindowState(Qt.WindowNoState)
+            self.sidebar.insertWidget(self.panels.index(pane), pane)
+            pane.show()
+            if self.sidebar.isHidden():
+                self.sidebar.show()
+                self.horizontal.setSizes(self.column_sizes)
+            if self.sidebar.count() == 2:
+                self.sidebar.setSizes(self.panel_sizes)
+        else:
+            if self.sidebar.count() == 2:
+                self.panel_sizes = self.sidebar.sizes()
+            else:
+                self.column_sizes = self.horizontal.sizes()
+            position = pane.mapToGlobal(pane.rect().topLeft())
+            bounds = pane.screen().availableGeometry()
+            width = max(480, pane.width())
+            height = max(400, self.panel_sizes[self.panels.index(pane)])
+            pane.setParent(None, Qt.Window)
+            pane.setWindowIcon(self.windowIcon())
+            if not self.sidebar.count():
+                self.sidebar.hide()
+            pane.resize(min(width, bounds.width() - 16), min(height, bounds.height() - 48))
+            x = min(position.x(), bounds.right() - pane.width() - 16)
+            y = min(position.y(), bounds.bottom() - pane.height() - 48)
+            other = self.classifier if pane is self.picker else self.picker
+            if other.isWindow() and other.frameGeometry().intersects(pane.rect().translated(x, y)):
+                frame = other.frameGeometry()
+                if frame.left() - bounds.left() >= pane.width() + 24:
+                    x = frame.left() - pane.width() - 24
+                else:
+                    x = min(frame.right() + 16, bounds.right() - pane.width() - 16)
+            pane.move(max(bounds.left(), x), max(bounds.top(), y))
+            pane.show()
+        pane.update_window_button()
 
     def create_menus(self):
         self.file_menu = self.menuBar().addMenu("")
@@ -201,6 +240,8 @@ class SingleWindowLauncher(QMainWindow):
         self.update_info()
         for pane in (self.viewer, self.picker, self.classifier, self.tutorial):
             pane.refresh_language()
+        for pane in self.panels:
+            pane.update_window_button()
 
     def update_info(self):
         summary = t("top.summary", img_dir=self.settings.img_dir,
@@ -285,6 +326,9 @@ class SingleWindowLauncher(QMainWindow):
             super().mousePressEvent(event)
 
     def closeEvent(self, event):
+        for pane in self.panels:
+            if pane.isWindow():
+                self.toggle_panel(pane)
         self.tasks.stop()
         stop_child_processes()
         super().closeEvent(event)

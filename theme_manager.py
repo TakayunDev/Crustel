@@ -43,6 +43,8 @@ def apply_theme(app):
             color: white; background: {accent}; border-color: {accent}; font-weight: 600;
         }}
         QPushButton:disabled {{ background: {bg}; color: {muted}; border-color: {border}; }}
+        QPushButton#windowButton {{ padding: 0; border-color: transparent; background: transparent; }}
+        QPushButton#windowButton:hover, QPushButton#windowButton:focus {{ background: {hover}; }}
         QPushButton#logButton, QPushButton#stopButton {{
             padding: 3px 7px; font-size: 12px; border-radius: 4px;
         }}

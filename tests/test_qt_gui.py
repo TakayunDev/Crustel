@@ -128,6 +128,49 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: view.photo.status is None)
         self.assertTrue(view.photo.scene().items())
 
+    def test_detach_and_restore_panels(self):
+        win = self.win
+        win.picker.query.setText("example.png")
+        original_width = win.viewer.width()
+        for first, second in (win.panels, win.panels[::-1]):
+            first.window_btn.click()
+            self.app.processEvents()
+            self.assertTrue(first.isWindow())
+            self.assertTrue(first.isVisible())
+            self.assertIs(win.sidebar.widget(0), second)
+            second.window_btn.click()
+            self.app.processEvents()
+            self.assertTrue(second.isWindow())
+            self.assertTrue(win.sidebar.isHidden())
+            self.assertGreater(win.viewer.width(), original_width)
+            first.close()
+            self.app.processEvents()
+            self.assertFalse(first.isWindow())
+            self.assertTrue(first.isVisible())
+            second.window_btn.click()
+            self.app.processEvents()
+            self.assertEqual([win.sidebar.widget(i) for i in range(2)], list(win.panels))
+            self.assertTrue(all(p.isVisible() and not p.isWindow() for p in win.panels))
+            self.assertEqual(win.picker.query.text(), "example.png")
+            self.assertAlmostEqual(original_width, win.viewer.width(), delta=2)
+
+    def test_detached_panels_share_viewer_and_close_with_main_window(self):
+        win = self.win
+        for pane in win.panels:
+            pane.window_btn.click()
+        self.wait_for(lambda: win.classifier.categories.images.rowCount())
+        win.classifier.choose(win.classifier.categories.images.index(0))
+        self.assertEqual(win.viewer.folder, ("nature",))
+        items = [("[95%]", self.files[1])]
+        with patch("analysis_panes.run_similar_search_process", return_value=(items, 0, "")):
+            win.viewer.find_btn.click()
+            self.wait_for(lambda: win.picker.items)
+        win.picker.open(0, True)
+        self.assertEqual(win.viewer.image_files, self.files[1:2])
+        with patch("crustel_launcher_gui.stop_child_processes"):
+            win.close()
+        self.assertFalse(any(p.isVisible() for p in win.panels))
+
     def test_category_preview_only_over_icon(self):
         grid = self.win.classifier.categories
         delegate = grid.itemDelegate()
