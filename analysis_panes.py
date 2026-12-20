@@ -11,9 +11,9 @@ import zipfile
 import numpy as np
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QSlider, QFileDialog, QGroupBox, QHeaderView,
+    QCheckBox, QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
-    QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QSpinBox, QVBoxLayout,
 )
 
 from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
@@ -102,7 +102,7 @@ class WorkerPane(QGroupBox):
 
 class ClassifierPane(WorkerPane):
     classified = Signal()
-    selected = Signal(object)
+    selected = Signal(object, object, int)
 
     def __init__(self, tasks):
         super().__init__(tasks)
@@ -110,14 +110,21 @@ class ClassifierPane(WorkerPane):
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
         self.state_changed.connect(self.refresh_stop)
-        self.tree = QTreeWidget()
-        self.tree.setColumnCount(2)
-        self.tree.header().setStretchLastSection(False)
-        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.tree.itemClicked.connect(self.choose)
-        self.layout_box.addWidget(row(self.dry, None, self.run_btn))
-        self.layout_box.addWidget(self.tree, 1)
+        self.categories = ImageGrid(tasks, size=256)
+        self.categories.use_preview_list()
+        self.categories.setMinimumHeight(104)
+        self.categories.clicked.connect(self.choose)
+        self.categories.activated.connect(self.choose)
+        self.categories.setContextMenuPolicy(Qt.NoContextMenu)
+        self.up = button("↑", self.go_up)
+        self.location = label()
+        self.location.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.groups = {}
+        self.level = ()
+        self.layout_box.setSpacing(3)
+        self.layout_box.setContentsMargins(5, 4, 5, 4)
+        self.layout_box.addWidget(row(self.up, self.location, self.dry, self.run_btn))
+        self.layout_box.addWidget(self.categories, 1)
         self.add_progress(self.stop_btn)
         self.generation = 0
         self.refresh_language()
@@ -127,31 +134,71 @@ class ClassifierPane(WorkerPane):
         self.log_btn.refresh_language()
         self.run_btn.setText(t("classifier.run"))
         self.refresh_stop()
-        self.dry.setText(t("classifier.dry_run"))
-        self.tree.setHeaderLabels([t("classifier.col_category"), t("classifier.col_count")])
+        self.dry.setText(t("classifier.preview_only"))
+        self.dry.setToolTip(t("classifier.dry_run"))
+        self.up.setToolTip(t("common.back"))
+        self.update_location()
 
-    def choose(self, item, column):
-        self.selected.emit(self.paths[item.data(0, Qt.UserRole)])
+    def update_location(self):
+        title = " / ".join(self.level) or t("classifier.categories")
+        self.location.setText(title)
+        self.location.setToolTip(title)
+        self.up.setEnabled(bool(self.level))
 
-    def refresh_tree(self):
+    def show_level(self, level):
+        self.level = level
+        self.update_location()
+        albums = []
+        if len(level) == 2:
+            paths = self.groups[level[0]][level[1]]
+            items = [(p.name, p) for p in paths]
+        else:
+            groups = self.groups[level[0]] if level else self.groups
+            self.keys = sorted(groups)
+            items = []
+            for key in self.keys:
+                group = groups[key]
+                paths = group if level else [p for child in group.values() for p in child]
+                albums.append(paths)
+                items.append((f"{key}  ({len(paths):,})", paths[0]))
+        self.categories.images.replace(items)
+        self.categories.itemDelegate().albums = albums
+        self.categories.scrollToTop()
+
+    def choose(self, index):
+        if not index.isValid():
+            return
+        if len(self.level) == 2:
+            paths = self.groups[self.level[0]][self.level[1]]
+            self.selected.emit(self.level, paths, index.row())
+            return
+        self.show_level((*self.level, self.keys[index.row()]))
+        self.preview_category()
+
+    def preview_category(self):
+        children = self.groups[self.level[0]]
+        paths = (children[self.level[1]] if len(self.level) == 2 else
+                 [path for group in children.values() for path in group])
+        self.selected.emit(self.level, paths, -1)
+
+    def go_up(self):
+        if self.level:
+            self.show_level(self.level[:-1])
+            if self.level:
+                self.preview_category()
+
+    def refresh_categories(self):
         self.generation += 1
         token = self.generation
-        self.tree.clear()
-        self.paths = {}
+        self.groups = {}
+        self.categories.images.icons.clear()
+        self.show_level(())
 
         def loaded(groups):
             if token != self.generation:
                 return
-            for top, children in sorted(groups.items()):
-                files = [path for paths in children.values() for path in paths]
-                parent = QTreeWidgetItem(self.tree, [top, f"{len(files):,}"])
-                parent.setData(0, Qt.UserRole, (top,))
-                self.paths[(top,)] = files
-                for sub, paths in sorted(children.items()):
-                    child = QTreeWidgetItem(parent, [sub, f"{len(paths):,}"])
-                    child.setData(0, Qt.UserRole, (top, sub))
-                    self.paths[(top, sub)] = paths
-                parent.setExpanded(True)
+            self.groups = groups
+            self.show_level(())
 
         def failed(exc):
             if token == self.generation:
@@ -200,7 +247,7 @@ class ClassifierPane(WorkerPane):
             self.status.setText(t("common.done"))
             if not dry:
                 self.result_key = "common.done"
-                self.refresh_tree()
+                self.refresh_categories()
                 self.classified.emit()
             if resume:
                 resume()

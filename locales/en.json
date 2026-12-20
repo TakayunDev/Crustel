@@ -1,4 +1,6 @@
 {
+  "classifier.preview_only": "Dry run",
+  "classifier.categories": "Categories",
   "viewer.tag_keyword": "Enter a tag keyword",
   "viewer.tag_search": "Search tags",
   "menu.tutorial": "Tutorial",

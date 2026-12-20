@@ -1,4 +1,6 @@
 {
+  "classifier.preview_only": "Simulation",
+  "classifier.categories": "Catégories",
   "viewer.tag_keyword": "Mot-clé du tag",
   "viewer.tag_search": "Rechercher un tag",
   "menu.tutorial": "Tutoriel",

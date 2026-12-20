@@ -1,4 +1,6 @@
 {
+  "classifier.preview_only": "移動せず確認",
+  "classifier.categories": "カテゴリ一覧",
   "viewer.tag_keyword": "キーワードでタグを検索",
   "viewer.tag_search": "タグ検索",
   "menu.tutorial": "チュートリアル",

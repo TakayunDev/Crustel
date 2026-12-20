@@ -15,7 +15,8 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -126,6 +127,39 @@ class QtGuiTests(TestCase):
         self.assertEqual(view.photo.status, "loading")
         self.wait_for(lambda: view.photo.status is None)
         self.assertTrue(view.photo.scene().items())
+
+    def test_category_preview_only_over_icon(self):
+        grid = self.win.classifier.categories
+        delegate = grid.itemDelegate()
+        viewport = grid.viewport()
+        self.wait_for(lambda: grid.images.rowCount())
+        grid.grab()
+        self.wait_for(lambda: self.files[0] in grid.images.icons)
+
+        def move(pos):
+            self.app.sendEvent(viewport, QMouseEvent(
+                QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton,
+                Qt.NoButton, Qt.NoModifier))
+
+        start = self.viewer.snapshot()
+        index = grid.images.index(0)
+        move(delegate.icon_rect(index).center())
+        self.wait_for(delegate.popup.isVisible)
+        seen = {delegate.current_path}
+        for _ in range(2):
+            self.assertTrue(delegate.timer.isActive())
+            delegate.timer.start(1)
+            self.wait_for(lambda: delegate.current_path not in seen)
+            seen.add(delegate.current_path)
+        self.assertEqual(seen, set(self.files))
+        self.assertEqual(start, self.viewer.snapshot())
+        move(grid.visualRect(index).center())
+        self.assertFalse(delegate.popup.isVisible())
+        self.assertFalse(delegate.timer.isActive())
+        for _ in range(2):
+            self.win.classifier.choose(grid.images.index(0))
+        move(delegate.icon_rect(grid.images.index(0)).center())
+        self.assertFalse(delegate.popup.isVisible())
 
     def test_tag_keyword_search(self):
         view = self.viewer
@@ -360,9 +394,23 @@ class QtGuiTests(TestCase):
             self.win.change_language(self.win.lang.findData("en"))
         self.assertEqual(self.win.actions_by_key["common.settings"].text(), "Settings")
         pane = self.win.classifier
-        self.wait_for(lambda: pane.tree.topLevelItemCount())
-        pane.choose(pane.tree.topLevelItem(0).child(0), 0)
+        self.wait_for(lambda: pane.categories.images.rowCount())
+        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(pane.level, ("nature",))
+        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
+        pane.choose(pane.categories.images.index(0))
+        self.assertFalse(pane.categories.itemDelegate().preview_enabled)
+        self.assertEqual(pane.categories.images.rowCount(), 3)
+        self.assertIn("nature / sky", self.viewer.crumb.text())
         self.assertEqual(self.viewer.image_files, self.files)
+        pane.choose(pane.categories.images.index(1))
+        self.assertEqual((self.viewer.mode, self.viewer.current_idx), ("single", 1))
+        pane.up.click()
+        self.assertEqual((pane.level, self.viewer.mode), (("nature",), "grid"))
+        self.assertTrue(pane.categories.itemDelegate().preview_enabled)
+        pane.up.click()
+        self.assertFalse(pane.up.isEnabled())
         with patch("analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             pane.run_btn.click()
             self.wait_for(pane.run_btn.isEnabled)

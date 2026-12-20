@@ -1,4 +1,6 @@
 {
+  "classifier.preview_only": "仅预览",
+  "classifier.categories": "分类",
   "viewer.tag_keyword": "输入标签关键词",
   "viewer.tag_search": "搜索标签",
   "menu.tutorial": "教程",

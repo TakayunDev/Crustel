@@ -208,6 +208,9 @@ class ViewerPane(QGroupBox):
             self.history.append(self.snapshot())
             self.apply(self.forward.pop())
 
+    def show_category(self, level, paths, number):
+        self.go("single" if number >= 0 else "grid", paths, max(0, number), folder=level)
+
     def show_folders(self):
         if self.groups:
             self.go("folders", [paths[0] for paths in self.groups.values()])
@@ -223,8 +226,9 @@ class ViewerPane(QGroupBox):
         self.next_btn.setEnabled(bool(self.forward))
         self.toggle.setEnabled(bool(self.image_files))
         self.toggle.setText(t("viewer.to_grid_mode" if single or folders else "viewer.to_single"))
-        self.combo.setCurrentIndex(self.combo.findData(self.folder) if self.folder else 0)
-        title = self.folder or t("viewer.bc_all")
+        category = isinstance(self.folder, tuple)
+        self.combo.setCurrentIndex(self.combo.findData(self.folder) if self.folder and not category else 0)
+        title = " / ".join(self.folder) if category else self.folder or t("viewer.bc_all")
         if self._result_tags:
             title = " AND ".join(self._result_tags)
         elif self._search_result_badges:

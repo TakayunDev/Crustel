@@ -133,8 +133,7 @@ class SingleWindowLauncher(QMainWindow):
         self.viewer.similar.connect(self.picker.search)
         self.picker.openResults.connect(
             lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
-        self.classifier.selected.connect(
-            lambda paths: self.viewer.show_search_results([("", path) for path in paths]))
+        self.classifier.selected.connect(self.viewer.show_category)
         self.classifier.classified.connect(self.reload_tags)
         self.create_menus()
         self.lang = QComboBox()
@@ -159,7 +158,7 @@ class SingleWindowLauncher(QMainWindow):
         vertical.addWidget(self.picker)
         vertical.addWidget(self.classifier)
         horizontal.setSizes([860, 455])
-        vertical.setSizes([430, 320])
+        vertical.setSizes([500, 250])
         box.addWidget(horizontal, 1)
         self.refresh_language()
         self.reload()
@@ -228,7 +227,7 @@ class SingleWindowLauncher(QMainWindow):
         self.picker.show_results([])
         self.picker.grid.images.icons.clear()
         self.viewer.reload(self.settings.img_dir)
-        self.classifier.refresh_tree()
+        self.classifier.refresh_categories()
         self.reload_tags()
 
     def reload_tags(self):

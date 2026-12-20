@@ -1,4 +1,6 @@
 {
+  "classifier.preview_only": "미리 보기",
+  "classifier.categories": "카테고리",
   "viewer.tag_keyword": "태그 키워드 입력",
   "viewer.tag_search": "태그 검색",
   "menu.tutorial": "튜토리얼",
