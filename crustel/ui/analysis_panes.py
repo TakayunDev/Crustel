@@ -379,6 +379,7 @@ class ClassifierPane(WorkerPane):
         self.categories.activated.connect(self.choose)
         self.categories.setContextMenuPolicy(Qt.NoContextMenu)
         self.up = button("↑", self.go_up)
+        self.categories.backRequested.connect(self.up.click)
         self.location = label()
         self.location.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.groups = {}
@@ -580,6 +581,7 @@ class PickerPane(WorkerPane):
         self.grid.setGridSize(QSize(116, 86))
         self.matches = MatchDelegate(self)
         self.grid.clicked.connect(self.explore_result)
+        self.grid.backRequested.connect(self.back_btn.click)
         self.viewer.explored.connect(self.update_exploration)
         self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))

@@ -69,6 +69,42 @@ class QtGuiTests(TestCase):
             frame.assert_called_once_with(self.win, "dark")
         self.win.apply_current_theme()
 
+    def test_space_click_and_backspace_navigation(self):
+        view = self.viewer
+        view.grid.select(1)
+        with patch.object(view, "explore") as explore:
+            QTest.keyClick(view.grid, Qt.Key_Space)
+            explore.assert_called_once_with(view.grid, view.grid.currentIndex(), view.image_files[1])
+        QTest.keyClick(view.grid, Qt.Key_Space)
+        self.assertEqual(view.mode, "single")
+        self.assertEqual(view.current_idx, 1)
+        QTest.keyClick(view.photo, Qt.Key_Backspace)
+        self.assertEqual(view.mode, "grid")
+        view.show_folders()
+        QTest.keyClick(view.tag_input, Qt.Key_Space)
+        self.assertEqual(view.tag_input.text(), " ")
+        QTest.keyClick(view.tag_input, Qt.Key_Backspace)
+        self.assertEqual(view.tag_input.text(), "")
+        self.assertEqual(view.mode, "folders")
+        QTest.keyClick(view.grid, Qt.Key_Backspace)
+        self.assertEqual(view.mode, "grid")
+
+    def test_double_space_opens_search_result_and_closes_photo(self):
+        picker = self.win.picker
+        picker.items = [("[95%]", self.files[1]), ("[85%]", self.files[2])]
+        picker.grid.images.replace(picker.items)
+        picker.grid.select(0)
+        QTest.keyClick(picker.grid, Qt.Key_Space)
+        picker.grid.select(1)
+        QTest.keyClick(picker.grid, Qt.Key_Space)
+        self.assertEqual(self.viewer.mode, "grid")
+        QTest.keyClick(picker.grid, Qt.Key_Space)
+        self.assertEqual(self.viewer.mode, "single")
+        self.assertEqual(self.viewer.current_idx, 1)
+        QTest.keyClick(self.viewer.photo, Qt.Key_Space)
+        QTest.keyClick(self.viewer.photo, Qt.Key_Space)
+        self.assertEqual(self.viewer.mode, "grid")
+
     def test_theme_menu_and_persistence(self):
         from crustel.core.config_manager import THEMES, load_settings, save_settings
         from crustel.ui.theme_manager import PALETTES

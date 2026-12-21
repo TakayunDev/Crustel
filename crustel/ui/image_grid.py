@@ -11,7 +11,7 @@ from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
+    QApplication, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
 
 from crustel.core.i18n_manager import t
@@ -260,9 +260,47 @@ class PreviewDelegate(QStyledItemDelegate):
         self.popup.show()
 
 
-class ImageGrid(QListView):
+class _ImageKeys:
+    def __init__(self):
+        super().__init__()
+        self.space_timer = QTimer(self)
+        self.space_timer.setSingleShot(True)
+
+    def focusOutEvent(self, event):
+        self.space_timer.stop()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.modifiers() == Qt.NoModifier and event.key() in (Qt.Key_Space, Qt.Key_Backspace):
+            event.accept()
+            if event.isAutoRepeat():
+                return
+            double = self.space_timer.isActive()
+            self.space_timer.stop()
+            if event.key() == Qt.Key_Backspace:
+                self.backRequested.emit()
+            else:
+                if not double:
+                    self.space_timer.start(QApplication.doubleClickInterval())
+                self.space_click(double)
+            return
+        self.space_timer.stop()
+        super().keyPressEvent(event)
+
+
+class ImageGrid(_ImageKeys, QListView):
     menuRequested = Signal(int, object)
     chosen = Signal(int)
+    backRequested = Signal()
+
+    def space_click(self, double):
+        index = self.currentIndex()
+        if index.isValid():
+            self.setCurrentIndex(index)
+            if double:
+                self.doubleClicked.emit(index)
+            else:
+                self.clicked.emit(index)
 
     def __init__(self, tasks, size=144, multiple=False, icon_height=None):
         super().__init__()
@@ -278,6 +316,8 @@ class ImageGrid(QListView):
         self.images = ImageList(self, tasks, size, icon_height)
         self.images.modelAboutToBeReset.connect(self.reward.hide)
         self.setModel(self.images)
+        self.images.modelAboutToBeReset.connect(self.space_timer.stop)
+        self.selectionModel().currentChanged.connect(self.space_timer.stop)
         self.thumbnails = ThumbnailDelegate(self)
         self.setItemDelegate(self.thumbnails)
         self.setMouseTracking(True)
@@ -362,9 +402,14 @@ class ImageGrid(QListView):
             self.scrollTo(index)
 
 
-class Photo(QGraphicsView):
+class Photo(_ImageKeys, QGraphicsView):
     closeRequested = Signal()
     menuRequested = Signal(object)
+    backRequested = Signal()
+
+    def space_click(self, double):
+        if double:
+            self.closeRequested.emit()
 
     def __init__(self):
         super().__init__()
