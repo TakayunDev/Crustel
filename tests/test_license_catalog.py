@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from license_catalog import _direct_dependencies, collect_licenses
+from crustel.core.license_catalog import _direct_dependencies, collect_licenses
 
 
 class LicenseCatalogTests(TestCase):
@@ -23,7 +23,7 @@ class LicenseCatalogTests(TestCase):
         (self.info / "METADATA").write_text("Name: demo-lib\nVersion: 1.2\n")
         (self.info / "RECORD").write_text("demo_import/__init__.py,,\n")
         self.dist = metadata.Distribution.at(self.info)
-        distributions = patch("license_catalog.metadata.distributions", return_value=[self.dist])
+        distributions = patch("crustel.core.license_catalog.metadata.distributions", return_value=[self.dist])
         distributions.start()
         self.addCleanup(distributions.stop)
 
@@ -44,6 +44,6 @@ class LicenseCatalogTests(TestCase):
     def test_source_reads_requirements(self):
         requirements = self.root / "requirements.txt"
         requirements.write_text("# dependencies\ndemo-lib[extra]>=1.0\n")
-        with patch("license_catalog.metadata.distribution", return_value=self.dist) as lookup:
+        with patch("crustel.core.license_catalog.metadata.distribution", return_value=self.dist) as lookup:
             self.assertEqual(list(_direct_dependencies(requirements)), [self.dist])
             lookup.assert_called_once_with("demo-lib")

@@ -90,14 +90,14 @@ GitHub Actions の配布用 ZIP には `licenses/sources` に Qt と Qt for Pyth
 ```text
 Crustel/
 ├── crustel_launcher_gui.py  # GUIの起動
-├── ui_panes.py              # ビューアーと画像の詳細表示
-├── image_grid.py            # サムネイルと単体表示
-├── analysis_panes.py        # 類似ピックアップと分類画面
-├── qt_support.py            # Qt共通部品とバックグラウンド処理
-├── app_logic.py             # 画像処理と外部スクリプトの実行
-├── config_manager.py        # 設定とパスの管理
-├── i18n_manager.py          # 表示言語の切り替え
-├── theme_manager.py         # Windowsテーマの反映
+├── crustel_worker.py        # バックグラウンド処理の起動
+├── crustel/
+│   ├── ui/                  # ビューアー、分類・検索画面、テーマ、Qt共通部品
+│   ├── core/                # 設定、翻訳、画像情報、外部処理の実行
+│   └── collection/          # コレクションの保存と発見の判定
+├── image_actions/           # 画像に対する追加操作
+├── scripts/                 # ビルドと配布用のスクリプト
+├── tests/                   # 自動テスト
 ├── cluster_2tier.py         # タグ推定と2階層分類
 ├── find_similar_images.py   # 類似画像検索
 ├── assets/                  # アイコン

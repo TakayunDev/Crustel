@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
+from crustel.core.config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 _PROCESS_GROUP_FLAGS = (
@@ -82,7 +82,7 @@ def _get_worker_command(worker_module: str, *args: str) -> list[str]:
     """Build a command for the bundled executable or source-tree worker."""
     if getattr(sys, "frozen", False):
         return [sys.executable, "--worker", worker_module, *args]
-    worker_script = Path(__file__).resolve().with_name("crustel_worker.py")
+    worker_script = Path(__file__).resolve().parents[2] / "crustel_worker.py"
     return [sys.executable, str(worker_script), worker_module, *args]
 
 

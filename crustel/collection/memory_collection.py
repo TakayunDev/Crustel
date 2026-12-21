@@ -14,10 +14,10 @@ import sqlite3
 from PIL import Image
 from PySide6.QtCore import QIODevice, QSaveFile
 
-from i18n_manager import t
-from discoveries import HIDDEN, TROPHIES
+from crustel.core.i18n_manager import t
+from crustel.collection.discoveries import HIDDEN, TROPHIES
 from image_actions.vrchat import WORLD_ID
-from image_metadata import _xmp_fields, _exif_fields
+from crustel.core.image_metadata import _xmp_fields, _exif_fields
 
 
 RANKS = (("Common", 0, 0), ("Rare", 100, 0), ("Epic", 500, 0),

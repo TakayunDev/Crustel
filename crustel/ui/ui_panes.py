@@ -16,15 +16,15 @@ from PySide6.QtWidgets import (
 
 import image_actions
 from image_actions.vrchat import open_world
-from memory_collection import Card, Collection, scan_library
-from collection_cards import CardDelegate, CollectionNotice, LevelToast
-from discoveries import combo, discover, level
-from app_logic import scan_images_and_groups
-from i18n_manager import t
-from image_grid import ImageGrid, Photo, decode
-from image_metadata import read_image_metadata
-from image_tags import matching_images
-from qt_support import button, image_menu, invoke, label, row
+from crustel.collection.memory_collection import Card, Collection, scan_library
+from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
+from crustel.collection.discoveries import combo, discover, level
+from crustel.core.app_logic import scan_images_and_groups
+from crustel.core.i18n_manager import t
+from crustel.ui.image_grid import ImageGrid, Photo, decode
+from crustel.core.image_metadata import read_image_metadata
+from crustel.core.image_tags import matching_images
+from crustel.ui.qt_support import button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(

@@ -9,7 +9,7 @@ from typing import Callable
 
 
 SUPPORTED_LANGS = ("ja", "en", "zh", "zh-hant", "ko", "de", "fr")
-LOCALES_DIR = Path(__file__).resolve().parent / "locales"
+LOCALES_DIR = Path(__file__).resolve().parents[2] / "locales"
 
 _current_lang: str = "ja"
 _catalogs: dict[str, dict[str, str]] = {}

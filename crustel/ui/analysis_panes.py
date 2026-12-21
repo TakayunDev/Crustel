@@ -18,13 +18,13 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QVBoxLayout,
 )
 
-from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
-from i18n_manager import t
-from image_grid import ImageGrid
-from discoveries import combo, save_pair
-from theme_manager import apply_window_corners, windows_caption_colors
-from similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from qt_support import LogButton, button, image_menu, label, row, stop_button
+from crustel.core.app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
+from crustel.core.i18n_manager import t
+from crustel.ui.image_grid import ImageGrid
+from crustel.collection.discoveries import combo, save_pair
+from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
+from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
+from crustel.ui.qt_support import LogButton, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):

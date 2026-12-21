@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-import i18n_manager as i18n
-import tutorial
-import tutorial_preview
+from crustel.core import i18n_manager as i18n
+from crustel.ui import tutorial
+from crustel.ui import tutorial_preview
 
 
 class TutorialTests(TestCase):

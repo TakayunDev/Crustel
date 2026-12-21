@@ -7,7 +7,7 @@ from unittest import TestCase
 
 from PIL import Image, PngImagePlugin
 
-from image_metadata import read_image_metadata
+from crustel.core.image_metadata import read_image_metadata
 
 
 XMP = """<?xpacket begin="\ufeff"?>

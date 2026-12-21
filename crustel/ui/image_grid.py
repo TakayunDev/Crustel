@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
 
-from i18n_manager import t
+from crustel.core.i18n_manager import t
 
 
 def draw_status(painter, rect, palette, failed, selected=False):

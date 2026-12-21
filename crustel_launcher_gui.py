@@ -22,17 +22,17 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from analysis_panes import ClassifierPane, PickerPane
-from discoveries import level
-from trophy_room import TrophyRoom
-from app_logic import redownload_tag_model, stop_child_processes
-from config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
-from i18n_manager import set_language, t
-from image_tags import load_image_tags
-from qt_support import Tasks, button, label, row
-from theme_manager import apply_theme, theme_icon
-from tutorial import Tutorial
-from ui_panes import ViewerPane
+from crustel.ui.analysis_panes import ClassifierPane, PickerPane
+from crustel.collection.discoveries import level
+from crustel.ui.trophy_room import TrophyRoom
+from crustel.core.app_logic import redownload_tag_model, stop_child_processes
+from crustel.core.config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
+from crustel.core.i18n_manager import set_language, t
+from crustel.core.image_tags import load_image_tags
+from crustel.ui.qt_support import Tasks, button, label, row
+from crustel.ui.theme_manager import apply_theme, theme_icon
+from crustel.ui.tutorial import Tutorial
+from crustel.ui.ui_panes import ViewerPane
 
 
 LANGUAGE_NAMES = {
@@ -450,7 +450,7 @@ class SingleWindowLauncher(QMainWindow):
             if getattr(sys, "frozen", False):
                 catalog = json.loads(_resource_path("licenses.json").read_text("utf8"))
             else:
-                from license_catalog import collect_licenses
+                from crustel.core.license_catalog import collect_licenses
                 catalog = collect_licenses()
         except Exception as exc:
             QMessageBox.warning(self, t("common.error"), str(exc))

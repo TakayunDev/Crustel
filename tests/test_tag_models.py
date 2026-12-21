@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 
 import cluster_2tier as classifier
-from config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, load_settings, load_tag_models, save_settings
+from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, load_settings, load_tag_models, save_settings
 
 
 class TagModelTests(TestCase):

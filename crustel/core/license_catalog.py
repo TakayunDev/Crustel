@@ -42,14 +42,14 @@ def collect_licenses(sources=None):
     entries = {}
     for name, path in [
         (f"Python {platform.python_version()}", root / "LICENSE.txt"),
-        *((p.stem, p) for p in Path(__file__).with_name("licenses").glob("*.txt")),
+        *((p.stem, p) for p in (Path(__file__).resolve().parents[2] / "licenses").glob("*.txt")),
     ]:
         if path.is_file():
             entries[name] = _read(path)
 
     if sources is None:
         # Source launches have no PyInstaller analysis. Show direct dependencies.
-        packages = _direct_dependencies(Path(__file__).with_name("requirements-build.txt"))
+        packages = _direct_dependencies((Path(__file__).resolve().parents[2] / "requirements-build.txt"))
     else:
         packages = metadata.distributions()
 

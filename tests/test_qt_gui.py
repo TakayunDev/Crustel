@@ -20,12 +20,12 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from config_manager import LauncherSettings, TAG_MODELS
+from crustel.core.config_manager import LauncherSettings, TAG_MODELS
 from crustel_launcher_gui import SettingsDialog, SingleWindowLauncher
-from i18n_manager import get_language, set_language, t
-from theme_manager import apply_theme
-from tutorial import STEPS
-from ui_panes import thumbnail_caption
+from crustel.core.i18n_manager import get_language, set_language, t
+from crustel.ui.theme_manager import apply_theme
+from crustel.ui.tutorial import STEPS
+from crustel.ui.ui_panes import thumbnail_caption
 
 
 class QtGuiTests(TestCase):
@@ -58,8 +58,8 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
     def test_theme_menu_and_persistence(self):
-        from config_manager import THEMES, load_settings, save_settings
-        from theme_manager import PALETTES
+        from crustel.core.config_manager import THEMES, load_settings, save_settings
+        from crustel.ui.theme_manager import PALETTES
 
         path = self.root / "settings.json"
         actions = self.win.theme_groups["theme"].actions()
@@ -91,7 +91,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(load_settings(path).theme, "system")
 
     def test_theme_hover_preview(self):
-        from theme_manager import PALETTES
+        from crustel.ui.theme_manager import PALETTES
 
         original = self.app.palette().window().color()
         with patch("crustel_launcher_gui.save_settings") as save:
@@ -206,7 +206,7 @@ class QtGuiTests(TestCase):
         self.assertTrue(view.photo.scene().items())
 
     def test_native_corners_only_when_detached(self):
-        with patch("analysis_panes.apply_window_corners", return_value=True) as corners:
+        with patch("crustel.ui.analysis_panes.apply_window_corners", return_value=True) as corners:
             for pane in self.win.panels:
                 pane.window_btn.click()
                 corners.assert_called_with(pane)
@@ -219,7 +219,7 @@ class QtGuiTests(TestCase):
         pane = self.win.picker
         pane.window_btn.click()
         self.app.processEvents()
-        with patch("theme_manager.sys.platform", "test"):
+        with patch("crustel.ui.theme_manager.sys.platform", "test"):
             for scheme, color in ((Qt.ColorScheme.Dark, "#202020"), (Qt.ColorScheme.Light, "#ffffff")):
                 pane.refresh_caption(scheme)
                 self.assertEqual(pane.grab().toImage().pixelColor(5, 5).name(), color)
@@ -274,7 +274,7 @@ class QtGuiTests(TestCase):
         win.classifier.choose(win.classifier.categories.images.index(0))
         self.assertEqual(win.viewer.folder, ("nature",))
         items = [("[95%]", self.files[1])]
-        with patch("analysis_panes.run_similar_search_process", return_value=(items, 0, "")):
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", return_value=(items, 0, "")):
             win.viewer.find_btn.click()
             self.wait_for(lambda: win.picker.items)
         win.picker.open(0, True)
@@ -302,8 +302,8 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: self.files[1] in pane.locations)
         self.assertEqual(pane.category_actions(Path("unknown.png")), [])
         self.win.picker.items = [("[95%]", self.files[1])]
-        for source, number, module in [(self.viewer, 1, "ui_panes"),
-                                       (self.win.picker, 0, "analysis_panes")]:
+        for source, number, module in [(self.viewer, 1, "crustel.ui.ui_panes"),
+                                       (self.win.picker, 0, "crustel.ui.analysis_panes")]:
             with patch(module + ".image_menu") as menu:
                 source.context(number, None)
                 actions = dict(menu.call_args.args[-1])
@@ -509,7 +509,7 @@ class QtGuiTests(TestCase):
         guide.show()
         guide.confirm.click()
         self.assertTrue(guide.run.isVisible())
-        with patch("analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
+        with patch("crustel.ui.analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             guide.next.click()
             self.assertEqual(guide.index, 2)
             run.assert_not_called()
@@ -555,7 +555,7 @@ class QtGuiTests(TestCase):
         db = Path(self.settings.db_path())
         previous = db.read_bytes()
         worker = [sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(30)"]
-        with patch("app_logic._get_worker_command", return_value=worker):
+        with patch("crustel.core.app_logic._get_worker_command", return_value=worker):
             guide.run.click()
             self.wait_for(lambda: "ready" in pane.log.toPlainText())
             self.assertTrue(guide.stop.isVisible())
@@ -567,7 +567,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(pane.result_key, "classifier.stopped")
         self.assertTrue(guide.next.isEnabled())
         self.assertFalse(guide.stop.isVisible())
-        with patch("analysis_panes.run_classify_process", return_value=(0, "", "")):
+        with patch("crustel.ui.analysis_panes.run_classify_process", return_value=(0, "", "")):
             guide.run.click()
             self.assertFalse(pane.cancel_event.is_set())
             self.wait_for(guide.run.isEnabled)
@@ -576,7 +576,7 @@ class QtGuiTests(TestCase):
 
     def test_rebuild_requires_confirmation_and_skips_cache_once(self):
         pane = self.win.classifier
-        with patch("analysis_panes.run_classify_process", return_value=None) as run, \
+        with patch("crustel.ui.analysis_panes.run_classify_process", return_value=None) as run, \
                 patch.object(QMessageBox, "question", side_effect=[QMessageBox.No, QMessageBox.Yes]):
             pane.rebuild_btn.click()
             run.assert_not_called()
@@ -594,7 +594,7 @@ class QtGuiTests(TestCase):
         def wait_for_stop(*args, cancel_event):
             if not cancel_event.wait(3):
                 raise TimeoutError("Cancellation was not requested")
-        with patch("analysis_panes.run_classify_process", side_effect=wait_for_stop):
+        with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=wait_for_stop):
             pane.start(resume=lambda: self.fail("Unexpected automatic search"))
             self.assertTrue(pane.stop_btn.isVisible())
             pane.stop_btn.click()
@@ -607,7 +607,7 @@ class QtGuiTests(TestCase):
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
         guide.confirm.click()
-        with patch("analysis_panes.run_classify_process", side_effect=OSError("failed")):
+        with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=OSError("failed")):
             guide.run.click()
             self.assertFalse(guide.next.isEnabled())
             self.wait_for(guide.next.isEnabled)
@@ -682,7 +682,7 @@ class QtGuiTests(TestCase):
         pane.up.click()
         self.assertEqual(pane.level, ())
         self.assertFalse(pane.up.isEnabled())
-        with patch("analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
+        with patch("crustel.ui.analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             pane.run_btn.click()
             self.wait_for(pane.run_btn.isEnabled)
             self.assertEqual(run.call_args.args[-1], self.settings.tag_model)
@@ -710,7 +710,7 @@ class QtGuiTests(TestCase):
             self.assertEqual(bar.sweep.state(), bar.sweep.State.Stopped)
 
     def test_mode_help_tracks_selection_and_limit(self):
-        from similarity_cards import MODES
+        from crustel.ui.similarity_cards import MODES
         picker = self.win.picker
         for index, mode in enumerate(MODES):
             picker.mode_box.setCurrentIndex(index)
@@ -728,7 +728,7 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: self.viewer.collection.ready)
         one = [("1. [総合 0.9920 | タグ 0.9870 | 見た目 1.0000] image", self.files[1])]
         two = [("[87%]", self.files[2])]
-        with patch("analysis_panes.run_similar_search_process", side_effect=[(one, 0, ""), (two, 0, "")]) as run:
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", side_effect=[(one, 0, ""), (two, 0, "")]) as run:
             picker.search(self.files[0])
             self.wait_for(lambda: picker.matches.reference is not None)
             self.assertIn("99.20%", picker.history_box.currentText())
@@ -768,7 +768,7 @@ class QtGuiTests(TestCase):
             picker.heart_result(0)
             picker.heart_result(0)
             self.assertEqual(self.viewer.collection.state["hunt"], book)
-            from trophy_room import TrophyRoom
+            from crustel.ui.trophy_room import TrophyRoom
             room = TrophyRoom(picker)
             self.assertEqual(room.paths, self.files[:2])
             room.trophy_list.setCurrentRow(0)
@@ -780,8 +780,8 @@ class QtGuiTests(TestCase):
 
     def test_discovery_rewards_are_per_photo_and_missions_reset_daily(self):
         from datetime import date, timedelta
-        from discoveries import discover, level, missions
-        from similarity_cards import Search
+        from crustel.collection.discoveries import discover, level, missions
+        from crustel.ui.similarity_cards import Search
         self.wait_for(lambda: self.viewer.collection.ready)
         library = self.viewer.collection
         a, b, c = self.files
@@ -814,7 +814,7 @@ class QtGuiTests(TestCase):
         self.assertIn("Lv.1", toast.text())
         self.assertIs(self.win.room_btn.parentWidget(), self.win.reload_btn.parentWidget())
         self.assertLess(self.win.room_btn.x(), self.win.reload_btn.x())
-        from discoveries import level
+        from crustel.collection.discoveries import level
         current = level(view.collection.state["hunt"])
         self.assertTrue(self.win.room_btn.text().startswith(f"Lv.{current} "))
         with patch("crustel_launcher_gui.TrophyRoom") as room:
@@ -847,13 +847,13 @@ class QtGuiTests(TestCase):
         self.assertGreater(xp, 0)
         self.assertFalse(view.collection.favorites)
         picker = self.win.picker
-        with patch("analysis_panes.run_similar_search_process", return_value=([("[95%]", self.files[1])], 0, "")):
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", return_value=([("[95%]", self.files[1])], 0, "")):
             picker.search(self.files[0])
             self.wait_for(lambda: picker.items)
         target = picker.grid.visualRect(picker.grid.images.index(0))
         QTest.mouseClick(picker.grid.viewport(), Qt.LeftButton, pos=target.center())
         self.assertEqual(view.collection.state["hunt"]["xp"], xp)
-        from trophy_room import TrophyRoom
+        from crustel.ui.trophy_room import TrophyRoom
         room = TrophyRoom(picker)
         self.assertEqual(room.paths, [self.files[1]])
         room.close()
@@ -863,7 +863,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(view.collection.state["hunt"]["xp"], xp)
 
     def test_combo_bonus_and_duplicate_click(self):
-        from discoveries import combo, discover
+        from crustel.collection.discoveries import combo, discover
         self.wait_for(lambda: self.viewer.collection.ready)
         library = self.viewer.collection
         for i in range(1, 52):
@@ -875,7 +875,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(combo(library.state["hunt"]), 1)
 
     def test_similarity_filters_and_scores(self):
-        from similarity_cards import filter_results, score
+        from crustel.ui.similarity_cards import filter_results, score
         from datetime import date
         self.wait_for(lambda: self.viewer.collection.ready)
         library = self.viewer.collection
@@ -909,7 +909,7 @@ class QtGuiTests(TestCase):
         picker.weight.setValue(37)
         self.assertEqual(picker.weight_value.text(), "37%")
         items = [("[95%]", self.files[1])]
-        with patch("analysis_panes.run_similar_search_process", return_value=(items, 0, "")) as search:
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", return_value=(items, 0, "")) as search:
             self.viewer.find_btn.click()
             self.wait_for(lambda: picker.items)
             self.assertEqual(search.call_args.args[2], "0.37")
@@ -931,7 +931,7 @@ class QtGuiTests(TestCase):
         self.assertTrue(view.cards[0].favorite)
         view.shelves["favorites"].click()
         self.assertEqual(view.cards[0].world, "wrld_01234567-89ab-cdef-0123-456789abcdef")
-        with patch("ui_panes.open_world") as visit:
+        with patch("crustel.ui.ui_panes.open_world") as visit:
             view.world_btn.click()
             visit.assert_called_once_with(None, view.cards[0].world)
         view.open_at(0)
@@ -967,7 +967,7 @@ class QtGuiTests(TestCase):
         self.assertTrue(view.cards[0].show_progress)
 
     def test_folder_ranks_and_theme_counts(self):
-        from memory_collection import Card, Collection
+        from crustel.collection.memory_collection import Card, Collection
         for count, worlds, expected in (
             (99, 0, "Common"), (100, 0, "Rare"), (500, 0, "Epic"),
             (1000, 0, "Legendary"), (2000, 49, "Legendary"), (2000, 50, "Mythic"),

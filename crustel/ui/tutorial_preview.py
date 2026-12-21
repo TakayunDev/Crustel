@@ -11,10 +11,10 @@ from PIL.ImageQt import ImageQt
 
 from PIL import Image, ImageOps
 
-from i18n_manager import get_language, t
+from crustel.core.i18n_manager import get_language, t
 
 
-IMAGE_DIR = Path(__file__).resolve().parent / "assets" / "tutorial"
+IMAGE_DIR = Path(__file__).resolve().parents[2] / "assets" / "tutorial"
 
 
 def load_preview(step, language):

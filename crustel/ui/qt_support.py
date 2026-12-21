@@ -11,7 +11,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle)
 import image_actions
-from i18n_manager import t
+from crustel.core.i18n_manager import t
 
 
 class Tasks(QObject):

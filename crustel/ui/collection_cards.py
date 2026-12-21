@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel, QStyledItemDelegate, QStyle, QToolTip
 
-from i18n_manager import t
+from crustel.core.i18n_manager import t
 
 
 RANK_COLORS = {

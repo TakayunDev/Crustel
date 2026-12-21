@@ -4,7 +4,7 @@
 """Exploration rewards and independent, user-curated memory pairs."""
 from datetime import date
 
-from i18n_manager import t
+from crustel.core.i18n_manager import t
 
 
 TROPHIES = ("first", "unseen", "year", "world", "surprise", "chain",

@@ -7,11 +7,11 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QPlainTextEdit, QVBoxLayout
-from qt_support import LogButton, button, label, row, stop_button
+from crustel.ui.qt_support import LogButton, button, label, row, stop_button
 
-from config_manager import DEFAULT_CACHE_DIR
-from i18n_manager import t
-from tutorial_preview import TutorialPreview
+from crustel.core.config_manager import DEFAULT_CACHE_DIR
+from crustel.core.i18n_manager import t
+from crustel.ui.tutorial_preview import TutorialPreview
 
 
 SEEN_FILE = DEFAULT_CACHE_DIR.parent / "tutorial-seen"

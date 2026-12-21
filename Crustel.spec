@@ -38,11 +38,11 @@ if (site_packages / "torch/lib/torch_cuda.dll").is_file():
         binaries.append((str(dll), "."))
 hiddenimports = [
     *collect_submodules('image_actions'),
-    'config_manager',
-    'app_logic',
-    'i18n_manager',
-    'theme_manager',
-    'ui_panes',
+    'crustel.core.config_manager',
+    'crustel.core.app_logic',
+    'crustel.core.i18n_manager',
+    'crustel.ui.theme_manager',
+    'crustel.ui.ui_panes',
     'crustel_worker',
     'cluster_2tier',
     'find_similar_images',
@@ -88,7 +88,7 @@ a.binaries = [
 sys.path.insert(0, str(project_dir))
 if any(name.split('.')[0] in {'PySide6', 'shiboken6'} for name, _, _ in a.pure):
     raise RuntimeError("Qt bindings must not be embedded in the PYZ archive")
-from license_catalog import collect_licenses
+from crustel.core.license_catalog import collect_licenses
 
 sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
 catalog = Path(CONF["workpath"]) / "licenses.json"

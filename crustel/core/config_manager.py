@@ -29,7 +29,7 @@ def _get_windows_cache_dir() -> Path:
     return base_local / "Crustel" / "Cache"
 
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parents[2]
 SETTINGS_FILE = BASE_DIR / "crustel_launcher_settings.json"
 # Databases written before model selection always used this repository.
 LEGACY_TAG_MODEL = "SmilingWolf/wd-vit-tagger-v3"
