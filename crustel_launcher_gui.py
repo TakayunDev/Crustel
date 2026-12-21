@@ -17,7 +17,7 @@ from dataclasses import replace
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QApplication, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter,
     QVBoxLayout, QWidget,
 )
@@ -29,8 +29,8 @@ from crustel.core.app_logic import redownload_tag_model, stop_child_processes
 from crustel.core.config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
-from crustel.ui.qt_support import Tasks, button, label, row
-from crustel.ui.theme_manager import apply_theme, theme_icon
+from crustel.ui.qt_support import ThemedComboBox, Tasks, button, label, row
+from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.tutorial import Tutorial
 from crustel.ui.ui_panes import ViewerPane
 
@@ -104,7 +104,7 @@ class SettingsDialog(QDialog):
             browse = button(t("common.browse"), lambda field=entry: self.browse(field))
             form.addRow(t("settings." + key), row(entry, browse))
         form.addRow(t("settings.db_name"), self.db)
-        self.model = QComboBox()
+        self.model = ThemedComboBox()
         self.model.addItems(TAG_MODELS)
         self.model.setCurrentText(settings.tag_model)
         self.download_btn = button(t("settings.redownload"), self.redownload)
@@ -175,7 +175,7 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.selected.connect(self.viewer.show_category)
         self.classifier.classified.connect(self.reload_tags)
         self.create_menus()
-        self.lang = QComboBox()
+        self.lang = ThemedComboBox()
         for code, name in LANGUAGE_NAMES.items():
             self.lang.addItem(name, code)
         self.lang.setCurrentIndex(self.lang.findData(self.settings.lang))
@@ -333,6 +333,10 @@ class SingleWindowLauncher(QMainWindow):
             self.preview_active = False
             self.apply_current_theme()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        apply_window_frame(self, self._frame_theme)
+
     def apply_current_theme(self, scheme=None, *, override=None):
         app = QApplication.instance()
         theme = override or self.settings.theme
@@ -343,7 +347,10 @@ class SingleWindowLauncher(QMainWindow):
             theme = self.settings.dark_theme if dark else self.settings.light_theme
             if theme == "system":
                 theme = "dark" if dark else "light"
+        self._frame_theme = theme
         apply_theme(app, theme)
+        if self.isVisible():
+            apply_window_frame(self, theme)
 
     def change_theme(self, field, action):
         self.cancel_theme_preview()
@@ -459,7 +466,7 @@ class SingleWindowLauncher(QMainWindow):
         dialog.setWindowTitle(t("menu.licenses"))
         dialog.resize(800, 580)
         layout = QVBoxLayout(dialog)
-        choices = QComboBox()
+        choices = ThemedComboBox()
         body = QPlainTextEdit()
         body.setReadOnly(True)
         choices.currentTextChanged.connect(lambda name: body.setPlainText(catalog.get(name, "")))

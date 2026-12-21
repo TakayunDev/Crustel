@@ -9,9 +9,16 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Signal, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
-                               QWidget, QMenu, QStyle)
+                               QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
 from crustel.core.i18n_manager import t
+
+
+class ThemedComboBox(QComboBox):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        # Use the view's stylesheet for both the popup text and selection background.
+        self.setItemDelegate(QStyledItemDelegate(self))
 
 
 class Tasks(QObject):

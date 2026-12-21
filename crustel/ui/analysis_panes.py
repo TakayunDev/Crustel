@@ -13,7 +13,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QSize, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QSlider, QFileDialog, QGroupBox,
+    QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
@@ -24,7 +24,7 @@ from crustel.ui.image_grid import ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import LogButton, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import ThemedComboBox, LogButton, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -542,11 +542,11 @@ class PickerPane(WorkerPane):
         self.current = None
         self.history = []
         self.generation = 0
-        self.history_box = QComboBox()
+        self.history_box = ThemedComboBox()
         self.history_box.setIconSize(QSize(54, 32))
         self.history_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.history_box.activated.connect(self.restore_search)
-        self.mode_box = QComboBox()
+        self.mode_box = ThemedComboBox()
         self.mode_box.addItems(MODES)
         self.mode_help = label("?")
         self.mode_help.setObjectName("helpIcon")

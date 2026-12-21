@@ -1,0 +1,5 @@
+<!-- SPDX-FileCopyrightText: 2026 Crustel contributors
+     SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8" viewBox="0 0 12 8">
+  <path d="M2 6L6 2L10 6" fill="none" stroke="#e3e9f2" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

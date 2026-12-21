@@ -10,7 +10,7 @@ import re
 from PySide6.QtCore import QEvent, QPersistentModelIndex, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
+    QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
     QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -24,7 +24,7 @@ from crustel.core.i18n_manager import t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
-from crustel.ui.qt_support import button, image_menu, invoke, label, row
+from crustel.ui.qt_support import ThemedComboBox, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -72,10 +72,10 @@ class ViewerPane(QGroupBox):
         self.back_btn = button("←", self.navigate_back)
         self.next_btn = button("→", self.navigate_forward)
         self.folders_btn = button("", self.show_folders)
-        self.combo = QComboBox()
+        self.combo = ThemedComboBox()
         self.combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.combo.setMinimumContentsLength(8)
-        self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo.setSizeAdjustPolicy(ThemedComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo.activated.connect(self._on_folder_filter_changed)
         self.toggle = button("", self.switch_mode)
         self.tag_input = QLineEdit()

@@ -57,6 +57,18 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_frame_theme_on_show_and_preview(self):
+        self.win.hide()
+        with patch("crustel_launcher_gui.apply_window_frame") as frame:
+            self.win.apply_current_theme(override="pink")
+            frame.assert_not_called()
+            self.win.show()
+            frame.assert_called_once_with(self.win, "pink")
+            frame.reset_mock()
+            self.win.apply_current_theme(override="dark")
+            frame.assert_called_once_with(self.win, "dark")
+        self.win.apply_current_theme()
+
     def test_theme_menu_and_persistence(self):
         from crustel.core.config_manager import THEMES, load_settings, save_settings
         from crustel.ui.theme_manager import PALETTES
@@ -89,6 +101,49 @@ class QtGuiTests(TestCase):
             self.assertEqual(load_settings(path).dark_theme, "cosmic")
         path.write_text('{"theme":"unknown"}')
         self.assertEqual(load_settings(path).theme, "system")
+
+    def test_arctic_colors_after_pink_preview(self):
+        self.addCleanup(self.win.apply_current_theme)
+        self.win.apply_current_theme(override="pink")
+        self.win.apply_current_theme(override="arctic")
+        self.app.processEvents()
+        self.assertEqual(self.win.palette().window().color().name(), "#e3f4ff")
+        for button, expected in ((self.viewer.folders_btn, "#c3e6ff"),
+                                 (self.viewer.back_btn, "#e3f4ff")):
+            image = button.grab().toImage()
+            self.assertEqual(image.pixelColor(5, image.height() // 2).name(), expected)
+
+    def test_pink_navigation_button_colors(self):
+        self.win.apply_current_theme(override="pink")
+        self.addCleanup(self.win.apply_current_theme)
+        for button in (self.viewer.back_btn, self.viewer.next_btn, self.viewer.prev_image):
+            for enabled, expected in ((False, "#f1f1f3"), (True, "#eee9e6")):
+                button.setEnabled(enabled)
+                image = button.grab().toImage()
+                self.assertEqual(image.pixelColor(5, image.height() // 2).name(), expected)
+
+    def test_light_combo_hover_contrast(self):
+        from crustel.ui.qt_support import ThemedComboBox
+
+        apply_theme(self.app, "light")
+        self.addCleanup(self.win.apply_current_theme)
+        combo = ThemedComboBox()
+        self.addCleanup(combo.close)
+        combo.addItems(["First", "Second"])
+        combo.resize(160, 32)
+        combo.show()
+        combo.showPopup()
+        self.addCleanup(combo.hidePopup)
+        view = combo.view()
+        item = view.visualRect(view.model().index(1, 0))
+        QTest.mouseMove(view.viewport(), item.center())
+        self.wait_for(lambda: view.currentIndex().row() == 1)
+        # Ignore rounded corners so the light pixels must come from the text.
+        image = view.viewport().grab(item.adjusted(5, 2, -5, -2)).toImage()
+        levels = [image.pixelColor(x, y).lightness()
+                  for y in range(image.height()) for x in range(image.width())]
+        self.assertGreater(sum(level > 190 for level in levels), 10)
+        self.assertGreater(sum(level < 150 for level in levels), len(levels) // 2)
 
     def test_theme_hover_preview(self):
         from crustel.ui.theme_manager import PALETTES
