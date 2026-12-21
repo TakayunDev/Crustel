@@ -28,7 +28,8 @@ def rank_brush(rank, rect):
 
 
 def draw_cover(painter, icon, photo):
-    pix = icon.pixmap(208, 208)
+    extent = max(208, photo.width(), photo.height())
+    pix = icon.pixmap(extent, extent)
     size = pix.size().scaled(photo.size(), Qt.KeepAspectRatioByExpanding)
     target = QRect(photo.topLeft(), size)
     target.moveCenter(photo.center())

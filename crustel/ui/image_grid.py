@@ -56,10 +56,20 @@ class ImageList(QAbstractListModel):
         self.placeholder = QPixmap(size, icon_height)
         self.placeholder.fill(Qt.transparent)
 
-    def replace(self, items, *, cards=None):
+    def cancel_pending(self):
         for _, job in self.pending.values():
             job.cancel()
         self.pending.clear()
+
+    def ensure_resolution(self, size):
+        if size > self.size:
+            self.cancel_pending()
+            self.icons.clear()
+            # Avoid decoding again for every pixel while dragging a splitter.
+            self.size = ((size + 31) // 32) * 32
+
+    def replace(self, items, *, cards=None):
+        self.cancel_pending()
         self.beginResetModel()
         self.items = items
         self.cards = cards
@@ -108,8 +118,8 @@ class ImageList(QAbstractListModel):
             self.icons.move_to_end(path)
         elif path not in self.pending and not self.tasks.closed:
             token = self.items
-            done = partial(self._loaded, token, index.row(), path)
-            job = self.tasks.run(partial(decode, path, 208 if self.cards is not None else self.size), done, lambda error: done(None))
+            done = partial(self._loaded, token, self.size, index.row(), path)
+            job = self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None))
             self.pending[path] = (index.row(), job)
 
     def cancel_outside(self, view):
@@ -118,8 +128,8 @@ class ImageList(QAbstractListModel):
             if not viewport.intersects(view.visualRect(self.index(number))) and job.cancel():
                 del self.pending[path]
 
-    def _loaded(self, items, number, path, image):
-        if self.items is not items:
+    def _loaded(self, items, size, number, path, image):
+        if self.items is not items or self.size != size:
             return
         self.pending.pop(path, None)
         self.icons[path] = QIcon(QPixmap.fromImage(image)) if image else QIcon()
@@ -130,6 +140,10 @@ class ImageList(QAbstractListModel):
 
 
 class ThumbnailDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        # The placeholder and cached icons can be smaller than the zoomed cell.
+        return self.parent().gridSize()
+
     def paint(self, painter, option, index):
         # Layout and size queries also read DecorationRole, even for off-screen rows.
         index.model().request(index)
@@ -328,6 +342,13 @@ class ImageGrid(_ImageKeys, QListView):
         self.setUniformItemSizes(True)
         self.setIconSize(QSize(size, icon_height))
         self.setGridSize(QSize(size + 24, size + 54))
+        self.zoom_level = 0
+        self.wheel_delta = 0
+        self.base_grid = self.gridSize()
+        self.thumbnail_size = self.iconSize()
+        self.base_icon = self.thumbnail_size
+        self.fit_width = True
+        self.images.modelReset.connect(self.refresh_columns)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setWordWrap(True)
         self.setTextElideMode(Qt.ElideMiddle)
@@ -376,6 +397,105 @@ class ImageGrid(_ImageKeys, QListView):
             self.reward.hide()
         elif self.frame <= 22:
             self.reward.move(self.reward.x(), self.reward.y()-1)
+
+    def set_thumbnail_layout(self, grid, *, cards=False, fit_width=True):
+        self.base_grid = grid
+        self.base_icon = None if cards else self.thumbnail_size
+        self.fit_width = fit_width
+        self.apply_zoom()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.refresh_columns()
+
+    def refresh_columns(self):
+        if self.viewMode() == QListView.IconMode and (self.fit_width or self.zoom_level > 0):
+            self.apply_zoom()
+
+    def zoom_columns(self):
+        # A vertical scrollbar appearing must not change the number of columns.
+        width = self.maximumViewportSize().width()
+        cell = self.base_grid.width()
+        if self.base_icon is None and self.fit_width:
+            return max(1, round(width / cell)), max(1, round(width / (2 * cell)))
+        # First enlargement fills the unused space, then remove one column per step.
+        return max(1, (width + cell - 1) // cell), max(1, round(width / (2 * cell)))
+
+    def apply_zoom(self):
+        scale = 1 + self.zoom_level / 8
+        policy = Qt.ScrollBarAsNeeded
+        card_height = None
+        if self.fit_width or self.zoom_level > 0:
+            start, minimum = self.zoom_columns()
+            columns = max(minimum, start - self.zoom_level)
+            # QListView reserves scrollbar space even when all rows fit. Decide
+            # using the full viewport before laying out the first row.
+            viewport = self.maximumViewportSize()
+            available = max(1, viewport.width() - 1)
+            min_width = 64 if self.base_icon is not None else 84
+            columns = min(columns, max(1, available // min_width))
+            base = self.base_icon or self.base_grid
+            margins = self.base_grid - base
+            scale = max(1, available // columns - margins.width()) / base.width()
+            rows = (self.images.rowCount() + columns - 1) // columns
+            row_height = (base * scale).height() + margins.height()
+            if rows * row_height <= viewport.height():
+                policy = Qt.ScrollBarAlwaysOff
+            else:
+                # Keep the row height stable so narrowing the cards cannot hide
+                # the scrollbar again and leave its reserved width empty.
+                card_height = row_height
+                available -= self.verticalScrollBar().sizeHint().width()
+                scale = max(1, available // columns - margins.width()) / base.width()
+        self.setVerticalScrollBarPolicy(policy)
+        if self.base_icon is not None:
+            # Leave the caption and margins at their original size.
+            icon = self.base_icon * scale
+            self.images.ensure_resolution(icon.width())
+            self.setIconSize(icon)
+            self.setGridSize(self.base_grid - self.base_icon + icon)
+        else:
+            # Card delegates draw their own labels and action buttons.
+            grid = self.base_grid * (scale if self.fit_width else max(.875, scale))
+            if self.fit_width and card_height is not None:
+                grid.setHeight(card_height)
+            self.images.ensure_resolution(grid.width())
+            self.setGridSize(grid)
+
+    def zoom_by(self, steps, anchor=None):
+        minimum = -4 if self.base_icon is not None else -1
+        start, fewest = self.zoom_columns()
+        maximum = start - fewest
+        current = max(minimum, min(maximum, self.zoom_level))
+        level = max(minimum, min(maximum, current + steps))
+        if level != current:
+            self.zoom_level = level
+            self.apply_zoom()
+            if anchor is None:
+                anchor = self.currentIndex()
+            if anchor.isValid():
+                self.scrollTo(anchor)
+
+    def wheelEvent(self, event):
+        if self.viewMode() == QListView.IconMode and event.modifiers() == Qt.ControlModifier:
+            self.wheel_delta += event.angleDelta().y()
+            steps = int(self.wheel_delta / 120)
+            self.wheel_delta -= steps * 120
+            if steps:
+                self.zoom_by(steps, self.indexAt(event.position().toPoint()))
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def keyPressEvent(self, event):
+        modifiers = event.modifiers() & ~Qt.KeypadModifier
+        if self.viewMode() == QListView.IconMode and modifiers in (
+                Qt.ControlModifier, Qt.ControlModifier | Qt.ShiftModifier):
+            if event.key() in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus):
+                self.zoom_by(-1 if event.key() == Qt.Key_Minus else 1)
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def use_preview_list(self):
         self.setViewMode(QListView.ListMode)

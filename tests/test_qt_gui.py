@@ -69,6 +69,72 @@ class QtGuiTests(TestCase):
             frame.assert_called_once_with(self.win, "dark")
         self.win.apply_current_theme()
 
+    def test_thumbnail_zoom_keys_and_wheel(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QWheelEvent
+
+        grid = self.viewer.grid
+        grid.select(1)
+        original = grid.gridSize()
+        icon = grid.iconSize()
+        QTest.keyClick(grid, Qt.Key_Plus, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertGreater(grid.iconSize().width(), icon.width())
+        self.assertGreater(grid.gridSize().height(), original.height())
+        self.app.processEvents()
+        cell = grid.gridSize().width()
+        columns, remainder = divmod(grid.viewport().width(), cell)
+        self.assertLessEqual(remainder, columns)
+        self.assertEqual(grid.visualRect(grid.currentIndex()).width(), cell)
+        self.assertEqual(cell - grid.iconSize().width(), original.width() - icon.width())
+        self.viewer.render()
+        self.assertGreater(grid.gridSize().width(), original.width())
+        QTest.keyClick(grid, Qt.Key_Minus, Qt.ControlModifier)
+        self.assertEqual(grid.gridSize(), original)
+
+        def wheel(delta, modifiers):
+            pos = grid.viewport().rect().center()
+            event = QWheelEvent(pos, grid.viewport().mapToGlobal(pos), QPoint(), QPoint(0, delta),
+                                Qt.NoButton, modifiers, Qt.NoScrollPhase, False)
+            self.app.sendEvent(grid.viewport(), event)
+
+        wheel(120, Qt.NoModifier)
+        self.assertEqual(grid.gridSize(), original)
+        wheel(60, Qt.ControlModifier)
+        wheel(60, Qt.ControlModifier)
+        self.assertGreater(grid.gridSize().width(), original.width())
+        wheel(-120, Qt.ControlModifier)
+        self.assertEqual(grid.gridSize(), original)
+        self.assertEqual(grid.currentIndex().row(), 1)
+        self.viewer.show_folders()
+        for grid in (self.viewer.grid, self.win.picker.grid):
+            original = grid.gridSize()
+            wheel(120, Qt.ControlModifier)
+            self.assertGreater(grid.gridSize().width(), original.width())
+            wheel(2400, Qt.ControlModifier)
+            largest = grid.gridSize()
+            wheel(120, Qt.ControlModifier)
+            self.assertEqual(grid.gridSize(), largest)
+            wheel(-2400, Qt.ControlModifier)
+            smallest = grid.gridSize()
+            self.assertLess(smallest.width(), original.width())
+            wheel(-120, Qt.ControlModifier)
+            self.assertEqual(grid.gridSize(), smallest)
+
+    def test_zoom_keeps_last_column_at_exact_width(self):
+        grid = self.viewer.grid
+        self.viewer.go("grid", self.files * 20)
+        grid.setFixedSize(500, 260)
+        self.app.processEvents()
+        grid.zoom_by(1)
+        for width in (500, 501, 450, 750):
+            grid.setFixedWidth(width)
+            self.app.processEvents()
+            columns = grid.viewport().width() // grid.gridSize().width()
+            first = grid.visualRect(grid.images.index(0))
+            last = grid.visualRect(grid.images.index(columns - 1))
+            self.assertEqual(last.top(), first.top())
+            self.assertLessEqual(grid.viewport().width() - last.right() - 1, columns)
+
     def test_space_click_and_backspace_navigation(self):
         view = self.viewer
         view.grid.select(1)
@@ -981,6 +1047,63 @@ class QtGuiTests(TestCase):
             self.assertEqual(filter_results(items, a, mode, 1, library, tags)[0][1], expected)
         self.assertEqual(score("[95%]"), 95)
         self.assertEqual(score("1. [総合 0.6034 | タグ 0.5000] file"), 60.34)
+
+    def test_folder_open_fills_image_rows(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        grid = view.grid
+        grid.setFixedSize(600, 260)
+        view.all_image_files = self.files * 20
+        view.groups[next(iter(view.groups))] = view.all_image_files
+        for level in (0, -1, 1):
+            grid.zoom_by(level - grid.zoom_level)
+            view.show_folders()
+            self.app.processEvents()
+            grid.doubleClicked.emit(grid.images.index(0))
+            self.app.processEvents()
+            self.assertEqual(view.mode, "grid")
+            width = grid.viewport().width()
+            columns = width // grid.gridSize().width()
+            last = grid.visualRect(grid.images.index(columns - 1))
+            self.assertEqual(last.top(), grid.visualRect(grid.images.index(0)).top())
+            self.assertLessEqual(width - last.right() - 1, columns)
+
+    def test_similarity_results_fill_rows_at_every_zoom(self):
+        picker = self.win.picker
+        grid = picker.grid
+        grid.setFixedSize(310, 340)
+        for level in (0, -1, 1):
+            grid.zoom_by(level - grid.zoom_level)
+            for count in (23, 4, 6):
+                picker.items = [("[95%]", self.files[i % 3]) for i in range(count)]
+                grid.images.replace(picker.items)
+                # Batched layout updates the scrollbar on the next event loop pass.
+                self.wait_for(lambda: grid.verticalScrollBar().isVisible() ==
+                              (count == 23 or (level == 1 and count == 6)))
+                columns = grid.viewport().width() // grid.gridSize().width()
+                last = grid.visualRect(grid.images.index(columns - 1))
+                self.assertEqual(last.top(), grid.visualRect(grid.images.index(0)).top())
+                gap = grid.viewport().width() - last.right() - 1
+                self.assertLessEqual(gap, columns)
+                self.assertGreaterEqual(gap, 0)
+
+    def test_folder_grid_reclaims_hidden_scrollbar_width(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        grid = view.grid
+        grid.setFixedSize(486, 340)
+        folder = next(iter(view.groups))
+        for count in (60, 8, 60):
+            view.groups[folder] = (self.files * 20)[:count]
+            view.show_folders()
+            self.app.processEvents()
+            grid.doubleClicked.emit(grid.images.index(0))
+            self.app.processEvents()
+            self.assertEqual(grid.verticalScrollBar().isVisible(), count == 60)
+            first = grid.visualRect(grid.images.index(0))
+            fourth = grid.visualRect(grid.images.index(3))
+            self.assertEqual(first.top(), fourth.top())
+            self.assertLessEqual(grid.viewport().width() - fourth.right() - 1, 4)
 
     def test_folder_cover_does_not_change_file_order(self):
         self.wait_for(lambda: self.viewer.collection.ready)

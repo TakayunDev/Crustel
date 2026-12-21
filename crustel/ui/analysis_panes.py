@@ -578,7 +578,7 @@ class PickerPane(WorkerPane):
         self.weight_label = label()
         self.limit_label = label()
         self.grid = ImageGrid(tasks, 156, multiple=True)
-        self.grid.setGridSize(QSize(116, 86))
+        self.grid.set_thumbnail_layout(QSize(116, 86), cards=True)
         self.matches = MatchDelegate(self)
         self.grid.clicked.connect(self.explore_result)
         self.grid.backRequested.connect(self.back_btn.click)
