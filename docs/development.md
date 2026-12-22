@@ -5,11 +5,43 @@
 
 [README](../README.md) · [English](development.en.md)
 
-Windows x64 の PowerShell で、プロジェクトのルートから実行します。
+## 必要なもの
+
+**CPU 版を起動してテストする場合**は、Windows x64 と [uv](https://docs.astral.sh/uv/) を用意してください。`uv sync --locked` が Python 3.15 と必要なパッケージをまとめて用意します。
+
+| 目的 | 追加で必要なもの |
+| --- | --- |
+| NVIDIA GPU 版を起動する | NVIDIA GPU、CUDA 13.2 対応ドライバー、GNU Make |
+| EXE をビルドする | GNU Make（PyInstaller は uv で導入済み） |
+| インストーラーを作る | ビルド環境と Inno Setup 7 |
+
+uv の代わりに pip を使う場合は、64 ビット版の Python 3.15 と pip を用意してください。
+
+初回のセットアップと画像解析にはインターネット接続が必要です。
+
+## 開発ツールのインストール
+
+PowerShell で `winget --version` を実行します。コマンドが見つからない場合は、Microsoft Store で [アプリ インストーラー](https://learn.microsoft.com/ja-jp/windows/package-manager/winget/) をインストールまたは更新し、PowerShell を開き直します。
+
+### まず uv を入れる
+
+```powershell
+winget install --id astral-sh.uv -e
+```
+
+PowerShell を開き直し、`uv --version` でバージョンが表示されれば準備完了です。**CPU 版を試すだけなら、[ソースから起動](#ソースから起動)に進んでください。**
+
+### 目的に応じて追加するツール
+
+| ツール | インストール方法 | 確認方法 |
+| --- | --- | --- |
+| [GNU Make](https://github.com/microsoft/winget-pkgs/tree/master/manifests/e/ezwinports/make) | `winget install --id ezwinports.make -e` | PowerShell を開き直して `make --version` |
+| [NVIDIA ドライバー](https://www.nvidia.com/ja-jp/drivers/) | 使用中の GPU と Windows のバージョンを選び、ダウンロードしたファイルを実行 | `nvidia-smi` で GPU 名と CUDA Version（13.2 以上）を確認 |
+| [Inno Setup 7](https://jrsoftware.org/isdl.php) | `winget install --id JRSoftware.InnoSetup.7 -e -s winget -i` | スタートメニューから Inno Setup Compiler を起動 |
 
 ## ソースから起動
 
-[uv](https://docs.astral.sh/uv/) で Python 3.15 と依存パッケージを用意します。
+以下のコマンドは、`pyproject.toml` があるフォルダで PowerShell を開いて実行します。
 
 ### CPU 版
 
@@ -22,7 +54,7 @@ uv run --locked python crustel_launcher_gui.py
 
 ### NVIDIA GPU 版
 
-CUDA 13.2 対応ドライバーと Make が必要です。CPU 版とは別の `.venv-gpu` を使います。
+GPU 版は CPU 版とは別の環境 `.venv-gpu` を使います。
 
 ```powershell
 make setup-gpu
@@ -31,7 +63,15 @@ make setup-gpu
 
 ### pip を使う場合
 
-Python 3.15 の仮想環境で [PyTorch のインストール手順](https://pytorch.org/get-started/locally/) に従い、CPU または CUDA 用の PyTorch と torchvision を入れます。同じ環境で次を実行します。
+[Python 公式サイト](https://www.python.org/downloads/windows/) から Python 3.15 の Windows installer (64-bit) をダウンロードして実行します。pip と Python ランチャーを有効にし、PowerShell を開き直して仮想環境を作ります。
+
+```powershell
+py -3.15 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip --version
+```
+
+[PyTorch のインストール手順](https://pytorch.org/get-started/locally/) で Windows、Pip、CPU または CUDA を選び、表示されたコマンドを実行します。続けて同じ PowerShell で次を実行します。
 
 ```powershell
 python -m pip install -r packaging/requirements-build.txt

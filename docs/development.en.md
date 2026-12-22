@@ -5,11 +5,43 @@
 
 [README](../README.en.md) · [日本語](development.md)
 
-Run the commands in PowerShell from the project root on Windows x64.
+## Prerequisites
+
+**To run and test the CPU version**, start with Windows x64 and [uv](https://docs.astral.sh/uv/). The `uv sync --locked` command sets up Python 3.15 and the required packages.
+
+| Task | Additional requirements |
+| --- | --- |
+| Run the NVIDIA GPU version | An NVIDIA GPU, a CUDA 13.2-compatible driver and GNU Make |
+| Build the EXE | GNU Make (uv installs PyInstaller during setup) |
+| Create an installer | The build environment and Inno Setup 7 |
+
+If you prefer pip over uv, install 64-bit Python 3.15 and pip.
+
+You’ll need an internet connection for the initial setup and the first image analysis.
+
+## Install the development tools
+
+Run `winget --version` in PowerShell. If the command is missing, install or update [App Installer](https://learn.microsoft.com/en-us/windows/package-manager/winget/) through the Microsoft Store and reopen PowerShell.
+
+### Install uv first
+
+```powershell
+winget install --id astral-sh.uv -e
+```
+
+Reopen PowerShell and run `uv --version`. If it prints a version number, you’re ready. **To try the CPU version, skip to [Run from source](#run-from-source).**
+
+### Optional tools
+
+| Tool | How to install | How to check |
+| --- | --- | --- |
+| [GNU Make](https://github.com/microsoft/winget-pkgs/tree/master/manifests/e/ezwinports/make) | `winget install --id ezwinports.make -e` | Reopen PowerShell and run `make --version` |
+| [NVIDIA driver](https://www.nvidia.com/en-us/drivers/) | Select your GPU and Windows version, then run the downloaded installer | Run `nvidia-smi` and check the GPU name and CUDA Version (13.2 or later) |
+| [Inno Setup 7](https://jrsoftware.org/isdl.php) | `winget install --id JRSoftware.InnoSetup.7 -e -s winget -i` | Open Inno Setup Compiler from the Start menu |
 
 ## Run from source
 
-Install [uv](https://docs.astral.sh/uv/) to set up Python 3.15 and the project dependencies.
+Run the commands below in PowerShell from the folder containing `pyproject.toml`.
 
 ### CPU
 
@@ -22,7 +54,7 @@ You can also sync with `make setup`. Run tests with `uv run --locked python -m u
 
 ### NVIDIA GPU
 
-Install Make and an NVIDIA driver compatible with CUDA 13.2. The GPU build uses a separate environment in `.venv-gpu`.
+The GPU version uses a separate environment in `.venv-gpu`.
 
 ```powershell
 make setup-gpu
@@ -31,7 +63,15 @@ make setup-gpu
 
 ### Using pip
 
-In a Python 3.15 virtual environment, follow the [PyTorch instructions](https://pytorch.org/get-started/locally/) to install PyTorch and torchvision for CPU or CUDA. Then run these commands in the same environment.
+Download and run the Windows installer (64-bit) for Python 3.15 from [Python.org](https://www.python.org/downloads/windows/). Enable pip and the Python launcher, then reopen PowerShell and create a virtual environment.
+
+```powershell
+py -3.15 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip --version
+```
+
+In the [PyTorch installer selector](https://pytorch.org/get-started/locally/), choose Windows, Pip and either CPU or CUDA. Run the suggested command, then continue in the same PowerShell session.
 
 ```powershell
 python -m pip install -r packaging/requirements-build.txt
