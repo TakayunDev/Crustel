@@ -568,6 +568,20 @@ class ViewerPane(QGroupBox):
         else:
             self.notice.announce(t("common.done"))
 
+    def image_navigation_actions(self, path):
+        actions = self.classifier.category_actions(path)
+        info = self.collection.info.get(path)
+        world = info[1] if info else None
+        if world and self.collection.worlds.get(world):
+            actions.append((t("viewer.ctx_same_world"), lambda: self.show_same_world(path, world)))
+        return actions
+
+    def show_same_world(self, path, world):
+        paths = self.collection.worlds.get(world)
+        if paths and path in paths:
+            self.go("grid", paths, paths.index(path), folder=(self.collection.world_name(world),))
+            self.grid.setFocus()
+
     def context(self, number, pos):
         if self.mode in CARD_MODES:
             menu = QMenu(self)
@@ -577,7 +591,7 @@ class ViewerPane(QGroupBox):
         elif number >= 0:
             path = self.image_files[number]
             fixed = self.collection.state.get("covers", {}).get(str(path.parent)) == str(path)
-            extra = self.classifier.category_actions(path)
+            extra = self.image_navigation_actions(path)
             if fixed or "photo:"+str(path) in self.collection.favorites:
                 extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
             image_menu(self, pos, path, self.similar.emit, extra)

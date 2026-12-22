@@ -1,4 +1,5 @@
 {
+  "viewer.ctx_same_world": "同じワールドの画像を表示",
   "common.zoom_out": "サムネイルを縮小",
   "common.zoom_in": "サムネイルを拡大",
   "match.liked": "好み優先",

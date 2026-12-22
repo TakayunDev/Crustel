@@ -244,11 +244,14 @@ class Collection:
                               world_count=len(worlds), folder=True, theme=theme, evidence=evidence))
         return self.decorate(cards)
 
+    def world_name(self, world):
+        return next((self.info[p][2] for p in self.worlds[world] if self.info[p][2]), world[:13])
+
     def atlas(self):
         cards = []
         for world, paths in self.worlds.items():
             days = {self.info[p][0] for p in paths}
-            name = next((self.info[p][2] for p in paths if self.info[p][2]), world[:13])
+            name = self.world_name(world)
             detail = t("memory.days", n=len(days)) + "  ·  " + max(days).isoformat()
             cards.append(Card(world, name, paths, detail, world=world))
         self.decorate(cards)

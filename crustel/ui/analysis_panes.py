@@ -658,7 +658,7 @@ class PickerPane(WorkerPane):
         extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
                  (t("picker.copy_selected"), self.copy_selected)]
         path = self.items[number][1]
-        extra.extend(self.classifier.category_actions(path))
+        extra.extend(self.viewer.image_navigation_actions(path))
         image_menu(self, pos, path, self.search, extra)
 
     def open(self, number, single):

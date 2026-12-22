@@ -47,6 +47,7 @@ The first search may take a while as Crustel checks the colors and shapes in you
 - **Filter by tag** — Click a tag above the image. Hold Ctrl and click another tag to find images that match both.
 - **Check when a photo was taken** — Select an image and click **Metadata** to see the date and camera name if recorded.
 - **Visit a VRChat world page** — Right-click a screenshot and choose **Open VRChat world page**. This option appears when the screenshot contains world information.
+- **Find images from the same world** — Right-click an image with VRChat world information and choose **Show Images from the Same World**. Results include images in other subfolders.
 
 ## Common controls
 

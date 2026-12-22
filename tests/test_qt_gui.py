@@ -545,6 +545,31 @@ class QtGuiTests(TestCase):
         self.wait_for(view.category_label.isVisible)
         self.assertIn("nature / sky", view.category_label.text())
 
+    def test_same_world_from_grid_photo_and_search(self):
+        view = self.viewer
+        other = PngImagePlugin.PngInfo()
+        other.add_text("Description", "wrld_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        Image.new("RGB", (80, 80)).save(self.files[2], pnginfo=other)
+        unknown = self.root / "no-world.png"
+        Image.new("RGB", (80, 80)).save(unknown)
+        self.win.reload()
+        self.wait_for(lambda: view.collection.ready)
+        key = t("viewer.ctx_same_world")
+        self.assertNotIn(key, dict(view.image_navigation_actions(unknown)))
+        self.win.picker.items = [("[95%]", self.files[1])]
+        for mode, source, module in (("grid", view, "ui_panes"), ("single", view, "ui_panes"),
+                                     ("grid", self.win.picker, "analysis_panes")):
+            view.go(mode, self.files[1:])
+            with patch(f"crustel.ui.{module}.image_menu") as menu:
+                source.context(0, None)
+                dict(menu.call_args.args[-1])[key]()
+            self.assertEqual(view.mode, "grid")
+            self.assertEqual(view.image_files, self.files[:2])
+            self.assertEqual(view.current_idx, 1)
+            view.navigate_back()
+            self.assertEqual(view.mode, mode)
+            self.assertEqual(view.image_files, self.files[1:])
+
     def test_open_image_category_from_viewer_and_search(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[1] in pane.locations)
