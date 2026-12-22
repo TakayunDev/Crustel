@@ -1,4 +1,6 @@
 {
+  "common.zoom_out": "Miniaturansichten verkleinern",
+  "common.zoom_in": "Miniaturansichten vergrößern",
   "match.liked": "Vorlieben",
   "hunt.cover": "Als Ordnerbild verwenden",
   "hunt.reset_cover": "Ordnerbild zurücksetzen",

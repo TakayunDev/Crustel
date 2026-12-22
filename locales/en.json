@@ -1,4 +1,6 @@
 {
+  "common.zoom_out": "Decrease thumbnail size",
+  "common.zoom_in": "Increase thumbnail size",
   "match.liked": "My taste",
   "hunt.cover": "Set as folder cover",
   "hunt.reset_cover": "Reset folder cover",

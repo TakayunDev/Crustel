@@ -1,4 +1,6 @@
 {
+  "common.zoom_out": "サムネイルを縮小",
+  "common.zoom_in": "サムネイルを拡大",
   "match.liked": "好み優先",
   "hunt.cover": "フォルダの表紙にする",
   "hunt.reset_cover": "表紙を自動選択に戻す",

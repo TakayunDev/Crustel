@@ -303,6 +303,7 @@ class _ImageKeys:
 
 
 class ImageGrid(_ImageKeys, QListView):
+    zoomChanged = Signal(int, bool, bool)
     menuRequested = Signal(int, object)
     chosen = Signal(int)
     backRequested = Signal()
@@ -409,7 +410,7 @@ class ImageGrid(_ImageKeys, QListView):
         self.refresh_columns()
 
     def refresh_columns(self):
-        if self.viewMode() == QListView.IconMode and (self.fit_width or self.zoom_level > 0):
+        if self.viewMode() == QListView.IconMode:
             self.apply_zoom()
 
     def zoom_columns(self):
@@ -421,13 +422,13 @@ class ImageGrid(_ImageKeys, QListView):
         # First enlargement fills the unused space, then remove one column per step.
         return max(1, (width + cell - 1) // cell), max(1, round(width / (2 * cell)))
 
-    def apply_zoom(self):
-        scale = 1 + self.zoom_level / 8
+    def zoom_metrics(self, level):
+        scale = 1 + level / 8
         policy = Qt.ScrollBarAsNeeded
         card_height = None
-        if self.fit_width or self.zoom_level > 0:
+        if self.fit_width or level > 0:
             start, minimum = self.zoom_columns()
-            columns = max(minimum, start - self.zoom_level)
+            columns = max(minimum, start - level)
             # QListView reserves scrollbar space even when all rows fit. Decide
             # using the full viewport before laying out the first row.
             viewport = self.maximumViewportSize()
@@ -450,20 +451,32 @@ class ImageGrid(_ImageKeys, QListView):
                 card_height = row_height
                 available -= self.verticalScrollBar().sizeHint().width()
                 scale = max(1, available // columns - margins.width()) / base.width()
+        size = (self.base_icon or self.base_grid) * scale
+        if self.base_icon is None and self.fit_width and card_height is not None:
+            size.setHeight(card_height)
+        return size, policy
+
+    def zoom_limits(self):
+        start, fewest = self.zoom_columns()
+        return (-4 if self.base_icon is not None else -1), start - fewest
+
+    def apply_zoom(self):
+        minimum, maximum = self.zoom_limits()
+        level = max(minimum, min(maximum, self.zoom_level))
+        size, policy = self.zoom_metrics(level)
         self.setVerticalScrollBarPolicy(policy)
+        self.images.ensure_resolution(size.width())
         if self.base_icon is not None:
             # Leave the caption and margins at their original size.
-            icon = self.base_icon * scale
-            self.images.ensure_resolution(icon.width())
-            self.setIconSize(icon)
-            self.setGridSize(self.base_grid - self.base_icon + icon)
+            self.setIconSize(size)
+            self.setGridSize(self.base_grid - self.base_icon + size)
         else:
-            # Card delegates draw their own labels and action buttons.
-            grid = self.base_grid * (scale if self.fit_width else max(.875, scale))
-            if self.fit_width and card_height is not None:
-                grid.setHeight(card_height)
-            self.images.ensure_resolution(grid.width())
-            self.setGridSize(grid)
+            self.setGridSize(size)
+        normal, _ = self.zoom_metrics(0)
+        percent = round(100 * size.width() / normal.width())
+        can_shrink = level > minimum and self.zoom_metrics(level - 1)[0].width() < size.width()
+        can_grow = level < maximum and self.zoom_metrics(level + 1)[0].width() > size.width()
+        self.zoomChanged.emit(percent, can_shrink, can_grow)
 
     def restore_zoom(self, level):
         # The final viewport width is only known after the panels are restored.
@@ -472,9 +485,7 @@ class ImageGrid(_ImageKeys, QListView):
         self.apply_zoom()
 
     def zoom_by(self, steps, anchor=None):
-        minimum = -4 if self.base_icon is not None else -1
-        start, fewest = self.zoom_columns()
-        maximum = start - fewest
+        minimum, maximum = self.zoom_limits()
         current = max(minimum, min(maximum, self.zoom_level))
         level = max(minimum, min(maximum, current + steps))
         if level != current:

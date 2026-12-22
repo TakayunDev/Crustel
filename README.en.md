@@ -55,7 +55,7 @@ The first search may take a while as Crustel checks the colors and shapes in you
 | Open a folder or image | Double-click or press Space twice on the selected item |
 | Click the selected item | Space |
 | Go back or up one level | Backspace |
-| Resize thumbnails | Ctrl + mouse wheel or Ctrl + `+` / `-` |
+| Resize thumbnails | Click − or + beside the percentage, use Ctrl + mouse wheel, or press Ctrl + `+` / `-` |
 | View the previous or next image in single-image view | ← / → |
 | Return to the grid from single-image view | Esc |
 

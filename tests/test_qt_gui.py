@@ -70,6 +70,27 @@ class QtGuiTests(TestCase):
             frame.assert_called_once_with(self.win, "dark")
         self.win.apply_current_theme()
 
+    def test_thumbnail_zoom_buttons_and_percentage(self):
+        for pane in (self.viewer, self.win.picker):
+            controls = pane.zoom_controls
+            grid = pane.grid
+            self.assertEqual(controls.percent.text(), "100%")
+            self.assertTrue(controls.isVisible())
+            QTest.mouseClick(controls.more, Qt.LeftButton)
+            self.assertGreater(int(controls.percent.text()[:-1]), 100)
+            QTest.mouseClick(controls.less, Qt.LeftButton)
+            self.assertEqual(controls.percent.text(), "100%")
+            QTest.keyClick(grid, Qt.Key_Minus, Qt.ControlModifier)
+            self.assertLess(int(controls.percent.text()[:-1]), 100)
+            grid.zoom_by(-20)
+            self.assertFalse(controls.less.isEnabled())
+            grid.zoom_by(20)
+            self.assertFalse(controls.more.isEnabled())
+            grid.restore_zoom(0)
+            self.assertEqual(controls.percent.text(), "100%")
+        self.viewer.open_at(0)
+        self.assertFalse(self.viewer.zoom_controls.isVisible())
+
     def test_thumbnail_zoom_keys_and_wheel(self):
         from PySide6.QtCore import QPoint
         from PySide6.QtGui import QWheelEvent

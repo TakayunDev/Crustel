@@ -1,4 +1,6 @@
 {
+  "common.zoom_out": "缩小缩略图",
+  "common.zoom_in": "放大缩略图",
   "match.liked": "喜好优先",
   "hunt.cover": "设为文件夹封面",
   "hunt.reset_cover": "重置封面",

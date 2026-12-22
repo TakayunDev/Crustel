@@ -1,4 +1,6 @@
 {
+  "common.zoom_out": "Réduire les miniatures",
+  "common.zoom_in": "Agrandir les miniatures",
   "match.liked": "Mes goûts",
   "hunt.cover": "Définir comme couverture du dossier",
   "hunt.reset_cover": "Réinitialiser la couverture",

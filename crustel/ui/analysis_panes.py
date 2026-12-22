@@ -24,7 +24,7 @@ from crustel.ui.image_grid import ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import ThemedComboBox, LogButton, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -595,11 +595,13 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(row(self.back_btn, self.history_box))
         self.layout_box.addWidget(self.grid, 1)
         self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
-        self.add_progress()
+        self.zoom_controls = ThumbnailZoom(self.grid)
+        self.add_progress(self.zoom_controls)
         self.refresh_language()
 
     def refresh_language(self):
         self.setTitle(t("picker.title"))
+        self.zoom_controls.refresh_language()
         self.back_btn.setToolTip(t("common.back"))
         self.history_box.setPlaceholderText(t("match.history"))
         for i, key in enumerate(MODES):

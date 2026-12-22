@@ -1,4 +1,6 @@
 {
+  "common.zoom_out": "썸네일 축소",
+  "common.zoom_in": "썸네일 확대",
   "match.liked": "취향 우선",
   "hunt.cover": "폴더 표지로 사용",
   "hunt.reset_cover": "표지 초기화",

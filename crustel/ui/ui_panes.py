@@ -24,7 +24,7 @@ from crustel.core.i18n_manager import t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
-from crustel.ui.qt_support import ThemedComboBox, button, image_menu, invoke, label, row
+from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -186,7 +186,9 @@ class ViewerPane(QGroupBox):
         layout.addWidget(self.notice)
         layout.addWidget(self.details)
         layout.addWidget(self.stack, 1)
-        layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image, self.find_btn))
+        self.zoom_controls = ThumbnailZoom(self.grid)
+        layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image,
+                             self.find_btn, self.zoom_controls))
         for key, callback in [("Alt+Left", self.navigate_back), ("Alt+Right", self.navigate_forward),
                               ("Left", lambda: self.move_image(-1)), ("Right", lambda: self.move_image(1)),
                               ("Esc", self.switch_mode)]:
@@ -213,6 +215,7 @@ class ViewerPane(QGroupBox):
         return super().eventFilter(watched, event)
 
     def refresh_language(self):
+        self.zoom_controls.refresh_language()
         self.setTitle(t("viewer.title"))
         self.back_btn.setToolTip(t("common.back"))
         self.next_btn.setToolTip(t("common.forward"))
@@ -433,6 +436,7 @@ class ViewerPane(QGroupBox):
         self.crumb_count.setText(count)
         self.crumb.setToolTip(title)
         self.stack.setCurrentWidget(self.photo if single else self.grid)
+        self.zoom_controls.setVisible(not single)
         if single:
             self.photo.setFocus()
         else:
