@@ -443,7 +443,7 @@ class ViewerPane(QGroupBox):
                          for p in self.image_files]
             self.grid.setItemDelegate(self.card_delegate if folders else self.grid.thumbnails)
             grid_size = QSize(184, 178) if folders else QSize(150, self.thumbnail_height)
-            self.grid.set_thumbnail_layout(grid_size, cards=folders, fit_width=not folders)
+            self.grid.set_thumbnail_layout(grid_size, cards=folders, fit_width=self.mode not in SHELVES)
             self.grid.images.replace(items, cards=self.cards if folders else None)
             self.grid.select(self.current_idx)
         if single or self.current_idx < 0:

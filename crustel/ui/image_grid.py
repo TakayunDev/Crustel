@@ -433,6 +433,9 @@ class ImageGrid(_ImageKeys, QListView):
             viewport = self.maximumViewportSize()
             available = max(1, viewport.width() - 1)
             min_width = 64 if self.base_icon is not None else 84
+            if self.base_icon is None and self.fit_width:
+                # Leave room for the folder name and rank badge on narrow panes.
+                min_width = max(min_width, round(self.base_grid.width() * .70))
             columns = min(columns, max(1, available // min_width))
             base = self.base_icon or self.base_grid
             margins = self.base_grid - base

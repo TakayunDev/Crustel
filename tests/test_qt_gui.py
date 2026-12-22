@@ -1048,6 +1048,24 @@ class QtGuiTests(TestCase):
         self.assertEqual(score("[95%]"), 95)
         self.assertEqual(score("1. [総合 0.6034 | タグ 0.5000] file"), 60.34)
 
+    def test_folder_cards_fill_rows_on_resize_and_zoom(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        grid = view.grid
+        for count in (6, 48):
+            view.groups = {f"folder{i}": [self.files[i % 3]] for i in range(count)}
+            view.show_folders()
+            for width, level in ((380, 0), (670, -1), (590, 0), (720, 1)):
+                grid.setFixedSize(width, 380)
+                grid.zoom_by(level - grid.zoom_level)
+                self.wait_for(lambda: grid.verticalScrollBar().isVisible() ==
+                              (grid.verticalScrollBarPolicy() == Qt.ScrollBarAsNeeded))
+                available = grid.viewport().width()
+                columns = available // grid.gridSize().width()
+                last = grid.visualRect(grid.images.index(columns - 1))
+                self.assertEqual(last.top(), grid.visualRect(grid.images.index(0)).top())
+                self.assertLessEqual(available - last.right() - 1, columns)
+
     def test_folder_open_fills_image_rows(self):
         view = self.viewer
         self.wait_for(lambda: view.collection.ready)
