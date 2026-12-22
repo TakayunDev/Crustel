@@ -1,0 +1,124 @@
+<!-- SPDX-FileCopyrightText: 2026 Crustel contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Crustel 開発ガイド
+
+[README](../README.md) · [English](development.en.md)
+
+Windows x64 の PowerShell で、プロジェクトのルートから実行します。
+
+## ソースから起動
+
+[uv](https://docs.astral.sh/uv/) で Python 3.15 と依存パッケージを用意します。
+
+### CPU 版
+
+```powershell
+uv sync --locked
+uv run --locked python crustel_launcher_gui.py
+```
+
+`make setup` でも環境を同期できます。テストは `uv run --locked python -m unittest discover -s tests` で実行します。
+
+### NVIDIA GPU 版
+
+CUDA 13.2 対応ドライバーと Make が必要です。CPU 版とは別の `.venv-gpu` を使います。
+
+```powershell
+make setup-gpu
+.\.venv-gpu\Scripts\python.exe crustel_launcher_gui.py
+```
+
+### pip を使う場合
+
+Python 3.15 の仮想環境で [PyTorch のインストール手順](https://pytorch.org/get-started/locally/) に従い、CPU または CUDA 用の PyTorch と torchvision を入れます。同じ環境で次を実行します。
+
+```powershell
+python -m pip install -r packaging/requirements-build.txt
+python crustel_launcher_gui.py
+```
+
+## コマンドラインで分類・検索
+
+セットアップした環境で実行します。uv を使う場合は `python` を `uv run --locked python` に置き換えてください。
+
+1. 画像を分類し、タグと分類結果を保存します。初回はモデルをダウンロードします。
+
+```powershell
+$images = 'D:\Pictures\Images'
+$db = "$images\Cache\image_features.npz"
+python -m crustel.analysis.cluster_2tier --input $images --db $db
+```
+
+2. 同じ PowerShell で、基準画像に似た画像を最大20件探します。見た目の特徴は初回に計算し、`--vis-db` に保存します。
+
+```powershell
+python -m crustel.analysis.find_similar_images "$images\sample.png" --db $db --vis-db "$images\Cache\visual_features.npz" --top 20
+```
+
+- 全件再解析には分類コマンドに `--no-cache` を追加します。
+- モデルを指定する場合は `--tag-model SmilingWolf/wd-swinv2-tagger-v3` を追加し、モデルごとに別の `--db` を指定します。
+
+## 設定ファイル
+
+Windows 配布版には Python と解析用ライブラリが含まれます。CPU 版の `_internal` は `Crustel.exe` と同じ場所に置いてください。
+
+初回の解析でモデルとタグ一覧をキャッシュ保存先の `models` にダウンロードします。
+
+### 分類とモデルの設定
+
+分類はまず「キャラクター」と「風景・その他」に分かれます。次にクリスマスなどのイベントを優先し、該当しない画像は衣装などで分類します。
+
+- **モデルを変更する** — 「設定 → タグ付けモデル」で選んで保存し、「分類を実行」を押します。解析結果はモデルごとに保存されます。
+- **モデルを再取得する** — 「再ダウンロード」を押すと、設定の保存前でも表示中の保存先にモデルを取得します。
+- **既存画像を解析し直す** — 設定を保存し、「全件再解析」を押します。完了後に選択中のモデルの解析結果だけを置き換えます。
+
+### 保存先
+
+- **個人設定** は `config/crustel_launcher_settings.json` に保存します。Git の管理対象外です。ファイルがなければルートの旧設定を読み、次回の保存時に新しい場所へ書き込みます。
+- **タグ付けモデル** は [config/tag_models.json](../config/tag_models.json) に追加します。配布版では `Crustel.exe` の横の `tag_models.json` を編集します。WD 互換の timm モデルで、出力順に対応する `selected_tags.csv` を含む Hugging Face リポジトリの ID を指定し、再起動します。保存済みの選択が有効ならそのモデルを、それ以外は先頭のモデルを使います。
+
+## Windows 版のビルド
+
+| コマンド | 生成物 |
+| --- | --- |
+| `make build` | CPU 版のアプリを `dist/Crustel/` に生成 |
+| `make installer` | 既存の `dist/Crustel/` からインストーラーを `Output/` に生成 |
+| `make build-gpu` | GPU 版のアプリを `dist-gpu/Crustel/` に生成 |
+| `make installer-gpu` | GPU 版をビルドし、分割インストーラーを生成 |
+
+インストーラーには Inno Setup 7 が必要です。場所を指定する場合は `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"` を使います。
+
+アプリや依存パッケージを変更したら、インストーラー作成前に再ビルドします。同梱ライセンス一覧も更新されます。ソース版の一覧は `packaging/requirements-build.txt` にあるインストール済みパッケージが対象です。
+
+### Qt の差し替えと配布
+
+Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](../licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。
+
+GitHub Actions の配布用 ZIP には `licenses/sources` に Qt と Qt for Python のソースアーカイブを含めます。手元で同じ構成を用意するには、未変更の公式 PySide6 Essentials を使い、ビルド後に `python scripts/qt_sources.py` を実行します。独自ビルドの配布時には変更を含む対応ソースとビルド手順を別途確認してください。
+
+## ファイル構成
+
+```text
+Crustel/
+├── crustel_launcher_gui.py  # GUIの起動
+├── crustel/
+│   ├── ui/                  # メイン画面、ビューアー、テーマ、Qt共通部品
+│   ├── analysis/            # 画像分類、類似画像検索、ワーカー
+│   ├── core/                # 設定、翻訳、画像情報、外部処理の実行
+│   └── collection/          # コレクションの保存と発見の判定
+├── image_actions/           # 画像に対する追加操作
+├── config/                  # 設定とタグ推定モデルの一覧
+├── packaging/               # PyInstaller、Inno Setup、ビルド用依存関係
+├── build/                   # バージョン情報とインストーラー定義（自動生成）
+├── docs/                    # 開発ガイド
+├── scripts/                 # ビルドと配布用のスクリプト
+├── tests/                   # 自動テスト
+├── assets/                  # アイコン
+├── locales/                 # 7言語の表示文
+├── README.md
+├── README.en.md
+└── LICENSE
+```
+
+[チュートリアル画像の差し替え](../assets/tutorial/README.md)

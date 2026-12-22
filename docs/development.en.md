@@ -1,0 +1,124 @@
+<!-- SPDX-FileCopyrightText: 2026 Crustel contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Crustel development guide
+
+[README](../README.en.md) · [日本語](development.md)
+
+Run the commands in PowerShell from the project root on Windows x64.
+
+## Run from source
+
+Install [uv](https://docs.astral.sh/uv/) to set up Python 3.15 and the project dependencies.
+
+### CPU
+
+```powershell
+uv sync --locked
+uv run --locked python crustel_launcher_gui.py
+```
+
+You can also sync with `make setup`. Run tests with `uv run --locked python -m unittest discover -s tests`.
+
+### NVIDIA GPU
+
+Install Make and an NVIDIA driver compatible with CUDA 13.2. The GPU build uses a separate environment in `.venv-gpu`.
+
+```powershell
+make setup-gpu
+.\.venv-gpu\Scripts\python.exe crustel_launcher_gui.py
+```
+
+### Using pip
+
+In a Python 3.15 virtual environment, follow the [PyTorch instructions](https://pytorch.org/get-started/locally/) to install PyTorch and torchvision for CPU or CUDA. Then run these commands in the same environment.
+
+```powershell
+python -m pip install -r packaging/requirements-build.txt
+python crustel_launcher_gui.py
+```
+
+## Classify and search from the command line
+
+Use the environment you set up above. With uv, replace `python` with `uv run --locked python`.
+
+1. Classify the images and save their tags and categories. The first run downloads the model.
+
+```powershell
+$images = 'D:\Pictures\Images'
+$db = "$images\Cache\image_features.npz"
+python -m crustel.analysis.cluster_2tier --input $images --db $db
+```
+
+2. In the same PowerShell session, find up to 20 matches for a reference image. The first search computes visual features and saves them to `--vis-db`.
+
+```powershell
+python -m crustel.analysis.find_similar_images "$images\sample.png" --db $db --vis-db "$images\Cache\visual_features.npz" --top 20
+```
+
+- Add `--no-cache` to the classification command to reanalyze all images.
+- To choose a model, add `--tag-model SmilingWolf/wd-swinv2-tagger-v3`. Use a separate `--db` path for each model.
+
+## Configuration
+
+The Windows downloads include Python and the analysis libraries. Keep the CPU version’s `_internal` folder beside `Crustel.exe`.
+
+The first analysis downloads the model and tag list into `models` in the cache folder.
+
+### Categories and tagging models
+
+Crustel first separates characters from scenery and other images. It then checks for events such as Christmas before grouping images by outfit or other details.
+
+- **Switch models** — Choose **Settings → Tagging model**, save and click **Run Classifier**. Crustel stores results separately for each model.
+- **Download a model again** — Click **Redownload** to fetch the model into the displayed cache folder, even before saving your settings.
+- **Refresh existing results** — Save your settings and click **Reanalyze all**. When analysis finishes, Crustel replaces only the selected model’s results.
+
+### File locations
+
+- **Personal settings** live in `config/crustel_launcher_settings.json`, which Git ignores. If this file is missing, Crustel reads the old settings from the project root and writes to the new location on the next save.
+- **Tagging models** are listed in [config/tag_models.json](../config/tag_models.json). In the Windows bundle, edit `tag_models.json` beside `Crustel.exe`. Add a Hugging Face repository ID for a WD-compatible timm model with a `selected_tags.csv` matching its output order. Restart Crustel. It uses the saved model if available, otherwise the first entry.
+
+## Build for Windows
+
+| Command | Result |
+| --- | --- |
+| `make build` | Build the CPU app in `dist/Crustel/` |
+| `make installer` | Create an installer in `Output/` from the existing `dist/Crustel/` |
+| `make build-gpu` | Build the GPU app in `dist-gpu/Crustel/` |
+| `make installer-gpu` | Build the GPU app and create a multi-part installer |
+
+Install Inno Setup 7 to create installers. For a custom compiler path, use `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"`.
+
+Rebuild after changing the app or its dependencies to refresh the bundled license list before creating the installer. Source runs list installed packages declared in `packaging/requirements-build.txt`.
+
+### Replacing and distributing Qt libraries
+
+The Windows folder build uses Qt, PySide6 and Shiboken6 under LGPLv3. The Python modules, DLLs and plugins remain external to the executable. See the [replacement guide](../licenses/Qt-LGPL.txt) and the bundled `licenses/Qt-runtime.json`. Close the app, back up the folder and replace `_internal/PySide6` and `_internal/shiboken6` with compatible builds in the same layout. Crustel does not need recompilation.
+
+GitHub Actions includes upstream Qt and Qt for Python archives in `licenses/sources` in the release ZIP. With unmodified official PySide6 Essentials wheels, run `python scripts/qt_sources.py` after building to prepare those archives locally. For customized libraries, verify that you supply matching sources, modifications and build instructions.
+
+## Project files
+
+```text
+Crustel/
+├── crustel_launcher_gui.py  # Start the GUI
+├── crustel/
+│   ├── ui/                  # Main window, viewer, themes and Qt controls
+│   ├── analysis/            # Classification, similarity search and worker
+│   ├── core/                # Settings, translations, image metadata and subprocesses
+│   └── collection/          # Collections and discoveries
+├── image_actions/           # Image actions
+├── config/                  # User settings and tag models
+├── packaging/               # PyInstaller, Inno Setup and build dependencies
+├── build/                   # Generated version and installer files
+├── docs/                    # Development guides
+├── scripts/                 # Build and distribution scripts
+├── tests/                   # Automated tests
+├── assets/                  # App icons
+├── locales/                 # UI text in seven languages
+├── README.md
+├── README.en.md
+└── LICENSE
+```
+
+To replace a tutorial image, put `folder.png`, `analysis.png`, `similar.png`, `tags.png`, `metadata.png` or `world.png` in `assets/tutorial/` or a language folder such as `assets/tutorial/en/`.
