@@ -1,4 +1,6 @@
 {
+  "uninstall.cache": "Gespeicherte Analyseergebnisse und heruntergeladene Modelle löschen?\nOriginalbilder und Favoriten bleiben erhalten.\n\n{path}",
+  "uninstall.failed": "Einige Cache-Dateien konnten nicht gelöscht werden.",
   "viewer.ctx_same_world": "Bilder aus derselben Welt anzeigen",
   "common.zoom_out": "Miniaturansichten verkleinern",
   "common.zoom_in": "Miniaturansichten vergrößern",

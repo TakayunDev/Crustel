@@ -1,4 +1,6 @@
 {
+  "uninstall.cache": "Delete cached analysis results and downloaded models?\nYour original images and favorites will be kept.\n\n{path}",
+  "uninstall.failed": "Some cache files could not be deleted.",
   "viewer.ctx_same_world": "Show Images from the Same World",
   "common.zoom_out": "Decrease thumbnail size",
   "common.zoom_in": "Increase thumbnail size",

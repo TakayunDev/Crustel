@@ -1,4 +1,6 @@
 {
+  "uninstall.cache": "要刪除快取的分析結果和已下載的模型嗎？\n原始圖片和收藏記錄會保留。\n\n{path}",
+  "uninstall.failed": "部分快取檔案無法刪除。",
   "viewer.ctx_same_world": "顯示同一世界的圖片",
   "common.zoom_out": "縮小縮圖",
   "common.zoom_in": "放大縮圖",

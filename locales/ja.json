@@ -1,4 +1,6 @@
 {
+  "uninstall.cache": "解析データとダウンロード済みモデルのキャッシュを削除しますか？\n元画像やお気に入りの記録は残ります。\n\n{path}",
+  "uninstall.failed": "一部のキャッシュを削除できませんでした。",
   "viewer.ctx_same_world": "同じワールドの画像を表示",
   "common.zoom_out": "サムネイルを縮小",
   "common.zoom_in": "サムネイルを拡大",

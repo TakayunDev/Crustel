@@ -551,10 +551,26 @@ class SingleWindowLauncher(QMainWindow):
         super().closeEvent(event)
 
 
+def confirm_cache_cleanup():
+    from crustel.core.cache_cleanup import clear_cache
+
+    settings = load_settings()
+    set_language(settings.lang)
+    if QMessageBox.question(
+        None, "Crustel", t("uninstall.cache", path=settings.cache_path().absolute()),
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+    ) == QMessageBox.Yes:
+        if not clear_cache(settings):
+            QMessageBox.warning(None, "Crustel", t("uninstall.failed"))
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Crustel")
     app.setStyle("Fusion")
+    if sys.argv[1:] == ["--uninstall-cache"]:
+        confirm_cache_cleanup()
+        return 0
     if sys.argv[1:] == ["--check-qt"]:
         import PySide6
         import shiboken6
