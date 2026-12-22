@@ -148,6 +148,7 @@
   "menu.dark_theme": "系统深色模式",
   "theme.default": "默认",
   "menu.file": "文件",
+  "menu.reset_layout": "重置布局",
   "menu.help": "帮助",
   "menu.licenses": "许可证列表",
   "menu.about": "关于 Crustel",

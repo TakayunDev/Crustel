@@ -148,6 +148,7 @@
   "menu.dark_theme": "OS dark mode",
   "theme.default": "Default",
   "menu.file": "File",
+  "menu.reset_layout": "Reset Layout",
   "menu.help": "Help",
   "menu.licenses": "Licenses",
   "menu.about": "About Crustel",

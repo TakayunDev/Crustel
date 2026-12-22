@@ -11,6 +11,7 @@
 *.egg-info/
 /dist
 /config/crustel_launcher_settings.json
+/config/window_layout.ini
 /crustel_launcher_settings.json
 /Output/CrustelSetup-*.exe
 __pycache__/

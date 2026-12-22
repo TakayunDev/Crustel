@@ -148,6 +148,7 @@
   "menu.dark_theme": "OS 다크 모드",
   "theme.default": "기본값",
   "menu.file": "파일",
+  "menu.reset_layout": "레이아웃 초기화",
   "menu.help": "도움말",
   "menu.licenses": "라이선스 목록",
   "menu.about": "Crustel 정보",

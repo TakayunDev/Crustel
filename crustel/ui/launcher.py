@@ -9,7 +9,7 @@ import sys
 
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFormLayout, QLineEdit,
@@ -21,7 +21,7 @@ from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
-from crustel.core.config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
+from crustel.core.config_manager import CONFIG_DIR, LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
 from crustel.ui.qt_support import ThemedComboBox, Tasks, button, label, row
@@ -153,8 +153,13 @@ class SettingsDialog(QDialog):
 
 
 class SingleWindowLauncher(QMainWindow):
-    def __init__(self, settings=None, first_run=True):
+    DEFAULT_COLUMNS = (860, 455)
+    DEFAULT_PANELS = (500, 250)
+
+    def __init__(self, settings=None, first_run=True, *, layout_file=None):
         super().__init__()
+        layout_path = layout_file or CONFIG_DIR / "window_layout.ini"
+        self.layout_store = QSettings(str(layout_path), QSettings.IniFormat)
         self.settings = settings or load_settings()
         self.apply_current_theme()
         set_language(self.settings.lang)
@@ -193,20 +198,66 @@ class SingleWindowLauncher(QMainWindow):
         horizontal.addWidget(self.viewer)
         horizontal.addWidget(vertical)
         self.panels = (self.picker, self.classifier)
+        self.thumbnail_grids = {"zoom/viewer": self.viewer.grid, "zoom/picker": self.picker.grid}
         for pane in self.panels:
             vertical.addWidget(pane)
             pane.toggle_window.connect(lambda pane=pane: self.toggle_panel(pane))
-        horizontal.setSizes([860, 455])
-        vertical.setSizes([500, 250])
+        horizontal.setSizes(self.DEFAULT_COLUMNS)
+        vertical.setSizes(self.DEFAULT_PANELS)
         box.addWidget(horizontal, 1)
         self.refresh_language()
         self.reload()
+        self.restore_layout()
+        if first_run:
+            QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def default_geometry(self):
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         bounds = screen.availableGeometry()
         self.resize(min(1480, int(bounds.width()*.92)), min(960, int(bounds.height()*.9)))
         self.move(bounds.center() - self.rect().center())
-        if first_run:
-            QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def restore_layout(self):
+        store = self.layout_store
+        self.default_geometry()
+        geometry = store.value("main")
+        if isinstance(geometry, QByteArray):
+            self.restoreGeometry(geometry)
+        for key, splitter in (("columns", self.horizontal), ("panels", self.sidebar)):
+            state = store.value(key)
+            if isinstance(state, QByteArray):
+                splitter.restoreState(state)
+        for key, grid in self.thumbnail_grids.items():
+            grid.restore_zoom(store.value(key, 0, type=int))
+        self.restore_panels_on_show = True
+
+    def save_layout(self):
+        store = self.layout_store
+        store.setValue("main", self.saveGeometry())
+        for key, grid in self.thumbnail_grids.items():
+            store.setValue(key, grid.zoom_level)
+        # Detaching a pane removes its slot from the splitter.
+        store.setValue("columns", self.horizontal.saveState() if self.sidebar.count() else self.column_state)
+        store.setValue("panels", self.sidebar.saveState() if self.sidebar.count() == 2 else self.panel_state)
+        for key, pane in (("picker", self.picker), ("classifier", self.classifier)):
+            if pane.isWindow():
+                store.setValue(key, pane.saveGeometry())
+            else:
+                store.remove(key)
+        store.sync()
+
+    def reset_layout(self):
+        self.layout_store.clear()
+        self.layout_store.sync()
+        for pane in self.panels:
+            if pane.isWindow():
+                self.toggle_panel(pane)
+        self.showNormal()
+        self.default_geometry()
+        self.horizontal.setSizes(self.DEFAULT_COLUMNS)
+        self.sidebar.setSizes(self.DEFAULT_PANELS)
+        for grid in self.thumbnail_grids.values():
+            grid.restore_zoom(0)
 
     def toggle_panel(self, pane):
         if pane.isWindow():
@@ -215,14 +266,15 @@ class SingleWindowLauncher(QMainWindow):
             pane.show()
             if self.sidebar.isHidden():
                 self.sidebar.show()
-                self.horizontal.setSizes(self.column_sizes)
+                self.horizontal.restoreState(self.column_state)
             if self.sidebar.count() == 2:
-                self.sidebar.setSizes(self.panel_sizes)
+                self.sidebar.restoreState(self.panel_state)
         else:
             if self.sidebar.count() == 2:
+                self.panel_state = self.sidebar.saveState()
                 self.panel_sizes = self.sidebar.sizes()
             else:
-                self.column_sizes = self.horizontal.sizes()
+                self.column_state = self.horizontal.saveState()
             main = self.frameGeometry()
             bounds = pane.screen().availableGeometry()
             width = max(480, pane.width())
@@ -290,6 +342,7 @@ class SingleWindowLauncher(QMainWindow):
         for menu, key, callback, shortcut in (
             (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
             (self.file_menu, "common.reload_images", self.reload, "F5"),
+            (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
             (self.help_menu, "menu.about", self.about, ""),
@@ -332,6 +385,14 @@ class SingleWindowLauncher(QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         apply_window_frame(self, self._frame_theme)
+        if self.restore_panels_on_show:
+            self.restore_panels_on_show = False
+            for key, pane in (("picker", self.picker), ("classifier", self.classifier)):
+                geometry = self.layout_store.value(key)
+                if isinstance(geometry, QByteArray) and not geometry.isEmpty():
+                    self.toggle_panel(pane)
+                    if not pane.restoreGeometry(geometry):
+                        self.toggle_panel(pane)
 
     def apply_current_theme(self, scheme=None, *, override=None):
         app = QApplication.instance()
@@ -481,6 +542,7 @@ class SingleWindowLauncher(QMainWindow):
             super().mousePressEvent(event)
 
     def closeEvent(self, event):
+        self.save_layout()
         for pane in self.panels:
             if pane.isWindow():
                 self.toggle_panel(pane)

@@ -148,6 +148,7 @@
   "menu.dark_theme": "OSがダークのとき",
   "theme.default": "標準",
   "menu.file": "ファイル",
+  "menu.reset_layout": "レイアウトをリセット",
   "menu.help": "ヘルプ",
   "menu.licenses": "ライセンス一覧",
   "menu.about": "Crustelについて",

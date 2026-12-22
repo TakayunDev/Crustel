@@ -148,6 +148,7 @@
   "menu.dark_theme": "Système sombre",
   "theme.default": "Par défaut",
   "menu.file": "Fichier",
+  "menu.reset_layout": "Réinitialiser la disposition",
   "menu.help": "Aide",
   "menu.licenses": "Licences",
   "menu.about": "À propos de Crustel",

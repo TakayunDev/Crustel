@@ -148,6 +148,7 @@
   "menu.dark_theme": "Dunkler Systemmodus",
   "theme.default": "Standard",
   "menu.file": "Datei",
+  "menu.reset_layout": "Layout zurücksetzen",
   "menu.help": "Hilfe",
   "menu.licenses": "Lizenzen",
   "menu.about": "Über Crustel",

@@ -49,7 +49,8 @@ class QtGuiTests(TestCase):
         np.savez_compressed(self.settings.db_path(), files=list(map(str, self.files)),
                             tag_names=["sky", "moon"], top_labels=["nature"]*3,
                             sub_labels=["sky"]*3, X=np.array([[.95, .9], [.6, .2], [.1, .8]]))
-        self.win = SingleWindowLauncher(self.settings, first_run=False)
+        self.layout_file = self.root / "window_layout.ini"
+        self.win = SingleWindowLauncher(self.settings, first_run=False, layout_file=self.layout_file)
         self.addCleanup(self.close_window)
         self.win.setAttribute(Qt.WA_DontShowOnScreen)
         self.win.resize(1200, 800)
@@ -381,6 +382,75 @@ class QtGuiTests(TestCase):
                 pane.refresh_caption(scheme)
                 self.assertEqual(pane.grab().toImage().pixelColor(5, 5).name(), color)
         pane.window_btn.click()
+
+    def restart_window(self):
+        self.close_window()
+        self.win = SingleWindowLauncher(self.settings, first_run=False, layout_file=self.layout_file)
+        self.viewer = self.win.viewer
+        self.win.setAttribute(Qt.WA_DontShowOnScreen)
+        self.win.show()
+        self.app.processEvents()
+        return self.win
+
+    def test_window_layout_survives_restart_and_redocking(self):
+        win = self.win
+        win.resize(1000, 730)
+        win.sidebar.setSizes([380, 260])
+        win.horizontal.setSizes([500, 480])
+        self.app.processEvents()
+        panel_state = win.sidebar.saveState()
+        column_state = win.horizontal.saveState()
+        for pane in reversed(win.panels):
+            win.toggle_panel(pane)
+        win.picker.setGeometry(35, 45, 535, 510)
+        win.classifier.showMaximized()
+        self.app.processEvents()
+        picker_rect = win.picker.geometry()
+        win = self.restart_window()
+        self.assertTrue(win.sidebar.isHidden())
+        self.assertTrue(all(p.isWindow() and p.isVisible() for p in win.panels))
+        self.assertEqual(win.picker.geometry(), picker_rect)
+        self.assertTrue(win.classifier.isMaximized())
+        for pane in win.panels:
+            win.toggle_panel(pane)
+        self.assertEqual(win.horizontal.saveState(), column_state)
+        self.assertEqual(win.sidebar.saveState(), panel_state)
+
+    def test_thumbnail_zoom_survives_restart_and_resets(self):
+        self.win.viewer.grid.zoom_by(-2)
+        self.win.toggle_panel(self.win.picker)
+        self.win.picker.grid.zoom_by(1)
+        win = self.restart_window()
+        self.wait_for(lambda: len(win.viewer.image_files) == 3)
+        self.assertEqual(win.viewer.grid.zoom_level, -2)
+        self.assertEqual(win.picker.grid.zoom_level, 1)
+        self.assertTrue(win.picker.isWindow())
+        win.actions_by_key["menu.reset_layout"].trigger()
+        for grid in (win.viewer.grid, win.picker.grid):
+            self.assertEqual(grid.zoom_level, 0)
+        win = self.restart_window()
+        self.assertEqual(win.viewer.grid.zoom_level, 0)
+        self.assertEqual(win.picker.grid.zoom_level, 0)
+
+    def test_reset_layout_after_restart(self):
+        self.win.toggle_panel(self.win.classifier)
+        self.win.showMaximized()
+        win = self.restart_window()
+        self.assertTrue(win.isMaximized())
+        self.assertTrue(win.classifier.isWindow())
+        self.assertFalse(win.picker.isWindow())
+        win.picker.query.setText("example.png")
+        settings = win.settings.to_dict()
+        win.actions_by_key["menu.reset_layout"].trigger()
+        self.app.processEvents()
+        self.assertFalse(win.isMaximized())
+        self.assertFalse(win.layout_store.allKeys())
+        self.assertEqual(win.picker.query.text(), "example.png")
+        self.assertEqual(win.settings.to_dict(), settings)
+        self.assertTrue(all(not p.isWindow() for p in win.panels))
+        win = self.restart_window()
+        self.assertTrue(all(not p.isWindow() for p in win.panels))
+        self.assertFalse(win.isMaximized())
 
     def test_detach_and_restore_panels(self):
         win = self.win

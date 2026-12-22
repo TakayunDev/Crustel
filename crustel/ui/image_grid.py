@@ -465,6 +465,12 @@ class ImageGrid(_ImageKeys, QListView):
             self.images.ensure_resolution(grid.width())
             self.setGridSize(grid)
 
+    def restore_zoom(self, level):
+        # The final viewport width is only known after the panels are restored.
+        self.zoom_level = max(-4, level)
+        self.wheel_delta = 0
+        self.apply_zoom()
+
     def zoom_by(self, steps, anchor=None):
         minimum = -4 if self.base_icon is not None else -1
         start, fewest = self.zoom_columns()

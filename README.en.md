@@ -59,6 +59,14 @@ The first search may take a while as Crustel checks the colors and shapes in you
 | View the previous or next image in single-image view | ← / → |
 | Return to the grid from single-image view | Esc |
 
+## Restore the default layout
+
+Crustel remembers window positions, sizes and panel proportions when you exit. Search and classification panels that you detached reopen in separate windows.
+
+Crustel also remembers thumbnail sizes separately for the viewer and similar image results.
+
+Choose **File → Reset Layout** to dock all panels and restore the default layout and thumbnail sizes. Your image folder and theme stay the same.
+
 ## Related links
 
 [Development guide](docs/development.en.md) · [Apache License 2.0](LICENSE)
