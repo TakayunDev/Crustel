@@ -342,6 +342,32 @@ class QtGuiTests(TestCase):
             self.assertTrue(grid.viewport().rect().contains(grid.visualRect(index)))
             grid.select(0)
 
+    def test_return_to_photo_survives_a_second_layout_until_manual_scroll(self):
+        view = self.viewer
+        grid = view.grid
+        grid.setBatchSize(25)
+        view.go("grid", self.files * 300)
+        view.open_at(750)
+        view.move_image(1)
+        view.navigate_back()
+        index = grid.images.index(751)
+
+        def visible():
+            return grid.viewport().rect().contains(grid.visualRect(index))
+
+        self.wait_for(visible)
+        bar = grid.verticalScrollBar()
+        maximum = bar.maximum()
+        # Reproduce Qt temporarily exposing only the first batch's scroll range.
+        bar.setMaximum(100)
+        self.assertFalse(visible())
+        bar.setMaximum(maximum)
+        self.wait_for(visible)
+        bar.triggerAction(bar.SliderAction.SliderToMinimum)
+        bar.setMaximum(maximum + 1)
+        QTest.qWait(50)
+        self.assertEqual(bar.value(), 0)
+
     def test_scroll_skips_queued_thumbnails_and_reloads_on_return(self):
         grid = self.viewer.grid
         model = grid.images

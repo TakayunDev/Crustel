@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QEvent, QPersistentModelIndex, QSize, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
@@ -146,6 +146,14 @@ class ViewerPane(QGroupBox):
         self.details.hide()
         self.stack = QStackedWidget()
         self.grid = ImageGrid(tasks, size=136, icon_height=77)
+        self.returning_to_photo = False
+        self.reveal_timer = QTimer(self)
+        self.reveal_timer.setSingleShot(True)
+        self.reveal_timer.timeout.connect(self.reveal_current)
+        self.grid.verticalScrollBar().rangeChanged.connect(self.grid_range_changed)
+        self.grid.verticalScrollBar().actionTriggered.connect(self.cancel_reveal)
+        self.grid.selectionModel().currentChanged.connect(self.cancel_reveal)
+        self.grid.images.modelAboutToBeReset.connect(self.cancel_reveal)
         self.thumbnail_height = 77 + 2 * self.grid.fontMetrics().height() + 10
         self.grid.setWordWrap(False)
         self.collection = None
@@ -304,6 +312,7 @@ class ViewerPane(QGroupBox):
                 self._search_result_badges, self._result_tags)
 
     def apply(self, state):
+        self.cancel_reveal()
         returning = self.mode == "single" and state[0] == "grid"
         previous_files, previous_idx = self.image_files, self.current_idx
         (self.mode, self.folder, self.image_files, self.current_idx,
@@ -312,19 +321,29 @@ class ViewerPane(QGroupBox):
             self.current_idx = previous_idx
         self.render()
         if returning and self.current_idx >= 0:
-            target = QPersistentModelIndex(self.grid.currentIndex())
+            self.returning_to_photo = True
+            self.reveal_timer.start(16)
 
-            def reveal():
-                if not target.isValid() or self.mode != "grid" or self.grid.currentIndex() != target:
-                    return
-                # QListView lays out large grids in batches after the model reset.
-                index = self.grid.currentIndex()
-                if not self.grid.visualRect(index).isValid():
-                    QTimer.singleShot(16, self.grid, reveal)
-                    return
-                self.grid.scrollTo(index, self.grid.ScrollHint.PositionAtCenter)
+    def cancel_reveal(self):
+        self.returning_to_photo = False
+        self.reveal_timer.stop()
 
-            QTimer.singleShot(0, self.grid, reveal)
+    def grid_range_changed(self):
+        # A second batched layout can clamp the scroll position to its first
+        # batch, even after the selected thumbnail was successfully revealed.
+        if self.returning_to_photo:
+            self.reveal_timer.start(16)
+
+    def reveal_current(self):
+        index = self.grid.currentIndex()
+        if self.mode != "grid" or not index.isValid():
+            return
+        rect = self.grid.visualRect(index)
+        if rect.isValid() and not self.grid.viewport().rect().contains(rect):
+            self.grid.scrollTo(index, self.grid.ScrollHint.PositionAtCenter)
+        # The model index can exist before its batch has a usable rectangle.
+        if not self.grid.viewport().rect().intersects(self.grid.visualRect(index)):
+            self.reveal_timer.start(16)
 
     def go(self, mode, files, number=0, folder=None, badges=None, tags=()):
         if self.image_files or self.mode in SHELVES:
