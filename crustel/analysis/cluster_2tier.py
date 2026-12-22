@@ -1141,9 +1141,7 @@ def main(
     print("階層振り分けが完了しました。", flush=True)
 
 
-
-
-if __name__ == "__main__":
+def cli():
     args = parse_args()
     main(
         image_dir=args.image_dir,
@@ -1153,3 +1151,7 @@ if __name__ == "__main__":
         use_cache=not args.no_cache,
         dry_run=args.dry_run,
     )
+
+
+if __name__ == "__main__":
+    cli()

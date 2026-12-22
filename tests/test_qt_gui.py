@@ -21,7 +21,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from crustel.core.config_manager import LauncherSettings, TAG_MODELS
-from crustel_launcher_gui import SettingsDialog, SingleWindowLauncher
+from crustel.ui.launcher import SettingsDialog, SingleWindowLauncher
 from crustel.core.i18n_manager import get_language, set_language, t
 from crustel.ui.theme_manager import apply_theme
 from crustel.ui.tutorial import STEPS
@@ -59,7 +59,7 @@ class QtGuiTests(TestCase):
 
     def test_frame_theme_on_show_and_preview(self):
         self.win.hide()
-        with patch("crustel_launcher_gui.apply_window_frame") as frame:
+        with patch("crustel.ui.launcher.apply_window_frame") as frame:
             self.win.apply_current_theme(override="pink")
             frame.assert_not_called()
             self.win.show()
@@ -179,7 +179,7 @@ class QtGuiTests(TestCase):
         actions = self.win.theme_groups["theme"].actions()
         self.assertEqual(tuple(a.data() for a in actions), THEMES)
         self.assertTrue(actions[0].isChecked())
-        with patch("crustel_launcher_gui.save_settings", lambda settings: save_settings(settings, path)):
+        with patch("crustel.ui.launcher.save_settings", lambda settings: save_settings(settings, path)):
             for action in actions[1:] + actions[:1]:
                 action.trigger()
                 self.app.processEvents()
@@ -251,7 +251,7 @@ class QtGuiTests(TestCase):
         from crustel.ui.theme_manager import PALETTES
 
         original = self.app.palette().window().color()
-        with patch("crustel_launcher_gui.save_settings") as save:
+        with patch("crustel.ui.launcher.save_settings") as save:
             for field, key in (("theme", "pink"), ("dark_theme", "dark"), ("light_theme", "light")):
                 group = self.win.theme_groups[field]
                 menu = group.parent()
@@ -275,7 +275,7 @@ class QtGuiTests(TestCase):
             save.assert_called_once()
 
     def close_window(self):
-        with patch("crustel_launcher_gui.stop_child_processes"):
+        with patch("crustel.ui.launcher.stop_child_processes"):
             self.win.close()
         self.win.tasks.pool.shutdown(wait=True)
         self.win.deleteLater()
@@ -436,7 +436,7 @@ class QtGuiTests(TestCase):
             self.wait_for(lambda: win.picker.items)
         win.picker.open(0, True)
         self.assertEqual(win.viewer.image_files, self.files[1:2])
-        with patch("crustel_launcher_gui.stop_child_processes"):
+        with patch("crustel.ui.launcher.stop_child_processes"):
             win.close()
         self.assertFalse(any(p.isVisible() for p in win.panels))
 
@@ -819,7 +819,7 @@ class QtGuiTests(TestCase):
             self.win.tutorial.go(index)
             self.assertFalse(self.win.tutorial.grab().isNull())
         self.win.tutorial.close()
-        with patch("crustel_launcher_gui.save_settings"):
+        with patch("crustel.ui.launcher.save_settings"):
             self.win.change_language(self.win.lang.findData("en"))
         self.assertEqual(self.win.actions_by_key["common.settings"].text(), "Settings")
         pane = self.win.classifier
@@ -974,7 +974,7 @@ class QtGuiTests(TestCase):
         from crustel.collection.discoveries import level
         current = level(view.collection.state["hunt"])
         self.assertTrue(self.win.room_btn.text().startswith(f"Lv.{current} "))
-        with patch("crustel_launcher_gui.TrophyRoom") as room:
+        with patch("crustel.ui.launcher.TrophyRoom") as room:
             self.win.room_btn.click()
             room.assert_called_once_with(self.win)
             room.return_value.exec.assert_called_once()

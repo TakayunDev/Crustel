@@ -10,8 +10,8 @@
 /Output/CrustelSetup-*-gpu-*.bin
 *.egg-info/
 /dist
-/setup.iss
-/app_version.json
+/config/crustel_launcher_settings.json
+/crustel_launcher_settings.json
 /Output/CrustelSetup-*.exe
 __pycache__/
 /tmp

@@ -1,0 +1,509 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Main window and desktop application setup."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+from dataclasses import replace
+
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QCursor, QIcon
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter,
+    QVBoxLayout, QWidget,
+)
+
+from crustel.ui.analysis_panes import ClassifierPane, PickerPane
+from crustel.collection.discoveries import level
+from crustel.ui.trophy_room import TrophyRoom
+from crustel.core.app_logic import redownload_tag_model, stop_child_processes
+from crustel.core.config_manager import LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
+from crustel.core.i18n_manager import set_language, t
+from crustel.core.image_tags import load_image_tags
+from crustel.ui.qt_support import ThemedComboBox, Tasks, button, label, row
+from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
+from crustel.ui.tutorial import Tutorial
+from crustel.ui.ui_panes import ViewerPane
+
+
+LANGUAGE_NAMES = {
+    "ja": "日本語",
+    "en": "English",
+    "zh": "简体中文",
+    "zh-hant": "繁體中文",
+    "ko": "한국어",
+    "de": "Deutsch",
+    "fr": "Français",
+}
+def _resource_path(relative_path: str) -> Path:
+    """Resolve a bundled resource path in source and PyInstaller builds."""
+    bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+    return bundle_dir / relative_path
+
+
+def _load_app_version() -> str:
+    """Read the displayed application version from its JSON config file."""
+    try:
+        version_file = "app_version.json" if getattr(sys, "frozen", False) else "build/app_version.json"
+        version_data = json.loads(
+            _resource_path(version_file).read_text(encoding="utf-8")
+        )
+        version = version_data.get("version")
+        return version if isinstance(version, str) and version else "v0.0.0"
+    except (OSError, json.JSONDecodeError):
+        return "v0.0.0"
+
+
+APP_VERSION = _load_app_version()
+
+
+def _get_commit_id() -> str:
+    """Return the build's short Git commit ID when available."""
+    if getattr(sys, "frozen", False):
+        try:
+            return _resource_path("build_commit.txt").read_text(
+                encoding="utf-8"
+            ).strip() or "unknown"
+        except OSError:
+            return "unknown"
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short=7", "HEAD"],
+            cwd=Path(__file__).resolve().parents[2],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, parent, settings, launcher=None):
+        super().__init__(parent)
+        self.launcher = launcher or parent
+        self.downloading = False
+        self.setWindowTitle(t("settings.title"))
+        self.setMinimumWidth(620)
+        self.settings = settings
+        form = QFormLayout(self)
+        form.setContentsMargins(20, 20, 20, 20)
+        form.setVerticalSpacing(12)
+        self.images = QLineEdit(settings.img_dir)
+        self.cache = QLineEdit(settings.cache_dir)
+        self.db = QLineEdit(settings.db_name)
+        for key, entry in [("img_dir", self.images), ("cache_dir", self.cache)]:
+            browse = button(t("common.browse"), lambda field=entry: self.browse(field))
+            form.addRow(t("settings." + key), row(entry, browse))
+        form.addRow(t("settings.db_name"), self.db)
+        self.model = ThemedComboBox()
+        self.model.addItems(TAG_MODELS)
+        self.model.setCurrentText(settings.tag_model)
+        self.download_btn = button(t("settings.redownload"), self.redownload)
+        self.download_btn.setEnabled(self.launcher.classifier.run_btn.isEnabled())
+        form.addRow(t("settings.tag_model"), row(self.model, self.download_btn))
+        hint = label(t("settings.tag_model_hint"), muted=True)
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        form.addRow(row(None, button(t("common.cancel"), self.reject),
+                        button(t("common.save"), self.accept, True)))
+
+    def reject(self):
+        if not self.downloading:
+            super().reject()
+
+    def redownload(self):
+        settings = self.values()
+        target = Path(settings.db_path()).parent / "models"
+        if QMessageBox.question(
+            self, t("settings.redownload"),
+            t("settings.download_prompt", model=settings.tag_model, folder=target),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
+        self.downloading = True
+        self.setEnabled(False)
+        self.download_btn.setText(t("settings.downloading"))
+
+        def finish(error=None):
+            self.downloading = False
+            self.setEnabled(True)
+            self.download_btn.setText(t("settings.redownload"))
+            if error is not None:
+                QMessageBox.warning(self, t("common.error"), str(error))
+            else:
+                QMessageBox.information(self, t("settings.redownload"), t("settings.download_done"))
+
+        self.launcher.tasks.run(
+            lambda: redownload_tag_model(settings.tag_model, target), finish, finish
+        )
+
+    def browse(self, entry):
+        path = QFileDialog.getExistingDirectory(self, t("common.select"), entry.text())
+        if path:
+            entry.setText(path)
+
+    def values(self):
+        return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
+                       db_name=self.db.text(), tag_model=self.model.currentText()).normalized()
+
+
+class SingleWindowLauncher(QMainWindow):
+    def __init__(self, settings=None, first_run=True):
+        super().__init__()
+        self.settings = settings or load_settings()
+        self.apply_current_theme()
+        set_language(self.settings.lang)
+        self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
+        self.tasks = Tasks(self)
+        self.tag_generation = 0
+        self.classifier = ClassifierPane(self.tasks)
+        self.viewer = ViewerPane(self.tasks, self.classifier)
+        self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
+        self.tutorial = Tutorial(self, self.edit_settings)
+        self.viewer.similar.connect(self.picker.search)
+        self.picker.openResults.connect(
+            lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
+        self.classifier.selected.connect(self.viewer.show_category)
+        self.classifier.classified.connect(self.reload_tags)
+        self.create_menus()
+        self.lang = ThemedComboBox()
+        for code, name in LANGUAGE_NAMES.items():
+            self.lang.addItem(name, code)
+        self.lang.setCurrentIndex(self.lang.findData(self.settings.lang))
+        self.lang.activated.connect(self.change_language)
+        self.info = label(muted=True)
+        self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.room_btn = button("", self.show_room)
+        self.viewer.explored.connect(self.refresh_level)
+        self.reload_btn = button("", self.reload)
+        central = QWidget()
+        self.setCentralWidget(central)
+        box = QVBoxLayout(central)
+        box.addWidget(row(label("Crustel", heading=True), self.info, self.room_btn, self.reload_btn, self.lang))
+        self.horizontal = horizontal = QSplitter()
+        self.sidebar = vertical = QSplitter(Qt.Vertical)
+        for splitter in (horizontal, vertical):
+            splitter.setChildrenCollapsible(False)
+            splitter.setHandleWidth(8)
+        horizontal.addWidget(self.viewer)
+        horizontal.addWidget(vertical)
+        self.panels = (self.picker, self.classifier)
+        for pane in self.panels:
+            vertical.addWidget(pane)
+            pane.toggle_window.connect(lambda pane=pane: self.toggle_panel(pane))
+        horizontal.setSizes([860, 455])
+        vertical.setSizes([500, 250])
+        box.addWidget(horizontal, 1)
+        self.refresh_language()
+        self.reload()
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        bounds = screen.availableGeometry()
+        self.resize(min(1480, int(bounds.width()*.92)), min(960, int(bounds.height()*.9)))
+        self.move(bounds.center() - self.rect().center())
+        if first_run:
+            QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def toggle_panel(self, pane):
+        if pane.isWindow():
+            pane.setWindowState(Qt.WindowNoState)
+            self.sidebar.insertWidget(self.panels.index(pane), pane)
+            pane.show()
+            if self.sidebar.isHidden():
+                self.sidebar.show()
+                self.horizontal.setSizes(self.column_sizes)
+            if self.sidebar.count() == 2:
+                self.sidebar.setSizes(self.panel_sizes)
+        else:
+            if self.sidebar.count() == 2:
+                self.panel_sizes = self.sidebar.sizes()
+            else:
+                self.column_sizes = self.horizontal.sizes()
+            main = self.frameGeometry()
+            bounds = pane.screen().availableGeometry()
+            width = max(480, pane.width())
+            height = max(400, self.panel_sizes[self.panels.index(pane)])
+            pane.setParent(None, Qt.Window | Qt.FramelessWindowHint)
+            pane.setWindowIcon(self.windowIcon())
+            if not self.sidebar.count():
+                self.sidebar.hide()
+            pane.resize(min(width, bounds.width() - 16), min(height, bounds.height() - 48))
+            gap = 12
+            right_limit = bounds.right() + 1 - pane.width()
+            bottom_limit = bounds.bottom() + 1 - pane.height()
+            x = min(main.right() + 1 + gap, right_limit)
+            y = max(bounds.top(), min(main.top(), bottom_limit))
+            other = self.classifier if pane is self.picker else self.picker
+            if other.isWindow() and not other.isMinimized():
+                frame = other.frameGeometry()
+                if frame.intersects(pane.rect().translated(x, y)):
+                    below = frame.bottom() + 1 + gap
+                    above = frame.top() - gap - pane.height()
+                    if below <= bottom_limit:
+                        y = below
+                    elif above >= bounds.top():
+                        y = above
+                    elif frame.right() + 1 + gap <= right_limit:
+                        x = frame.right() + 1 + gap
+                    elif frame.left() - gap - pane.width() >= bounds.left():
+                        x = frame.left() - gap - pane.width()
+                    else:
+                        # Keep both title bars reachable on small screens.
+                        y = bottom_limit if frame.top() < bounds.center().y() else bounds.top()
+            pane.move(max(bounds.left(), x), max(bounds.top(), y))
+            pane.show()
+        pane.update_window_button()
+
+    def create_menus(self):
+        self.file_menu = self.menuBar().addMenu("")
+        self.theme_menu = self.menuBar().addMenu("")
+        self.theme_groups = {}
+        self.preview_menu = None
+        self.preview_active = False
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.timeout.connect(self.preview_theme)
+        for field in ("theme", "light_theme", "dark_theme"):
+            if field == "light_theme":
+                self.theme_menu.addSeparator()
+            menu = self.theme_menu if field == "theme" else self.theme_menu.addMenu("")
+            menu.installEventFilter(self)
+            if menu != self.theme_menu:
+                menu.menuAction().hovered.connect(self.cancel_theme_preview)
+            group = QActionGroup(menu)
+            self.theme_groups[field] = group
+            for theme in THEMES:
+                icon = field.split("_")[0] if field != "theme" and theme == "system" else theme
+                action = menu.addAction(theme_icon(icon), "")
+                action.setData(theme)
+                action.setCheckable(True)
+                group.addAction(action)
+                action.setChecked(theme == getattr(self.settings, field))
+            group.hovered.connect(lambda action, key=field: self.queue_theme_preview(key, action))
+            group.triggered.connect(lambda action, key=field: self.change_theme(key, action))
+        self.help_menu = self.menuBar().addMenu("")
+        self.actions_by_key = {}
+        for menu, key, callback, shortcut in (
+            (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
+            (self.file_menu, "common.reload_images", self.reload, "F5"),
+            (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
+            (self.help_menu, "menu.licenses", self.licenses, ""),
+            (self.help_menu, "menu.about", self.about, ""),
+        ):
+            action = menu.addAction("")
+            action.triggered.connect(lambda checked=False, fn=callback: fn())
+            if shortcut:
+                action.setShortcut(shortcut)
+            self.actions_by_key[key] = action
+
+    def eventFilter(self, obj, event):
+        if obj is self.preview_menu and event.type() in (QEvent.Leave, QEvent.Hide):
+            self.cancel_theme_preview()
+        return super().eventFilter(obj, event)
+
+    def queue_theme_preview(self, field, action):
+        self.preview_menu = self.theme_groups[field].parent()
+        self.preview_field = field
+        self.preview_action = action
+        self.preview_timer.start(100)
+
+    def preview_theme(self):
+        menu = self.preview_menu
+        if not menu or not menu.isVisible() or menu.activeAction() != self.preview_action:
+            self.cancel_theme_preview()
+            return
+        self.preview_active = True
+        theme = self.preview_action.data()
+        if theme == "system" and self.preview_field != "theme":
+            theme = "dark" if self.preview_field == "dark_theme" else "light"
+        self.apply_current_theme(override=theme)
+
+    def cancel_theme_preview(self):
+        self.preview_timer.stop()
+        self.preview_menu = None
+        if self.preview_active:
+            self.preview_active = False
+            self.apply_current_theme()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        apply_window_frame(self, self._frame_theme)
+
+    def apply_current_theme(self, scheme=None, *, override=None):
+        app = QApplication.instance()
+        theme = override or self.settings.theme
+        if theme == "system":
+            if scheme is None:
+                scheme = app.styleHints().colorScheme()
+            dark = scheme == Qt.ColorScheme.Dark
+            theme = self.settings.dark_theme if dark else self.settings.light_theme
+            if theme == "system":
+                theme = "dark" if dark else "light"
+        self._frame_theme = theme
+        apply_theme(app, theme)
+        if self.isVisible():
+            apply_window_frame(self, theme)
+
+    def change_theme(self, field, action):
+        self.cancel_theme_preview()
+        setattr(self.settings, field, action.data())
+        self.apply_current_theme()
+        save_settings(self.settings)
+        self.refresh_theme_labels()
+
+    def refresh_theme_labels(self):
+        for field, group in self.theme_groups.items():
+            for action in group.actions():
+                key = action.data()
+                if field != "theme" and key == "system":
+                    key = "default"
+                action.setText(t("theme." + key))
+            if field != "theme":
+                group.parent().setTitle(f"{t('menu.' + field)}  ·  {group.checkedAction().text()}")
+
+    def change_language(self, index):
+        self.settings.lang = set_language(self.lang.itemData(index))
+        save_settings(self.settings)
+        self.refresh_language()
+
+    def refresh_language(self):
+        self.setWindowTitle(t("app.title"))
+        self.file_menu.setTitle(t("menu.file"))
+        self.theme_menu.setTitle(t("menu.theme"))
+        self.refresh_theme_labels()
+        self.help_menu.setTitle(t("menu.help"))
+        for key, action in self.actions_by_key.items():
+            action.setText(t(key))
+        self.reload_btn.setText(t("common.reload"))
+        self.refresh_level()
+        self.update_info()
+        for pane in (self.viewer, self.picker, self.classifier, self.tutorial):
+            pane.refresh_language()
+        for pane in self.panels:
+            pane.update_window_button()
+
+    def refresh_level(self):
+        library = self.viewer.collection
+        book = library.state.get("hunt", {}) if library else {}
+        self.room_btn.setText(f"Lv.{level(book)}  {t('hunt.room')}")
+        self.room_btn.setToolTip(t("hunt.hint"))
+
+    def show_room(self):
+        room = TrophyRoom(self)
+        room.exec()
+        room.deleteLater()
+
+    def update_info(self):
+        summary = t("top.summary", img_dir=self.settings.img_dir,
+                    cache_dir=self.settings.cache_path(), db_name=Path(self.settings.db_path()).name)
+        self.info.setText(summary)
+        self.info.setToolTip(summary)
+
+    def edit_settings(self):
+        owner = self.tutorial if self.tutorial.isVisible() else self
+        dialog = SettingsDialog(owner, self.settings, self)
+        if dialog.exec() == QDialog.Accepted:
+            updated = dialog.values()
+            if updated != self.settings:
+                self.settings = updated
+                self.classifier.result_key = None
+                save_settings(updated)
+                self.reload()
+            self.tutorial.settings_saved()
+        dialog.deleteLater()
+
+    def reload(self):
+        self.update_info()
+        self.classifier.settings = self.picker.settings = self.settings
+        self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
+        self.refresh_level()
+        self.picker.reset_searches()
+        self.picker.grid.images.icons.clear()
+        self.classifier.refresh_categories()
+        self.reload_tags()
+
+    def reload_tags(self):
+        self.tag_generation += 1
+        generation = self.tag_generation
+        self.viewer.set_tag_index({})
+        db = Path(self.settings.db_path())
+
+        def loaded(index):
+            if generation == self.tag_generation:
+                self.viewer.set_tag_index(index)
+
+        def failed(exc):
+            if generation == self.tag_generation:
+                self.classifier.log.appendPlainText(str(exc))
+                self.classifier.status.setText(t("classifier.db_unreadable"))
+
+        if db.is_file():
+            self.tasks.run(lambda: load_image_tags(db), loaded, failed)
+
+    def about(self):
+        version = t("about.version_commit", version=APP_VERSION, commit=_get_commit_id())
+        QMessageBox.about(self, t("about.title"), "Crustel\n" + version + "\n" + t("about.license_label"))
+
+    def licenses(self):
+        try:
+            if getattr(sys, "frozen", False):
+                catalog = json.loads(_resource_path("licenses.json").read_text("utf8"))
+            else:
+                from crustel.core.license_catalog import collect_licenses
+                catalog = collect_licenses()
+        except Exception as exc:
+            QMessageBox.warning(self, t("common.error"), str(exc))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(t("menu.licenses"))
+        dialog.resize(800, 580)
+        layout = QVBoxLayout(dialog)
+        choices = ThemedComboBox()
+        body = QPlainTextEdit()
+        body.setReadOnly(True)
+        choices.currentTextChanged.connect(lambda name: body.setPlainText(catalog.get(name, "")))
+        choices.addItems(list(catalog))
+        layout.addWidget(choices)
+        layout.addWidget(body)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.BackButton:
+            self.viewer.navigate_back()
+        elif event.button() == Qt.ForwardButton:
+            self.viewer.navigate_forward()
+        else:
+            super().mousePressEvent(event)
+
+    def closeEvent(self, event):
+        for pane in self.panels:
+            if pane.isWindow():
+                self.toggle_panel(pane)
+        self.tasks.stop()
+        stop_child_processes()
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Crustel")
+    app.setStyle("Fusion")
+    if sys.argv[1:] == ["--check-qt"]:
+        import PySide6
+        import shiboken6
+        from PySide6.QtCore import qVersion
+        from crustel.analysis.worker import _restore_redirected_stdio
+        _restore_redirected_stdio()
+        if sys.stdout:
+            print(json.dumps({"PySide6": PySide6.__file__, "shiboken6": shiboken6.__file__,
+                              "Qt": qVersion(), "platform": app.platformName()}))
+        return 0
+    window = SingleWindowLauncher()
+    app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)
+    window.show()
+    return app.exec()

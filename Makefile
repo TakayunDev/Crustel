@@ -12,7 +12,7 @@ ISCC ?= $(LOCALAPPDATA)\Programs\Inno Setup 7\ISCC.exe
 APP_NAME := Crustel
 DIST_DIR := dist
 BUILD_DIR := build
-SPEC_FILE := $(APP_NAME).spec
+SPEC_FILE := packaging/$(APP_NAME).spec
 
 .PHONY: all build clean check-deps setup.iss installer setup app_version.json
 
@@ -29,7 +29,7 @@ build-gpu: setup-gpu
 
 installer-gpu: build-gpu
 	".venv-gpu/Scripts/python.exe" scripts/make_setup.py --dist-dir dist-gpu
-	"$(ISCC)" -Q -DGPU setup.iss
+	"$(ISCC)" -Q -DGPU build/setup.iss
 
 setup:
 	uv sync --locked
@@ -44,11 +44,11 @@ check-deps:
 build: check-deps
 	"$(PYTHON)" -c "import sys; from PyInstaller.__main__ import run; sys.argv = ['pyinstaller', '--noconfirm', '--clean', '$(SPEC_FILE)']; run()"
 
-setup.iss: setup.iss.in scripts/make_version.py scripts/make_setup.py
+setup.iss: packaging/setup.iss.in scripts/make_version.py scripts/make_setup.py
 	"$(PYTHON)" scripts/make_setup.py --dist-dir "$(DIST_DIR)"
 
 installer: setup.iss
-	"$(ISCC)" -Q "$<"
+	"$(ISCC)" -Q build/setup.iss
 
 clean:
 	if exist "$(BUILD_DIR)" rmdir /s /q "$(BUILD_DIR)"

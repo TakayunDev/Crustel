@@ -30,10 +30,12 @@ def _get_windows_cache_dir() -> Path:
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-SETTINGS_FILE = BASE_DIR / "crustel_launcher_settings.json"
+FROZEN = getattr(sys, "frozen", False)
+CONFIG_DIR = BASE_DIR if FROZEN else BASE_DIR / "config"
+SETTINGS_FILE = CONFIG_DIR / "crustel_launcher_settings.json"
 # Databases written before model selection always used this repository.
 LEGACY_TAG_MODEL = "SmilingWolf/wd-vit-tagger-v3"
-MODEL_CONFIG_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else BASE_DIR
+MODEL_CONFIG_DIR = Path(sys.executable).parent if FROZEN else CONFIG_DIR
 
 
 def load_tag_models(path: Path) -> tuple[str, ...]:
@@ -166,8 +168,13 @@ class LauncherSettings:
         """Return the fixed folder used for copied similarity results."""
         return str(self.cache_path() / DEFAULT_PICK_OUT_DIR.name)
 
-def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
-    """Describe the purpose of this function."""
+def load_settings(settings_file: Path | None = None) -> LauncherSettings:
+    """Prefer the new settings path and keep older source installations usable."""
+    if settings_file is None:
+        settings_file = SETTINGS_FILE
+        legacy = BASE_DIR / settings_file.name
+        if not FROZEN and not settings_file.exists() and legacy.is_file():
+            settings_file = legacy
     d = LauncherSettings.defaults()
     if not settings_file.exists():
         return d
@@ -209,10 +216,13 @@ def load_settings(settings_file: Path = SETTINGS_FILE) -> LauncherSettings:
 
 
 def save_settings(
-    settings: LauncherSettings, settings_file: Path = SETTINGS_FILE
+    settings: LauncherSettings, settings_file: Path | None = None
 ) -> None:
-    """Describe the purpose of this function."""
+    """Save to the current location, including settings loaded from the old path."""
+    if settings_file is None:
+        settings_file = SETTINGS_FILE
     try:
+        settings_file.parent.mkdir(parents=True, exist_ok=True)
         settings_file.write_text(
             json.dumps(settings.to_dict(), ensure_ascii=False, indent=2),
             encoding="utf-8",

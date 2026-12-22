@@ -49,7 +49,7 @@ def collect_licenses(sources=None):
 
     if sources is None:
         # Source launches have no PyInstaller analysis. Show direct dependencies.
-        packages = _direct_dependencies((Path(__file__).resolve().parents[2] / "requirements-build.txt"))
+        packages = _direct_dependencies((Path(__file__).resolve().parents[2] / "packaging" / "requirements-build.txt"))
     else:
         packages = metadata.distributions()
 

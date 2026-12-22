@@ -67,12 +67,14 @@ python crustel_launcher_gui.py
 
 プロジェクトのフォルダー構成を保ったまま、ルートフォルダーから起動してください。初回起動後、設定で画像フォルダーと特徴量DBの保存先を指定します。
 
+ソース版の個人設定は `config/crustel_launcher_settings.json` に保存され、Git の管理対象外です。旧版の設定がルートに残っている場合は、新しい設定ファイルがなければ旧版を読み込み、次回の保存時に新しい場所へ書き込みます。
+
 ## exeのビルド
 
 ビルド用パッケージをインストールし、同じPython環境にPyTorchを追加してから、プロジェクトのルートフォルダーで`make`を実行してください。PyTorchは[公式のインストーラー選択ページ](https://pytorch.org/get-started/locally/)でWindowsとCPUまたはCUDAを選び、表示されたコマンドを使います。ビルドした配布物には、その環境のPyTorchと推論用ライブラリが含まれます。
 
 ```powershell
-python -m pip install -r requirements-build.txt
+python -m pip install -r packaging/requirements-build.txt
 # PyTorch公式ページで選んだコマンドを実行
 make
 ```
@@ -90,16 +92,17 @@ GitHub Actions の配布用 ZIP には `licenses/sources` に Qt と Qt for Pyth
 ```text
 Crustel/
 ├── crustel_launcher_gui.py  # GUIの起動
-├── crustel_worker.py        # バックグラウンド処理の起動
 ├── crustel/
-│   ├── ui/                  # ビューアー、分類・検索画面、テーマ、Qt共通部品
+│   ├── ui/                  # メイン画面、ビューアー、テーマ、Qt共通部品
+│   ├── analysis/            # 画像分類、類似画像検索、ワーカー
 │   ├── core/                # 設定、翻訳、画像情報、外部処理の実行
 │   └── collection/          # コレクションの保存と発見の判定
 ├── image_actions/           # 画像に対する追加操作
+├── config/                  # 設定とタグ推定モデルの一覧
+├── packaging/               # PyInstaller、Inno Setup、ビルド用依存関係
+├── build/                   # バージョン情報とインストーラー定義（自動生成）
 ├── scripts/                 # ビルドと配布用のスクリプト
 ├── tests/                   # 自動テスト
-├── cluster_2tier.py         # タグ推定と2階層分類
-├── find_similar_images.py   # 類似画像検索
 ├── assets/                  # アイコン
 ├── locales/                 # 7言語の表示文
 ├── README.md
@@ -119,10 +122,10 @@ GUIから使うほか、`cluster_2tier.py`と`find_similar_images.py`はPowerShe
 
 「設定」→「タグ付けモデル」でモデルを選び、保存後に「分類を実行」を押します。GUIはモデルごとに別のDBを使います。CLIでは `--tag-model SmilingWolf/wd-swinv2-tagger-v3` のように指定し、モデルごとに別の `--db` を使ってください。
 
-選択肢は [tag_models.json](tag_models.json)（配布版は Crustel.exe と同じ場所）で管理します。timm で読み込める WD 互換モデルで、出力順に対応する `selected_tags.csv` を含む Hugging Face リポジトリの ID を配列に追加し、再起動してください。先頭が初期値です。保存済みの選択が一覧にある場合はそちらを優先します。
+選択肢は [tag_models.json](config/tag_models.json)（配布版は Crustel.exe と同じ場所）で管理します。timm で読み込める WD 互換モデルで、出力順に対応する `selected_tags.csv` を含む Hugging Face リポジトリの ID を配列に追加し、再起動してください。先頭が初期値です。保存済みの選択が一覧にある場合はそちらを優先します。
 
 ```powershell
-python cluster_2tier.py --input "D:\Pictures\Images" --db "D:\Pictures\Images\Cache\image_features.npz"
+python -m crustel.analysis.cluster_2tier --input "D:\Pictures\Images" --db "D:\Pictures\Images\Cache\image_features.npz"
 ```
 
 ### 類似ピックアップ（`find_similar_images.py`）
@@ -130,11 +133,11 @@ python cluster_2tier.py --input "D:\Pictures\Images" --db "D:\Pictures\Images\Ca
 `find_similar_images.py`は指定した画像に似た画像を検索します。先に`cluster_2tier.py`を実行してタグ特徴量DBを作成してください。見た目の特徴量は初回に計算して`--vis-db`の場所へ保存します。
 
 ```powershell
-python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\Images\Cache\image_features.npz" --vis-db "D:\Pictures\Images\Cache\visual_features.npz" --top 20
+python -m crustel.analysis.find_similar_images "D:\Pictures\Images\sample.png" --db "D:\Pictures\Images\Cache\image_features.npz" --vis-db "D:\Pictures\Images\Cache\visual_features.npz" --top 20
 ```
 
 ## ライセンス
 
 Crustel は [Apache License 2.0](LICENSE) で公開しています。
 
-「ヘルプ → ライセンス一覧」で同梱ライブラリのライセンスを確認できます。exe 版はビルドのたびに、PyInstaller が収集したファイルとインストール済みパッケージの記録を照合して一覧を生成します。ライブラリを追加・削除したら `make build` で再ビルドしてください。Python 版では `requirements-build.txt` に記載されたインストール済みパッケージを表示します。
+「ヘルプ → ライセンス一覧」で同梱ライブラリのライセンスを確認できます。exe 版はビルドのたびに、PyInstaller が収集したファイルとインストール済みパッケージの記録を照合して一覧を生成します。ライブラリを追加・削除したら `make build` で再ビルドしてください。Python 版では `packaging/requirements-build.txt` に記載されたインストール済みパッケージを表示します。

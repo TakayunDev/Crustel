@@ -82,8 +82,8 @@ def _get_worker_command(worker_module: str, *args: str) -> list[str]:
     """Build a command for the bundled executable or source-tree worker."""
     if getattr(sys, "frozen", False):
         return [sys.executable, "--worker", worker_module, *args]
-    worker_script = Path(__file__).resolve().parents[2] / "crustel_worker.py"
-    return [sys.executable, str(worker_script), worker_module, *args]
+    launcher = Path(__file__).resolve().parents[2] / "crustel_launcher_gui.py"
+    return [sys.executable, str(launcher), "--worker", worker_module, *args]
 
 
 def scan_images_and_groups(

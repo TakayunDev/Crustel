@@ -67,12 +67,14 @@ When running from source, PyTorch is required for similar search and categorizat
 
 Keep the project files and folders in their original layout. On first launch, set the image folder and feature database location in Settings.
 
+Source runs save personal settings in `config/crustel_launcher_settings.json`, which Git ignores. If this file is missing, Crustel reads the old settings file from the project root and writes to the new location the next time you save.
+
 ## Build the executable
 
 Install the build dependencies and PyTorch into the same Python environment, then run `make` from the project root. Choose Windows and CPU or CUDA on the [official PyTorch installer selector](https://pytorch.org/get-started/locally/) and use its command. The build bundles the installed PyTorch and inference libraries.
 
 ```powershell
-python -m pip install -r requirements-build.txt
+python -m pip install -r packaging/requirements-build.txt
 # Run the command from the official PyTorch selector
 make
 ```
@@ -90,16 +92,17 @@ GitHub Actions includes upstream Qt and Qt for Python archives in `licenses/sour
 ```text
 Crustel/
 ├── crustel_launcher_gui.py  # Start the GUI
-├── ui_panes.py              # Viewer and image details
-├── image_grid.py            # Thumbnails and single-image view
-├── analysis_panes.py        # Similar search and classification
-├── qt_support.py            # Shared Qt controls and background tasks
-├── app_logic.py             # Image processing and subprocesses
-├── config_manager.py        # Settings and paths
-├── i18n_manager.py          # Language switching
-├── theme_manager.py         # Windows theme support
-├── cluster_2tier.py         # Tag prediction and two-level categorization
-├── find_similar_images.py   # Similar image search
+├── crustel/
+│   ├── ui/                  # Main window, viewer, themes and Qt controls
+│   ├── analysis/            # Classification, similarity search and worker
+│   ├── core/                # Settings, translations, image metadata and subprocesses
+│   └── collection/          # Collections and discoveries
+├── image_actions/           # Image actions
+├── config/                  # User settings and tag models
+├── packaging/               # PyInstaller, Inno Setup and build dependencies
+├── build/                   # Generated version and installer files
+├── scripts/                 # Build and distribution scripts
+├── tests/                   # Automated tests
 ├── assets/                  # App icons
 ├── locales/                 # UI text in seven languages
 ├── README.md
@@ -115,10 +118,10 @@ The GUI runs these scripts for its categorization and search features. You can a
 
 Choose a tagging model in Settings, save, then run classification. The GUI keeps a separate database for each model. For CLI use, pass an option such as `--tag-model SmilingWolf/wd-swinv2-tagger-v3` and a distinct `--db` path per model.
 
-Edit [tag_models.json](tag_models.json) beside Crustel.exe in the Windows bundle, then restart. Add Hugging Face repository IDs for WD-compatible timm models with a `selected_tags.csv` matching the model output order. The first entry is the default. A saved selection takes precedence while it remains in the list.
+Edit [tag_models.json](config/tag_models.json) beside Crustel.exe in the Windows bundle, then restart. Add Hugging Face repository IDs for WD-compatible timm models with a `selected_tags.csv` matching the model output order. The first entry is the default. A saved selection takes precedence while it remains in the list.
 
 ```powershell
-python cluster_2tier.py --input "D:\Pictures\Images" --db "D:\Pictures\Images\Cache\image_features.npz"
+python -m crustel.analysis.cluster_2tier --input "D:\Pictures\Images" --db "D:\Pictures\Images\Cache\image_features.npz"
 ```
 
 ### Similar pickup (`find_similar_images.py`)
@@ -126,11 +129,11 @@ python cluster_2tier.py --input "D:\Pictures\Images" --db "D:\Pictures\Images\Ca
 `find_similar_images.py` searches for images similar to the specified image. Run `cluster_2tier.py` first to create the tag feature database. Visual features are calculated on first use and saved to the path given by `--vis-db`.
 
 ```powershell
-python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\Images\Cache\image_features.npz" --vis-db "D:\Pictures\Images\Cache\visual_features.npz" --top 20
+python -m crustel.analysis.find_similar_images "D:\Pictures\Images\sample.png" --db "D:\Pictures\Images\Cache\image_features.npz" --vis-db "D:\Pictures\Images\Cache\visual_features.npz" --top 20
 ```
 
 ## License
 
 Crustel is licensed under the [Apache License 2.0](LICENSE).
 
-Open **Help → Licenses** to view bundled licenses. Each build matches the files collected by PyInstaller to installed package records. Run `make build` after adding or removing libraries to refresh the list. When running from source, Crustel lists installed packages declared in `requirements-build.txt`.
+Open **Help → Licenses** to view bundled licenses. Each build matches the files collected by PyInstaller to installed package records. Run `make build` after adding or removing libraries to refresh the list. When running from source, Crustel lists installed packages declared in `packaging/requirements-build.txt`.

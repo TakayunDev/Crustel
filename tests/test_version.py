@@ -15,7 +15,7 @@ class VersionTests(TestCase):
     def test_release(self):
         with TemporaryDirectory() as root, patch.object(make_version, "ROOT", Path(root)):
             make_version.generate_version()
-            data = json.loads((Path(root) / "app_version.json").read_text("utf-8"))
+            data = json.loads((Path(root) / "build" / "app_version.json").read_text("utf-8"))
             self.assertEqual(data, {"version": "v1.2.3"})
 
     @patch.dict("os.environ", GITHUB_REF_TYPE="tag", GITHUB_REF_NAME="v1.2")
