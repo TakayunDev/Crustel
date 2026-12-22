@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
+from crustel.core.config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 _PROCESS_GROUP_FLAGS = (
@@ -82,8 +82,8 @@ def _get_worker_command(worker_module: str, *args: str) -> list[str]:
     """Build a command for the bundled executable or source-tree worker."""
     if getattr(sys, "frozen", False):
         return [sys.executable, "--worker", worker_module, *args]
-    worker_script = Path(__file__).resolve().with_name("crustel_worker.py")
-    return [sys.executable, str(worker_script), worker_module, *args]
+    launcher = Path(__file__).resolve().parents[2] / "crustel_launcher_gui.py"
+    return [sys.executable, str(launcher), "--worker", worker_module, *args]
 
 
 def scan_images_and_groups(
@@ -284,6 +284,23 @@ def run_similar_search_process(
     return parsed, returncode, "\n".join(stderr_lines)
 
 
+def redownload_tag_model(repo_id: str, cache_dir: Path) -> None:
+    """Refresh the files used by timm and the WD tag reader."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import RemoteEntryNotFoundError
+
+    def download(filename):
+        hf_hub_download(repo_id=repo_id, filename=filename,
+                        cache_dir=cache_dir, force_download=True)
+
+    download("config.json")
+    download("selected_tags.csv")
+    try:
+        download("model.safetensors")
+    except RemoteEntryNotFoundError:
+        download("pytorch_model.bin")
+
+
 def run_classify_process(
     img_dir: Path,
     db_path: str,
@@ -291,6 +308,7 @@ def run_classify_process(
     on_line: Callable[[str, int], None],
     tag_model: str = DEFAULT_TAG_MODEL,
     *,
+    no_cache: bool = False,
     cancel_event: threading.Event | None = None,
 ) -> tuple[int, str, str] | None:
     """Return None when this classification was cancelled."""
@@ -307,6 +325,8 @@ def run_classify_process(
     )
     if dry_run:
         cmd.append("--dry-run")
+    if no_cache:
+        cmd.append("--no-cache")
 
     proc = subprocess.Popen(
         cmd,

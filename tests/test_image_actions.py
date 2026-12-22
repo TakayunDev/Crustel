@@ -11,7 +11,7 @@ from PIL import Image, PngImagePlugin
 
 import image_actions
 from image_actions.vrchat import WORLD_ID
-from i18n_manager import t
+from crustel.core.i18n_manager import t
 
 
 WORLD = "wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd"

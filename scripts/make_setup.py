@@ -19,9 +19,9 @@ def main():
 
     version = generate_version().removeprefix("v")
 
-    template = (ROOT / "setup.iss.in").read_text(encoding="utf-8")
+    template = (ROOT / "packaging" / "setup.iss.in").read_text(encoding="utf-8")
     script = template.replace("<version>", version).replace("<dist_dir>", str(args.dist_dir.resolve()))
-    (ROOT / "setup.iss").write_text(script, encoding="utf-8-sig")
+    (ROOT / "build" / "setup.iss").write_text(script, encoding="utf-8-sig")
 
 
 if __name__ == "__main__":

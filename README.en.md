@@ -3,134 +3,73 @@
 
 # Crustel
 
-[日本語](README.md) | [English](README.en.md)
+[日本語](README.md) · [English](README.en.md)
 
-Crustel is a Windows app for browsing images, finding similar images, and automatically categorizing them.
+Crustel is a Windows app for organizing screenshots and photos. Start with a favorite image to find similar shots, or browse by event or outfit.
 
-**[Download for Windows x64 from GitHub Releases](https://github.com/TakayunDev/Crustel/releases)**
+**[Download for Windows](https://github.com/TakayunDev/Crustel/releases)**
 
-Under Assets, download `Crustel-v…-windows-x64-cpu.zip`. Extract the whole archive and run `Crustel/Crustel.exe`. Keep the `_internal` folder beside the executable. Python is included.
+## Get started
 
-The first-launch tutorial opens in a separate window. It walks you through selecting your game's screenshot folder, analyzing images, finding similar images, filtering by tag, inspecting metadata and opening VRChat world pages. Reopen it with **Help → Tutorial** or **F1**. To replace a diagram, put a screenshot named `folder.png`, `analysis.png`, `similar.png`, `tags.png`, `metadata.png` or `world.png` in `assets/tutorial/` or a language subfolder such as `assets/tutorial/en/`.
+Crustel runs on 64-bit Windows. If you’re unsure which download to choose, start with the **CPU version**.
 
-## Features
+1. Under **Assets** on the download page, choose the file ending in `-windows-x64-cpu.zip`.
+2. Right-click the ZIP file and choose **Extract All**.
+3. Open the extracted folder and double-click **Crustel.exe**. If you move the app later, move the entire folder with it.
 
-- Browse images as tiles or one at a time
-- Find similar images from a reference image
-- Categorize images automatically and view the results as a tree
-- Japanese, English, Simplified and Traditional Chinese, Korean, German, and French interface
-- Windows light and dark theme support
+<details>
+<summary>Use an NVIDIA graphics card to analyze images</summary>
 
-Categorization uses the selected WD tagging model to predict tags and scores, then applies built-in rules. The first level separates characters from scenery or other images. The second level prioritizes seasonal events such as Christmas, Halloween, New Year, summer, and cherry blossoms. If no event rule matches, it sorts by outfit, such as kimono, maid, swimsuit, or school uniform. Similar search combines the tag features with visual features, which it calculates and caches on the first search.
+The GPU version requires an NVIDIA driver compatible with CUDA 13.2.
 
-## Requirements
+Under **Assets**, download `CrustelSetup-…-gpu.exe` and all matching `-gpu-*.bin` files for the same version. Save them in one folder and run the installer.
 
-- 64-bit Windows
-- The packaged app includes Python and the inference libraries. On first use, Crustel downloads the model and tag list to the `models` subfolder of the configured cache folder.
-- Running from source requires 64-bit Python 3.11 or later and PySide6 Essentials.
+</details>
 
-## Install and run
+## Open your images
 
-### Set up with uv (Windows x64, CPU)
+In the first-launch tutorial, click **Set screenshot folder**, choose the folder containing your images and save. Crustel includes images in subfolders.
 
-Install [uv](https://docs.astral.sh/uv/) and run these commands from the project root. The sync step includes Python 3.15 and the build dependencies. You can also run `make setup` to sync.
+To change folders later, open **File → Settings**. Press **F1** to reopen the tutorial.
 
-```powershell
-uv sync --locked
-uv run --locked python crustel_launcher_gui.py
-```
+If you just want to browse, you can skip classification for now.
 
-### NVIDIA GPU build (CUDA 13.2)
+## Find similar images
 
-Download `CrustelSetup-<version>-gpu.exe` and all matching `-gpu-*.bin` files to the same folder and run the EXE. Use an NVIDIA driver compatible with CUDA 13.2.
+1. Click **Run Classifier**. Connect to the internet for the first run so Crustel can download what it needs.
+2. Once classification finishes, right-click an image and choose **Find Similar Images**.
+3. Double-click a match to see it at a larger size.
 
-The GPU environment is separate from the CPU environment.
+The first search may take a while as Crustel checks the colors and shapes in your images.
 
-```powershell
-make setup-gpu
-.\.venv-gpu\Scripts\python.exe crustel_launcher_gui.py
-```
+## Narrow your search and view details
 
-Run `make build-gpu` to build into `dist-gpu/Crustel`, or `make installer-gpu` to build the application and create the multi-part installer.
+- **Filter by tag** — Click a tag above the image. Hold Ctrl and click another tag to find images that match both.
+- **Check when a photo was taken** — Select an image and click **Metadata** to see the date and camera name if recorded.
+- **Visit a VRChat world page** — Right-click a screenshot and choose **Open VRChat world page**. This option appears when the screenshot contains world information.
+- **Find images from the same world** — Right-click an image with VRChat world information and choose **Show Images from the Same World**. Results include images in other subfolders.
 
-### Set up with pip
+## Common controls
 
-Run these commands from the project folder, using the same Python installation for package installation and app startup:
+| Action | Control |
+| --- | --- |
+| Open a folder or image | Double-click or press Space twice on the selected item |
+| Click the selected item | Space |
+| Go back or up one level | Backspace |
+| Resize thumbnails | Click − or + beside the percentage, use Ctrl + mouse wheel, or press Ctrl + `+` / `-` |
+| View the previous or next image in single-image view | ← / → |
+| Return to the grid from single-image view | Esc |
 
-```powershell
-python -m pip install --upgrade "PySide6-Essentials>=6.8,<7" Pillow numpy pandas timm torchvision huggingface_hub tqdm
-# Choose Windows and CPU or CUDA on the official PyTorch selector and run its command
-python crustel_launcher_gui.py
-```
+## Restore the default layout
 
-When running from source, PyTorch is required for similar search and categorization. Choose Windows and CPU or CUDA on the [official PyTorch installer selector](https://pytorch.org/get-started/locally/).
+Crustel remembers window positions, sizes and panel proportions when you exit. Search and classification panels that you detached reopen in separate windows.
 
-Keep the project files and folders in their original layout. On first launch, set the image folder and feature database location in Settings.
+Crustel also remembers thumbnail sizes separately for the viewer and similar image results.
 
-## Build the executable
+Choose **File → Reset Layout** to dock all panels and restore the default layout and thumbnail sizes. Your image folder and theme stay the same.
 
-Install the build dependencies and PyTorch into the same Python environment, then run `make` from the project root. Choose Windows and CPU or CUDA on the [official PyTorch installer selector](https://pytorch.org/get-started/locally/) and use its command. The build bundles the installed PyTorch and inference libraries.
+## Related links
 
-```powershell
-python -m pip install -r requirements-build.txt
-# Run the command from the official PyTorch selector
-make
-```
+[Development guide](docs/development.en.md) · [Apache License 2.0](LICENSE)
 
-With Inno Setup 7 installed, run `make installer` to regenerate `Output/CrustelSetup-<version>.exe` from the existing `dist/Crustel` folder. Run `make build` first if the app has changed. For a custom compiler location, use `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"`.
-
-### Replacing and distributing Qt libraries
-
-The Windows folder build uses Qt, PySide6 and Shiboken6 under LGPLv3. The Python modules, DLLs and plugins remain external to the executable. See the [replacement guide](licenses/Qt-LGPL.txt) and the bundled `licenses/Qt-runtime.json`. Close the app, back up the folder and replace `_internal/PySide6` and `_internal/shiboken6` with compatible builds in the same layout. Crustel does not need recompilation.
-
-GitHub Actions includes upstream Qt and Qt for Python archives in `licenses/sources` in the release ZIP. With unmodified official PySide6 Essentials wheels, run `python scripts/qt_sources.py` after building to prepare those archives locally. For customized libraries, verify that you supply matching sources, modifications and build instructions.
-
-## Project files
-
-```text
-Crustel/
-├── crustel_launcher_gui.py  # Start the GUI
-├── ui_panes.py              # Viewer and image details
-├── image_grid.py            # Thumbnails and single-image view
-├── analysis_panes.py        # Similar search and classification
-├── qt_support.py            # Shared Qt controls and background tasks
-├── app_logic.py             # Image processing and subprocesses
-├── config_manager.py        # Settings and paths
-├── i18n_manager.py          # Language switching
-├── theme_manager.py         # Windows theme support
-├── cluster_2tier.py         # Tag prediction and two-level categorization
-├── find_similar_images.py   # Similar image search
-├── assets/                  # App icons
-├── locales/                 # UI text in seven languages
-├── README.md
-├── README.en.md
-└── LICENSE
-```
-
-The GUI runs these scripts for its categorization and search features. You can also run either script directly from PowerShell. Run the commands from the project folder.
-
-### Categorization (`cluster_2tier.py`)
-
-`cluster_2tier.py` uses the selected WD model to predict tags, applies the built-in category rules, and saves the tag features and category labels to a database. The first run downloads the model and requires an internet connection.
-
-Choose a tagging model in Settings, save, then run classification. The GUI keeps a separate database for each model. For CLI use, pass an option such as `--tag-model SmilingWolf/wd-swinv2-tagger-v3` and a distinct `--db` path per model.
-
-Edit [tag_models.json](tag_models.json) beside Crustel.exe in the Windows bundle, then restart. Add Hugging Face repository IDs for WD-compatible timm models with a `selected_tags.csv` matching the model output order. The first entry is the default. A saved selection takes precedence while it remains in the list.
-
-```powershell
-python cluster_2tier.py --input "D:\Pictures\Images" --db "D:\Pictures\Images\Cache\image_features.npz"
-```
-
-### Similar pickup (`find_similar_images.py`)
-
-`find_similar_images.py` searches for images similar to the specified image. Run `cluster_2tier.py` first to create the tag feature database. Visual features are calculated on first use and saved to the path given by `--vis-db`.
-
-```powershell
-python find_similar_images.py "D:\Pictures\Images\sample.png" --db "D:\Pictures\Images\Cache\image_features.npz" --vis-db "D:\Pictures\Images\Cache\visual_features.npz" --top 20
-```
-
-## License
-
-Crustel is licensed under the [Apache License 2.0](LICENSE).
-
-Open **Help → Licenses** to view bundled licenses. Each build matches the files collected by PyInstaller to installed package records. Run `make build` after adding or removing libraries to refresh the list. When running from source, Crustel lists installed packages declared in `requirements-build.txt`.
+Open **Help → Licenses** to see the licenses for the libraries Crustel uses.

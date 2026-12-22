@@ -9,9 +9,16 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Signal, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
-                               QWidget, QMenu, QStyle)
+                               QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
-from i18n_manager import t
+from crustel.core.i18n_manager import t
+
+
+class ThemedComboBox(QComboBox):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        # Use the view's stylesheet for both the popup text and selection background.
+        self.setItemDelegate(QStyledItemDelegate(self))
 
 
 class Tasks(QObject):
@@ -65,6 +72,40 @@ def button(text, callback, primary=False):
     widget.setProperty("primary", primary)
     widget.clicked.connect(lambda checked=False: callback())
     return widget
+
+
+class ThumbnailZoom(QWidget):
+    def __init__(self, grid):
+        super().__init__()
+        self.less = button("−", lambda: grid.zoom_by(-1))
+        self.more = button("+", lambda: grid.zoom_by(1))
+        self.percent = label("100%", muted=True)
+        self.percent.setStyleSheet("font-size: 11px;")
+        self.percent.setAlignment(Qt.AlignCenter)
+        self.percent.ensurePolished()
+        self.percent.setFixedWidth(self.percent.fontMetrics().horizontalAdvance("888%") + 2)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        for control in (self.less, self.percent, self.more):
+            layout.addWidget(control)
+        for btn in (self.less, self.more):
+            btn.setFixedSize(22, 22)
+            btn.setStyleSheet("padding: 0; border-radius: 4px;")
+            btn.setFocusPolicy(Qt.TabFocus)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        grid.zoomChanged.connect(self.show_zoom)
+        grid.apply_zoom()
+
+    def show_zoom(self, percent, can_shrink, can_grow):
+        self.percent.setText(f"{percent}%")
+        self.less.setEnabled(can_shrink)
+        self.more.setEnabled(can_grow)
+
+    def refresh_language(self):
+        for btn, key in ((self.less, "common.zoom_out"), (self.more, "common.zoom_in")):
+            btn.setToolTip(t(key))
+            btn.setAccessibleName(t(key))
 
 
 class LogButton(QPushButton):

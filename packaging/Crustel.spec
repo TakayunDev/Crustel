@@ -13,7 +13,8 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 from PyInstaller.config import CONF
 
-project_dir = Path(SPECPATH)
+project_dir = Path(SPECPATH).resolve().parent
+sys.path.insert(0, str(project_dir))
 subprocess.run([sys.executable, project_dir / "scripts/make_version.py"], check=True)
 try:
     build_commit = subprocess.check_output(
@@ -29,7 +30,13 @@ build_commit_file = Path(CONF["workpath"]) / 'build_commit.txt'
 build_commit_file.parent.mkdir(parents=True, exist_ok=True)
 build_commit_file.write_text(build_commit, encoding='utf-8')
 
-datas = [('locales', 'locales'), ('assets', 'assets'), ('LICENSE', '.'), ('app_version.json', '.'), (str(build_commit_file), '.')]
+datas = [
+    (str(project_dir / 'locales'), 'locales'),
+    (str(project_dir / 'assets'), 'assets'),
+    (str(project_dir / 'LICENSE'), '.'),
+    (str(project_dir / 'build/app_version.json'), '.'),
+    (str(build_commit_file), '.'),
+]
 binaries = []
 # Recent Windows CUDA wheels install the runtime outside torch/lib.
 site_packages = Path(sys.prefix) / "Lib" / "site-packages"
@@ -38,14 +45,11 @@ if (site_packages / "torch/lib/torch_cuda.dll").is_file():
         binaries.append((str(dll), "."))
 hiddenimports = [
     *collect_submodules('image_actions'),
-    'config_manager',
-    'app_logic',
-    'i18n_manager',
-    'theme_manager',
-    'ui_panes',
-    'crustel_worker',
-    'cluster_2tier',
-    'find_similar_images',
+    'crustel.core.config_manager',
+    'crustel.core.app_logic',
+    'crustel.core.i18n_manager',
+    'crustel.ui.theme_manager',
+    'crustel.ui.ui_panes',
 ]
 for package in (
     'PIL',
@@ -64,8 +68,8 @@ for package in (
 
 
 a = Analysis(
-    ['crustel_launcher_gui.py'],
-    pathex=['.'],
+    [str(project_dir / 'crustel_launcher_gui.py')],
+    pathex=[str(project_dir)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -85,10 +89,9 @@ a.binaries = [
     entry for entry in a.binaries
     if not (Path(entry[0]).parts[0] == "nvidia" and Path(entry[1]) in runtime_dlls)
 ]
-sys.path.insert(0, str(project_dir))
 if any(name.split('.')[0] in {'PySide6', 'shiboken6'} for name, _, _ in a.pure):
     raise RuntimeError("Qt bindings must not be embedded in the PYZ archive")
-from license_catalog import collect_licenses
+from crustel.core.license_catalog import collect_licenses
 
 sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
 catalog = Path(CONF["workpath"]) / "licenses.json"
@@ -123,7 +126,7 @@ coll = COLLECT(
     upx_exclude=[],
     name='Crustel',
 )
-shutil.copyfile(project_dir / "tag_models.json", Path(DISTPATH) / "Crustel" / "tag_models.json")
+shutil.copyfile(project_dir / "config/tag_models.json", Path(DISTPATH) / "Crustel" / "tag_models.json")
 shutil.copytree(project_dir / "licenses", Path(DISTPATH) / "Crustel" / "licenses", dirs_exist_ok=True)
 bundle = Path(DISTPATH) / "Crustel"
 qt_files = sorted(

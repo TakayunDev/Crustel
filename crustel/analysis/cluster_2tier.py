@@ -17,7 +17,7 @@ from timm.data import create_transform, resolve_data_config
 import torch
 from tqdm import tqdm
 
-from config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
+from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
 
 # ==========================================
 # 設定（--input / --output / --db は実行時に必ず指定）
@@ -1141,9 +1141,7 @@ def main(
     print("階層振り分けが完了しました。", flush=True)
 
 
-
-
-if __name__ == "__main__":
+def cli():
     args = parse_args()
     main(
         image_dir=args.image_dir,
@@ -1153,3 +1151,7 @@ if __name__ == "__main__":
         use_cache=not args.no_cache,
         dry_run=args.dry_run,
     )
+
+
+if __name__ == "__main__":
+    cli()

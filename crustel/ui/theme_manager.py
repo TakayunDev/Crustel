@@ -3,6 +3,7 @@
 
 """Qt palette and shared controls, with system and fox color schemes."""
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
@@ -10,15 +11,35 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QP
 
 # Window, surface, text, secondary text, border, accent, hover, link.
 PALETTES = {
-    "dark": ("#151920", "#202632", "#edf2fb", "#a7b4c9", "#384354", "#375ec5", "#303c51", "#91bcff"),
-    "light": ("#f0f3f8", "#ffffff", "#182439", "#53647b", "#ccd5e2", "#245ac8", "#e5edfb", "#245ac8"),
-    "pink": ("#ffe7ef", "#fff9fb", "#491c37", "#86506b", "#edb5cc", "#bc2868", "#ffd1e4", "#ac205a"),
-    "arctic": ("#dff4fb", "#f7fdff", "#0e3449", "#416880", "#a4d7e7", "#006c91", "#c0eafa", "#006088"),
-    "bond": ("#101113", "#202124", "#fff5df", "#cdbfa7", "#574d39", "#88621f", "#403625", "#f6ce83"),
-    "nine": ("#210e15", "#35151d", "#fff2d7", "#e0b3a1", "#794134", "#b72e24", "#60272a", "#ffbe59"),
-    "snow": ("#f3f2fc", "#ffffff", "#292940", "#615e80", "#d4d2ec", "#6656a4", "#e4dffc", "#5a4a9a"),
-    "cosmic": ("#0e1029", "#1d1e42", "#f1efff", "#bcb9e4", "#45467b", "#7550cf", "#35346a", "#78e4f7"),
+    "dark": ("#202632", "#151920", "#edf2fb", "#a7b4c9", "#384354", "#375ec5", "#303c51", "#91bcff"),
+    "light": ("#ffffff", "#f0f3f8", "#182439", "#53647b", "#ccd5e2", "#245ac8", "#e5edfb", "#245ac8"),
+    "pink": ("#f2f5fc", "#fefafc", "#443f40", "#665e60", "#dedce0", "#477e62", "#e8f3ec", "#695451"),
+    "arctic": ("#e3f4ff", "#d9efff", "#0e3449", "#416880", "#91c6e8", "#006c91", "#acdfff", "#006088"),
+    "bond": ("#202124", "#101113", "#fff5df", "#cdbfa7", "#574d39", "#88621f", "#403625", "#f6ce83"),
+    "nine": ("#ffffff", "#fdfbfa", "#302326", "#70595c", "#dfcfcd", "#c21f30", "#ffe4e5", "#ac1426"),
+    "snow": ("#ffffff", "#f3f2fc", "#292940", "#615e80", "#d4d2ec", "#6656a4", "#e4dffc", "#5a4a9a"),
+    "cosmic": ("#1d1e42", "#0e1029", "#f1efff", "#bcb9e4", "#45467b", "#7550cf", "#35346a", "#78e4f7"),
 }
+
+
+def apply_window_frame(widget, theme):
+    """Match the native Windows 11 frame and caption to the menu bar."""
+    if QGuiApplication.platformName() != "windows" or sys.getwindowsversion().build < 22000:
+        return
+    from ctypes import byref, c_uint32, c_void_p, sizeof, windll
+
+    hwnd = c_void_p(int(widget.winId()))
+    # The native widget palette can still hold the OS colors during startup.
+    _, card, fg, *_ = PALETTES.get(theme, PALETTES["light"])
+    for attribute, name in (
+        (34, card),    # DWMWA_BORDER_COLOR
+        (35, card),    # DWMWA_CAPTION_COLOR
+        (36, fg),      # DWMWA_TEXT_COLOR
+    ):
+        color = QColor(name)
+        # Windows COLORREF stores red in the least significant byte.
+        value = c_uint32(color.red() | color.green() << 8 | color.blue() << 16)
+        windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, byref(value), sizeof(value))
 
 
 def apply_window_corners(widget):
@@ -72,6 +93,16 @@ def theme_icon(theme):
 def apply_theme(app, theme="system"):
     system = "dark" if app.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
     bg, card, fg, muted, border, accent, hover, link = PALETTES.get(theme, PALETTES[system])
+    # Keep the controls distinct from the surrounding panel and its content.
+    light = QColor(card).lightness() > 127
+    if theme == "pink":
+        panel, content = "#fff8fb", "#fdf3f7"
+    else:
+        panel = QColor(card).darker(103 if light else 115).name()
+        content = QColor(card).darker(106 if light else 135).name()
+    button_bg = {"pink": "#eee9e6", "arctic": "#c3e6ff"}.get(theme, card)
+    button_disabled = "#f1f1f3" if theme == "pink" else bg
+    tool_bg = button_bg if theme == "pink" else "transparent"
     pal = QPalette()
     for role, color in {
         "Window": bg, "WindowText": fg, "Base": card, "AlternateBase": bg,
@@ -84,23 +115,41 @@ def apply_theme(app, theme="system"):
     for role in (QPalette.ButtonText, QPalette.WindowText, QPalette.Text):
         pal.setColor(QPalette.Disabled, role, QColor(muted))
     app.setPalette(pal)
+    assets = (Path(__file__).resolve().parents[2] / "assets").as_posix()
+    arrow = "dark" if light else "light"
     app.setStyleSheet(f"""
         QWidget {{ font-size: 13px; }}
         QMenuBar, QMenu {{ background: {card}; }}
         QMenuBar::item, QMenu::item {{ padding: 6px 12px; }}
         QMenu::item:selected, QMenuBar::item:selected {{ background: {hover}; }}
-        QGroupBox {{ background: {card}; border: 1px solid {border}; border-radius: 9px;
+        QGroupBox {{ background: {panel}; border: 1px solid {border}; border-radius: 9px;
                      padding: 30px 9px 9px; font-weight: 600; }}
         QGroupBox::title {{ subcontrol-origin: padding; left: 12px; top: 8px; }}
         QLineEdit, QComboBox, QAbstractSpinBox, QPushButton, QTextEdit, QPlainTextEdit {{
             background: {card}; border: 1px solid {border}; border-radius: 5px; padding: 5px 8px;
         }}
+        QPushButton {{ background: {button_bg}; }}
         QPushButton:hover, QComboBox:hover {{ background: {hover}; }}
+        QComboBox:enabled, QAbstractSpinBox:enabled {{ color: {fg}; }}
+        QComboBox, QAbstractSpinBox {{ padding-right: 24px; }}
+        QComboBox::drop-down, QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+            subcontrol-origin: padding; width: 21px; border: none; background: transparent;
+        }}
+        QComboBox::drop-down {{ subcontrol-position: center right; }}
+        QAbstractSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: 4px; }}
+        QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 4px; }}
+        QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {hover}; }}
+        QComboBox::down-arrow, QAbstractSpinBox::down-arrow {{
+            image: url("{assets}/chevron-down-{arrow}.svg"); width: 12px; height: 8px;
+        }}
+        QAbstractSpinBox::up-arrow {{
+            image: url("{assets}/chevron-up-{arrow}.svg"); width: 12px; height: 8px;
+        }}
         QPushButton[primary="true"], QPushButton:checked {{
             color: white; background: {accent}; border-color: {accent}; font-weight: 600;
         }}
-        QPushButton:disabled {{ background: {bg}; color: {muted}; border-color: {border}; }}
-        QPushButton#windowButton {{ padding: 0; border-color: transparent; background: transparent; }}
+        QPushButton:disabled {{ background: {button_disabled}; color: {muted}; border-color: {border}; }}
+        QPushButton#windowButton {{ padding: 0; border-color: transparent; background: {tool_bg}; }}
         QPushButton#windowButton:hover, QPushButton#windowButton:focus {{ background: {hover}; }}
         QPushButton#captionButton, QPushButton#captionClose {{
             padding: 0; border: none; border-radius: 0; background: transparent;
@@ -114,7 +163,7 @@ def apply_theme(app, theme="system"):
         }}
         QPushButton#logButton:!checked {{ color: {link}; border-color: {link}; }}
         QPushButton#logDisclosure {{
-            background: transparent; color: {muted}; border: none;
+            background: {tool_bg}; color: {muted}; border: none;
             padding: 1px 8px; font-size: 11px; font-weight: 400;
         }}
         QPushButton#logDisclosure:checked {{ color: {link}; }}
@@ -125,15 +174,23 @@ def apply_theme(app, theme="system"):
             background: #bd3040; color: white; border-color: #bd3040; font-weight: 600;
         }}
         QPushButton#stopButton:hover:enabled {{ background: #a22032; }}
-        QListView, QTreeView {{ border: none; border-radius: 6px; background: {bg}; }}
+        QListView, QTreeView {{ border: none; border-radius: 6px; background: {content}; }}
+        QGraphicsView, QPlainTextEdit {{ background: {content}; }}
         QListView::item, QTreeView::item {{ padding: 4px; border-radius: 5px; }}
         QListView::item:hover, QTreeView::item:hover {{ background: {hover}; }}
         QListView::item:selected, QTreeView::item:selected {{ background: {accent}; color: white; }}
+        QComboBox QAbstractItemView {{
+            background: {card}; color: {fg}; border: 1px solid {border};
+            selection-background-color: {accent}; selection-color: white;
+        }}
+        QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {{
+            background: {accent}; color: white;
+        }}
         QLabel[muted="true"] {{ color: {muted}; }}
-        QWidget#imageDetails {{ background: {bg}; border-radius: 8px; }}
+        QWidget#imageDetails {{ background: {content}; border-radius: 8px; }}
         QTextBrowser#imageTags {{ background: transparent; border: none; padding: 0; }}
         QPushButton#tagMore {{
-            padding: 1px 8px; color: {fg}; background: {card}; border: 1px solid {border};
+            padding: 1px 8px; color: {fg}; background: {button_bg}; border: 1px solid {border};
             border-radius: 5px; font-size: 12px; font-weight: 600;
         }}
         QPushButton#tagMore:hover, QPushButton#tagMore:focus {{
@@ -152,6 +209,18 @@ def apply_theme(app, theme="system"):
         }}
         QLabel[heading="true"] {{ font-weight: 600; font-size: 17px; }}
         QSplitter::handle {{ background: {bg}; }}
+        QScrollBar {{ background: transparent; border: none; margin: 0; }}
+        QScrollBar:vertical {{ width: 14px; }}
+        QScrollBar:horizontal {{ height: 14px; }}
+        QScrollBar::handle {{ background: {muted}; border-radius: 4px; }}
+        QScrollBar::handle:vertical {{ margin: 2px 3px; min-height: 26px; }}
+        QScrollBar::handle:horizontal {{ margin: 3px 2px; min-width: 26px; }}
+        QScrollBar::handle:hover {{ background: {link}; }}
+        QScrollBar::handle:pressed {{ background: {accent}; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; background: transparent; }}
+        QScrollBar::add-page, QScrollBar::sub-page, QAbstractScrollArea::corner {{
+            background: transparent;
+        }}
         QProgressBar {{ border: none; background: {border}; border-radius: 3px; }}
         QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
     """)

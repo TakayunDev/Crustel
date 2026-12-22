@@ -43,7 +43,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Build and package
         run: |
-          python -m PyInstaller --noconfirm --log-level WARN Crustel.spec
+          python -m PyInstaller --noconfirm --log-level WARN packaging/Crustel.spec
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/qt_sources.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -68,9 +68,9 @@ jobs:
           $base = "CrustelSetup-$($env:GITHUB_REF_NAME.Substring(1))"
           if ($env:VARIANT -eq 'gpu') {
             $base += '-gpu'
-            & 'C:\InnoSetup\ISCC.exe' -Q -DGPU -Odist setup.iss
+            & 'C:\InnoSetup\ISCC.exe' -Q -DGPU "-O$PWD/dist" build/setup.iss
           } else {
-            & 'C:\InnoSetup\ISCC.exe' -Q -Odist setup.iss
+            & 'C:\InnoSetup\ISCC.exe' -Q "-O$PWD/dist" build/setup.iss
           }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $files = @(Get-Item "dist/$base.exe" -ErrorAction Stop)

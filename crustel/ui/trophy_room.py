@@ -10,10 +10,10 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QListWidget,
                                QProgressBar, QVBoxLayout)
 
-from discoveries import HIDDEN, TROPHIES, combo, level, missions, title
-from i18n_manager import t
-from image_grid import decode
-from qt_support import button, label, row
+from crustel.collection.discoveries import HIDDEN, TROPHIES, combo, level, missions, title
+from crustel.core.i18n_manager import t
+from crustel.ui.image_grid import decode
+from crustel.ui.qt_support import button, label, row
 
 
 class TrophyRoom(QDialog):

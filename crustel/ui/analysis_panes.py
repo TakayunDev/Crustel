@@ -13,18 +13,18 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QSize, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QSlider, QFileDialog, QGroupBox,
+    QSlider, QFileDialog, QGroupBox,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
 
-from app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
-from i18n_manager import t
-from image_grid import ImageGrid
-from discoveries import combo, save_pair
-from theme_manager import apply_window_corners, windows_caption_colors
-from similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from qt_support import LogButton, button, image_menu, label, row, stop_button
+from crustel.core.app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
+from crustel.core.i18n_manager import t
+from crustel.ui.image_grid import ImageGrid
+from crustel.collection.discoveries import combo, save_pair
+from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
+from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
+from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -370,6 +370,7 @@ class ClassifierPane(WorkerPane):
         super().__init__(tasks)
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
+        self.rebuild_btn = button("", self.confirm_rebuild)
         self.state_changed.connect(self.refresh_stop)
         self.categories = ImageGrid(tasks, size=256)
         self.categories.use_preview_list()
@@ -378,6 +379,7 @@ class ClassifierPane(WorkerPane):
         self.categories.activated.connect(self.choose)
         self.categories.setContextMenuPolicy(Qt.NoContextMenu)
         self.up = button("↑", self.go_up)
+        self.categories.backRequested.connect(self.up.click)
         self.location = label()
         self.location.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.groups = {}
@@ -385,7 +387,7 @@ class ClassifierPane(WorkerPane):
         self.level = ()
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
-        self.layout_box.addWidget(row(self.up, self.location, self.run_btn))
+        self.layout_box.addWidget(row(self.up, self.location, self.rebuild_btn, self.run_btn))
         self.layout_box.addWidget(self.categories, 1)
         self.add_progress(self.stop_btn)
         self.generation = 0
@@ -395,6 +397,7 @@ class ClassifierPane(WorkerPane):
         self.setTitle(t("classifier.title"))
         self.log_btn.refresh_language()
         self.run_btn.setText(t("classifier.run"))
+        self.rebuild_btn.setText(t("classifier.rebuild"))
         self.refresh_stop()
         self.up.setToolTip(t("common.back"))
         self.update_location()
@@ -472,6 +475,7 @@ class ClassifierPane(WorkerPane):
         self.tasks.run(partial(load_categories, Path(self.settings.db_path())), loaded, failed)
 
     def refresh_stop(self):
+        self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
         stopping = self.cancel_event.is_set()
         self.stop_btn.setVisible(not self.run_btn.isEnabled())
         self.stop_btn.setEnabled(not stopping)
@@ -482,7 +486,17 @@ class ClassifierPane(WorkerPane):
             self.cancel_event.set()
             self.state_changed.emit()
 
-    def start(self, resume=None):
+    def confirm_rebuild(self):
+        settings = self.settings
+        answer = QMessageBox.question(
+            self, t("classifier.rebuild"),
+            t("classifier.rebuild_prompt", folder=settings.img_dir, model=settings.tag_model),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if answer == QMessageBox.Yes and settings is self.settings:
+            self.start(no_cache=True)
+
+    def start(self, resume=None, *, no_cache=False):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
@@ -490,6 +504,8 @@ class ClassifierPane(WorkerPane):
         self.cancel_event = Event()
         work = partial(run_classify_process, Path(settings.img_dir), db, False,
                        self.line.emit, settings.tag_model, cancel_event=self.cancel_event)
+        if no_cache:
+            work = partial(work, no_cache=True)
 
         def done(result):
             if result is None:
@@ -527,11 +543,11 @@ class PickerPane(WorkerPane):
         self.current = None
         self.history = []
         self.generation = 0
-        self.history_box = QComboBox()
+        self.history_box = ThemedComboBox()
         self.history_box.setIconSize(QSize(54, 32))
         self.history_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.history_box.activated.connect(self.restore_search)
-        self.mode_box = QComboBox()
+        self.mode_box = ThemedComboBox()
         self.mode_box.addItems(MODES)
         self.mode_help = label("?")
         self.mode_help.setObjectName("helpIcon")
@@ -562,9 +578,10 @@ class PickerPane(WorkerPane):
         self.weight_label = label()
         self.limit_label = label()
         self.grid = ImageGrid(tasks, 156, multiple=True)
-        self.grid.setGridSize(QSize(116, 86))
+        self.grid.set_thumbnail_layout(QSize(116, 86), cards=True)
         self.matches = MatchDelegate(self)
         self.grid.clicked.connect(self.explore_result)
+        self.grid.backRequested.connect(self.back_btn.click)
         self.viewer.explored.connect(self.update_exploration)
         self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
@@ -578,11 +595,13 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(row(self.back_btn, self.history_box))
         self.layout_box.addWidget(self.grid, 1)
         self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
-        self.add_progress()
+        self.zoom_controls = ThumbnailZoom(self.grid)
+        self.add_progress(self.zoom_controls)
         self.refresh_language()
 
     def refresh_language(self):
         self.setTitle(t("picker.title"))
+        self.zoom_controls.refresh_language()
         self.back_btn.setToolTip(t("common.back"))
         self.history_box.setPlaceholderText(t("match.history"))
         for i, key in enumerate(MODES):
@@ -639,7 +658,7 @@ class PickerPane(WorkerPane):
         extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
                  (t("picker.copy_selected"), self.copy_selected)]
         path = self.items[number][1]
-        extra.extend(self.classifier.category_actions(path))
+        extra.extend(self.viewer.image_navigation_actions(path))
         image_menu(self, pos, path, self.search, extra)
 
     def open(self, number, single):

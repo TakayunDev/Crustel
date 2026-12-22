@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel, QStyledItemDelegate, QStyle, QToolTip
 
-from i18n_manager import t
+from crustel.core.i18n_manager import t
 
 
 RANK_COLORS = {
@@ -28,7 +28,8 @@ def rank_brush(rank, rect):
 
 
 def draw_cover(painter, icon, photo):
-    pix = icon.pixmap(208, 208)
+    extent = max(208, photo.width(), photo.height())
+    pix = icon.pixmap(extent, extent)
     size = pix.size().scaled(photo.size(), Qt.KeepAspectRatioByExpanding)
     target = QRect(photo.topLeft(), size)
     target.moveCenter(photo.center())

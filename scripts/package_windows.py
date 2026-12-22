@@ -80,5 +80,5 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu", action="store_true", help="Check the GPU bundle without creating a ZIP")
-    package(Path("dist"), json.loads(Path("app_version.json").read_text("utf-8"))["version"],
+    package(Path("dist"), json.loads(Path("build/app_version.json").read_text("utf-8"))["version"],
             gpu=parser.parse_args().gpu)

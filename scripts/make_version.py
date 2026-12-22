@@ -36,7 +36,9 @@ def resolve_version():
 def generate_version():
     version = resolve_version()
     data = json.dumps({"version": version}, indent=2) + "\n"
-    (ROOT / "app_version.json").write_text(data, encoding="utf-8")
+    output = ROOT / "build" / "app_version.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(data, encoding="utf-8")
     return version
 
 

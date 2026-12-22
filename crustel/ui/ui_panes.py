@@ -7,24 +7,24 @@ from html import escape
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QEvent, QPersistentModelIndex, QSize, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
+    QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
     QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 import image_actions
 from image_actions.vrchat import open_world
-from memory_collection import Card, Collection, scan_library
-from collection_cards import CardDelegate, CollectionNotice, LevelToast
-from discoveries import combo, discover, level
-from app_logic import scan_images_and_groups
-from i18n_manager import t
-from image_grid import ImageGrid, Photo, decode
-from image_metadata import read_image_metadata
-from image_tags import matching_images
-from qt_support import button, image_menu, invoke, label, row
+from crustel.collection.memory_collection import Card, Collection, scan_library
+from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
+from crustel.collection.discoveries import combo, discover, level
+from crustel.core.app_logic import scan_images_and_groups
+from crustel.core.i18n_manager import t
+from crustel.ui.image_grid import ImageGrid, Photo, decode
+from crustel.core.image_metadata import read_image_metadata
+from crustel.core.image_tags import matching_images
+from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -72,10 +72,10 @@ class ViewerPane(QGroupBox):
         self.back_btn = button("←", self.navigate_back)
         self.next_btn = button("→", self.navigate_forward)
         self.folders_btn = button("", self.show_folders)
-        self.combo = QComboBox()
+        self.combo = ThemedComboBox()
         self.combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.combo.setMinimumContentsLength(8)
-        self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo.setSizeAdjustPolicy(ThemedComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo.activated.connect(self._on_folder_filter_changed)
         self.toggle = button("", self.switch_mode)
         self.tag_input = QLineEdit()
@@ -146,6 +146,14 @@ class ViewerPane(QGroupBox):
         self.details.hide()
         self.stack = QStackedWidget()
         self.grid = ImageGrid(tasks, size=136, icon_height=77)
+        self.returning_to_photo = False
+        self.reveal_timer = QTimer(self)
+        self.reveal_timer.setSingleShot(True)
+        self.reveal_timer.timeout.connect(self.reveal_current)
+        self.grid.verticalScrollBar().rangeChanged.connect(self.grid_range_changed)
+        self.grid.verticalScrollBar().actionTriggered.connect(self.cancel_reveal)
+        self.grid.selectionModel().currentChanged.connect(self.cancel_reveal)
+        self.grid.images.modelAboutToBeReset.connect(self.cancel_reveal)
         self.thumbnail_height = 77 + 2 * self.grid.fontMetrics().height() + 10
         self.grid.setWordWrap(False)
         self.collection = None
@@ -167,9 +175,11 @@ class ViewerPane(QGroupBox):
             area.viewport().installEventFilter(self)
         self.grid.chosen.connect(self.select)
         self.grid.clicked.connect(self.explore_thumbnail)
+        self.grid.backRequested.connect(self.back_btn.click)
         self.grid.doubleClicked.connect(lambda index: self.open_at(index.row()))
         self.grid.menuRequested.connect(self.context)
         self.photo.closeRequested.connect(self.switch_mode)
+        self.photo.backRequested.connect(self.back_btn.click)
         self.photo.menuRequested.connect(lambda pos: self.context(self.current_idx, pos))
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -184,7 +194,9 @@ class ViewerPane(QGroupBox):
         layout.addWidget(self.notice)
         layout.addWidget(self.details)
         layout.addWidget(self.stack, 1)
-        layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image, self.find_btn))
+        self.zoom_controls = ThumbnailZoom(self.grid)
+        layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image,
+                             self.find_btn, self.zoom_controls))
         for key, callback in [("Alt+Left", self.navigate_back), ("Alt+Right", self.navigate_forward),
                               ("Left", lambda: self.move_image(-1)), ("Right", lambda: self.move_image(1)),
                               ("Esc", self.switch_mode)]:
@@ -211,6 +223,7 @@ class ViewerPane(QGroupBox):
         return super().eventFilter(watched, event)
 
     def refresh_language(self):
+        self.zoom_controls.refresh_language()
         self.setTitle(t("viewer.title"))
         self.back_btn.setToolTip(t("common.back"))
         self.next_btn.setToolTip(t("common.forward"))
@@ -299,6 +312,7 @@ class ViewerPane(QGroupBox):
                 self._search_result_badges, self._result_tags)
 
     def apply(self, state):
+        self.cancel_reveal()
         returning = self.mode == "single" and state[0] == "grid"
         previous_files, previous_idx = self.image_files, self.current_idx
         (self.mode, self.folder, self.image_files, self.current_idx,
@@ -307,19 +321,29 @@ class ViewerPane(QGroupBox):
             self.current_idx = previous_idx
         self.render()
         if returning and self.current_idx >= 0:
-            target = QPersistentModelIndex(self.grid.currentIndex())
+            self.returning_to_photo = True
+            self.reveal_timer.start(16)
 
-            def reveal():
-                if not target.isValid() or self.mode != "grid" or self.grid.currentIndex() != target:
-                    return
-                # QListView lays out large grids in batches after the model reset.
-                index = self.grid.currentIndex()
-                if not self.grid.visualRect(index).isValid():
-                    QTimer.singleShot(16, self.grid, reveal)
-                    return
-                self.grid.scrollTo(index, self.grid.ScrollHint.PositionAtCenter)
+    def cancel_reveal(self):
+        self.returning_to_photo = False
+        self.reveal_timer.stop()
 
-            QTimer.singleShot(0, self.grid, reveal)
+    def grid_range_changed(self):
+        # A second batched layout can clamp the scroll position to its first
+        # batch, even after the selected thumbnail was successfully revealed.
+        if self.returning_to_photo:
+            self.reveal_timer.start(16)
+
+    def reveal_current(self):
+        index = self.grid.currentIndex()
+        if self.mode != "grid" or not index.isValid():
+            return
+        rect = self.grid.visualRect(index)
+        if rect.isValid() and not self.grid.viewport().rect().contains(rect):
+            self.grid.scrollTo(index, self.grid.ScrollHint.PositionAtCenter)
+        # The model index can exist before its batch has a usable rectangle.
+        if not self.grid.viewport().rect().intersects(self.grid.visualRect(index)):
+            self.reveal_timer.start(16)
 
     def go(self, mode, files, number=0, folder=None, badges=None, tags=()):
         if self.image_files or self.mode in SHELVES:
@@ -431,6 +455,7 @@ class ViewerPane(QGroupBox):
         self.crumb_count.setText(count)
         self.crumb.setToolTip(title)
         self.stack.setCurrentWidget(self.photo if single else self.grid)
+        self.zoom_controls.setVisible(not single)
         if single:
             self.photo.setFocus()
         else:
@@ -440,7 +465,8 @@ class ViewerPane(QGroupBox):
                 items = [(thumbnail_caption(p, self._search_result_badges.get(p, "")), p)
                          for p in self.image_files]
             self.grid.setItemDelegate(self.card_delegate if folders else self.grid.thumbnails)
-            self.grid.setGridSize(QSize(184, 178) if folders else QSize(150, self.thumbnail_height))
+            grid_size = QSize(184, 178) if folders else QSize(150, self.thumbnail_height)
+            self.grid.set_thumbnail_layout(grid_size, cards=folders, fit_width=self.mode not in SHELVES)
             self.grid.images.replace(items, cards=self.cards if folders else None)
             self.grid.select(self.current_idx)
         if single or self.current_idx < 0:
@@ -561,6 +587,20 @@ class ViewerPane(QGroupBox):
         else:
             self.notice.announce(t("common.done"))
 
+    def image_navigation_actions(self, path):
+        actions = self.classifier.category_actions(path)
+        info = self.collection.info.get(path)
+        world = info[1] if info else None
+        if world and self.collection.worlds.get(world):
+            actions.append((t("viewer.ctx_same_world"), lambda: self.show_same_world(path, world)))
+        return actions
+
+    def show_same_world(self, path, world):
+        paths = self.collection.worlds.get(world)
+        if paths and path in paths:
+            self.go("grid", paths, paths.index(path), folder=(self.collection.world_name(world),))
+            self.grid.setFocus()
+
     def context(self, number, pos):
         if self.mode in CARD_MODES:
             menu = QMenu(self)
@@ -570,7 +610,7 @@ class ViewerPane(QGroupBox):
         elif number >= 0:
             path = self.image_files[number]
             fixed = self.collection.state.get("covers", {}).get(str(path.parent)) == str(path)
-            extra = self.classifier.category_actions(path)
+            extra = self.image_navigation_actions(path)
             if fixed or "photo:"+str(path) in self.collection.favorites:
                 extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
             image_menu(self, pos, path, self.similar.emit, extra)

@@ -44,19 +44,11 @@ def main(args: list[str] | None = None) -> None:
     sys.argv = [f"{worker_module}.py", *worker_args[1:]]
 
     if worker_module == "cluster_2tier":
-        import cluster_2tier
+        from .cluster_2tier import cli
 
-        args = cluster_2tier.parse_args()
-        cluster_2tier.main(
-            image_dir=args.image_dir,
-            out_dir=args.out_dir,
-            cache_file=args.cache_file,
-            tag_model=args.tag_model,
-            use_cache=not args.no_cache,
-            dry_run=args.dry_run,
-        )
+        cli()
     elif worker_module == "find_similar_images":
-        import find_similar_images
+        from . import find_similar_images
 
         find_similar_images.main()
     else:

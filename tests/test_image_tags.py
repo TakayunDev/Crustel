@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from image_tags import DISPLAY_LIMIT, load_image_tags, matching_images
+from crustel.core.image_tags import DISPLAY_LIMIT, load_image_tags, matching_images
 
 
 class ImageTagTests(TestCase):
@@ -24,7 +24,7 @@ class ImageTagTests(TestCase):
         self.assertEqual(matching_images(index, ("sky", "snow"), paths), [])
 
     def test_ctrl_click_toggles_tags_and_plain_click_replaces_them(self):
-        from ui_panes import ViewerPane
+        from crustel.ui.ui_panes import ViewerPane
 
         pane = Mock()
         pane._search_tags = ViewerPane._search_tags.__get__(pane)

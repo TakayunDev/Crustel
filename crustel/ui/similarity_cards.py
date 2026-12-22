@@ -12,10 +12,10 @@ from PySide6.QtCore import QEvent, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QLinearGradient
 from PySide6.QtWidgets import QStyledItemDelegate, QStyle, QLabel, QVBoxLayout
 
-from collection_cards import draw_cover
-from i18n_manager import t
-from image_grid import decode
-from qt_support import label, row
+from crustel.ui.collection_cards import draw_cover
+from crustel.core.i18n_manager import t
+from crustel.ui.image_grid import decode
+from crustel.ui.qt_support import label, row
 
 
 MODES = ("precise", "look", "other", "time", "random", "hidden", "liked")

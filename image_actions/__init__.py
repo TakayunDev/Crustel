@@ -12,8 +12,8 @@ from pathlib import Path
 from pkgutil import iter_modules
 import re
 
-from image_metadata import read_image_metadata
-from i18n_manager import t
+from crustel.core.image_metadata import read_image_metadata
+from crustel.core.i18n_manager import t
 
 
 @dataclass(frozen=True)

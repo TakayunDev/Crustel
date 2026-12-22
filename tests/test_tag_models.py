@@ -9,11 +9,28 @@ from unittest.mock import patch
 
 import numpy as np
 
-import cluster_2tier as classifier
-from config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, load_settings, load_tag_models, save_settings
+from crustel.analysis import cluster_2tier as classifier
+from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, load_settings, load_tag_models, save_settings
 
 
 class TagModelTests(TestCase):
+    def test_legacy_source_settings_migrate_on_save(self):
+        from crustel.core import config_manager
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            legacy = root / "crustel_launcher_settings.json"
+            current = root / "config" / legacy.name
+            legacy.write_text('{"theme":"pink"}', encoding="utf-8")
+            with patch.multiple(config_manager, BASE_DIR=root, SETTINGS_FILE=current, FROZEN=False):
+                settings = load_settings()
+                self.assertEqual(settings.theme, "pink")
+                settings.theme = "arctic"
+                save_settings(settings)
+                self.assertTrue(current.is_file())
+                self.assertEqual(load_settings().theme, "arctic")
+                self.assertEqual(load_settings(legacy).theme, "pink")
+
     def test_custom_catalog_preserves_order_and_filters_invalid_entries(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "models.json"
@@ -51,8 +68,8 @@ class TagModelTests(TestCase):
             with self.assertRaises(ValueError):
                 classifier._load_features(db, "org/other")
 
-    @patch("cluster_2tier.get_device", return_value="cpu")
-    @patch("cluster_2tier.extract_wd_features")
+    @patch("crustel.analysis.cluster_2tier.get_device", return_value="cpu")
+    @patch("crustel.analysis.cluster_2tier.extract_wd_features")
     def test_model_for_new_incremental_and_cached_analysis(self, extract, _device):
         with TemporaryDirectory() as folder:
             root = Path(folder)
