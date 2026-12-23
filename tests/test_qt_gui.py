@@ -289,20 +289,26 @@ class QtGuiTests(TestCase):
         QTest.qWait(30)
         self.assertEqual(bar.value(), 0)
 
+    def wait_for_grid_layout(self, grid):
+        # A batched layout can temporarily clamp the restored scroll offset.
+        last = grid.images.index(grid.images.rowCount() - 1)
+        self.wait_for(lambda: grid.visualRect(last).isValid() and not grid.scroll_timer.isActive())
+
     def test_delete_in_single_view_keeps_grid_position_on_return(self):
         view = self.viewer
         grid = view.grid
         paths = [self.root / f"scroll-{i}.png" for i in range(500)]
         view.go("grid", paths)
         bar = grid.verticalScrollBar()
-        self.wait_for(lambda: bar.maximum() > 5000)
+        self.wait_for_grid_layout(grid)
         bar.setValue(4201)
         row = grid.indexAt(grid.viewport().rect().center()).row()
+        self.assertGreaterEqual(row, 0)
         grid.select(row)
         view.open_at(row)
         view.remove_image(paths[row])
         view.navigate_back()
-        QTest.qWait(120)
+        self.wait_for_grid_layout(grid)
         self.assertEqual(bar.value(), 4201)
         self.assertEqual(view.image_files[view.current_idx], paths[row + 1])
 
@@ -316,12 +322,12 @@ class QtGuiTests(TestCase):
         picker.history_box.addItem("test")
         picker.present(entry)
         for grid in (view.grid, picker.grid):
-            self.wait_for(lambda: grid.verticalScrollBar().maximum() > 5000)
+            self.wait_for_grid_layout(grid)
             grid.verticalScrollBar().setValue(4201)
         view.remove_image(paths[201])
         picker.remove_image(paths[201])
-        QTest.qWait(120)
         for grid in (view.grid, picker.grid):
+            self.wait_for_grid_layout(grid)
             self.assertEqual(grid.verticalScrollBar().value(), 4201)
 
     def test_thumbnail_zoom_buttons_and_percentage(self):
