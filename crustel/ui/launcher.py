@@ -13,7 +13,7 @@ from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
-    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
+    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -113,26 +113,31 @@ class SettingsDialog(QDialog):
         self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
         self.auto_analyze.setChecked(settings.auto_analyze)
         form.addRow(self.auto_analyze)
-        self.cpu_limit = QSpinBox()
-        self.cpu_limit.setRange(1, 100)
-        self.cpu_limit.setSingleStep(5)
-        self.cpu_limit.setSuffix(" %")
-        self.cpu_limit.setValue(settings.cpu_percent)
+        self.cpu_limit, self.cpu_percent = self.limit_slider("settings.cpu_limit", 1, settings.cpu_percent)
+        self.gpu_limit, self.gpu_percent = self.limit_slider("settings.gpu_limit", 0, settings.gpu_limit)
         self.cpu_count = label("", muted=True)
+        self.cpu_count.setMinimumWidth(self.cpu_count.fontMetrics().horizontalAdvance("000 / 000"))
         self.cpu_limit.valueChanged.connect(self.update_cpu_count)
         self.update_cpu_count(settings.cpu_percent)
-        self.gpu_limit = QSpinBox()
-        self.gpu_limit.setRange(0, 100)
-        self.gpu_limit.setSingleStep(5)
-        self.gpu_limit.setSuffix(" %")
-        self.gpu_limit.setValue(settings.gpu_limit)
-        form.addRow(t("settings.cpu_limit"), row(self.cpu_limit, self.cpu_count))
-        form.addRow(t("settings.gpu_limit"), self.gpu_limit)
+        form.addRow(row(label(t("settings.cpu_limit")), self.cpu_count), row(self.cpu_limit, self.cpu_percent))
+        form.addRow(t("settings.gpu_limit"), row(self.gpu_limit, self.gpu_percent))
         limits_hint = label(t("settings.limits_hint"), muted=True)
         limits_hint.setWordWrap(True)
         form.addRow(limits_hint)
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+
+    @staticmethod
+    def limit_slider(key, minimum, value):
+        slider = QSlider(Qt.Horizontal)
+        slider.setAccessibleName(t(key))
+        slider.setRange(minimum, 100)
+        slider.setValue(value)
+        percent = label(f"{value}%")
+        percent.setMinimumWidth(percent.fontMetrics().horizontalAdvance("100%"))
+        percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        slider.valueChanged.connect(lambda n: percent.setText(f"{n}%"))
+        return slider, percent
 
     def update_cpu_count(self, percent):
         self.cpu_count.setText(f"{cpu_slots(percent)} / {cpu_capacity()}")

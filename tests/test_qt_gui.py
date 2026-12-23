@@ -188,10 +188,17 @@ class QtGuiTests(TestCase):
         dialog = SettingsDialog(self.win, self.settings, self.win)
         self.assertEqual(dialog.cpu_limit.value(), 50)
         self.assertEqual(dialog.gpu_limit.value(), 50)
+        for slider in (dialog.cpu_limit, dialog.gpu_limit):
+            self.assertEqual(slider.orientation(), Qt.Horizontal)
+            self.assertEqual(slider.maximum(), 100)
+        self.assertEqual(dialog.cpu_limit.minimum(), 1)
+        self.assertEqual(dialog.gpu_limit.minimum(), 0)
         with patch("os.process_cpu_count", return_value=24):
             dialog.cpu_limit.setValue(25)
             self.assertEqual(dialog.cpu_count.text(), "6 / 24")
         dialog.gpu_limit.setValue(75)
+        self.assertEqual(dialog.cpu_percent.text(), "25%")
+        self.assertEqual(dialog.gpu_percent.text(), "75%")
         with (patch("crustel.ui.launcher.SettingsDialog", return_value=dialog),
               patch.object(dialog, "exec", return_value=SettingsDialog.DialogCode.Accepted),
               patch("crustel.ui.launcher.save_settings", side_effect=lambda s: save_settings(s, config)),
