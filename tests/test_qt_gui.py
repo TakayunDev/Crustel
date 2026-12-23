@@ -59,6 +59,29 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_yes_no_shortcuts_in_all_languages(self):
+        from crustel.core.i18n_manager import SUPPORTED_LANGS
+
+        for lang in SUPPORTED_LANGS:
+            set_language(lang)
+            for key, answer in ((Qt.Key_Y, QMessageBox.Yes), (Qt.Key_N, QMessageBox.No)):
+                with self.subTest(lang=lang, key=key):
+                    dialog = YesNoDialog(self.win, t("viewer.trash"), "test")
+                    dialog.setIcon(QMessageBox.Warning)
+                    dialog.open()
+                    self.assertEqual(dialog.button(QMessageBox.Yes).text(), f"{t('common.yes')} (Y)")
+                    self.assertEqual(dialog.button(QMessageBox.No).text(), f"{t('common.no')} (N)")
+                    QTest.keyPress(dialog.defaultButton(), Qt.Key_Alt)
+                    self.assertIn("(&Y)", dialog.button(QMessageBox.Yes).text())
+                    self.assertIn("(&N)", dialog.button(QMessageBox.No).text())
+                    QTest.keyRelease(dialog.defaultButton(), Qt.Key_Alt)
+                    self.assertNotIn("&", dialog.button(QMessageBox.Yes).text())
+                    self.assertNotIn("&", dialog.button(QMessageBox.No).text())
+                    QTest.keyClick(dialog.defaultButton(), key, Qt.AltModifier)
+                    self.assertEqual(dialog.result(), answer)
+                    self.assertFalse(dialog.isVisible())
+                    dialog.deleteLater()
+
     def test_delete_requires_confirmation_and_ignores_non_image_controls(self):
         view = self.viewer
         view.grid.select(1)
@@ -198,8 +221,8 @@ class QtGuiTests(TestCase):
             self.wait_for(lambda: self.win.analysis_prompt is not None)
             prompt = self.win.analysis_prompt
             self.assertIn("1", prompt.text())
-            self.assertEqual(prompt.button(QMessageBox.Yes).text(), "はい")
-            self.assertEqual(prompt.button(QMessageBox.No).text(), "いいえ")
+            self.assertEqual(prompt.button(QMessageBox.Yes).text(), "はい (Y)")
+            self.assertEqual(prompt.button(QMessageBox.No).text(), "いいえ (N)")
             self.assertEqual(prompt.defaultButton(), prompt.button(QMessageBox.No))
             prompt.button(QMessageBox.No).click()
             start.assert_not_called()
