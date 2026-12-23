@@ -1,4 +1,5 @@
 {
+  "settings.cpu_lite": "WD ViT v3 · CPU軽量版 (INT8)",
   "worker.pending": "解析済みの画像に該当なし",
   "worker.background": "解析を続けて検索へ",
   "viewer.trash": "元画像をごみ箱に移動",

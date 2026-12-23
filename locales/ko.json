@@ -1,4 +1,5 @@
 {
+  "settings.cpu_lite": "WD ViT v3 · CPU 경량 버전 (INT8)",
   "worker.pending": "분석된 이미지 중 일치 항목 없음",
   "worker.background": "분석을 계속하며 검색",
   "viewer.trash": "원본 이미지를 휴지통으로 이동",

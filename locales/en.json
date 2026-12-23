@@ -1,4 +1,5 @@
 {
+  "settings.cpu_lite": "WD ViT v3 · CPU Lite (INT8)",
   "worker.pending": "No match among analyzed images yet",
   "worker.background": "Keep analyzing and search",
   "viewer.trash": "Move original to Recycle Bin",

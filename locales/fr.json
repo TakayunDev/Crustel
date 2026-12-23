@@ -1,4 +1,5 @@
 {
+  "settings.cpu_lite": "WD ViT v3 · Version CPU légère (INT8)",
   "worker.pending": "Aucun résultat parmi les images déjà analysées",
   "worker.background": "Rechercher pendant l’analyse",
   "viewer.trash": "Mettre l’original à la corbeille",

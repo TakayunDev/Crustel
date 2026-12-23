@@ -35,6 +35,13 @@ CONFIG_DIR = BASE_DIR if FROZEN else BASE_DIR / "config"
 SETTINGS_FILE = CONFIG_DIR / "crustel_launcher_settings.json"
 # Databases written before model selection always used this repository.
 LEGACY_TAG_MODEL = "SmilingWolf/wd-vit-tagger-v3"
+CPU_LITE_MODEL = "wd-vit-v3-cpu-int8"
+
+
+def model_repository(model: str) -> str:
+    return LEGACY_TAG_MODEL if model == CPU_LITE_MODEL else model
+
+
 MODEL_CONFIG_DIR = Path(sys.executable).parent if FROZEN else CONFIG_DIR
 
 
@@ -57,6 +64,8 @@ def load_tag_models(path: Path) -> tuple[str, ...]:
 
 
 TAG_MODELS = load_tag_models(MODEL_CONFIG_DIR / "tag_models.json")
+if LEGACY_TAG_MODEL in TAG_MODELS:
+    TAG_MODELS += (CPU_LITE_MODEL,)
 DEFAULT_TAG_MODEL = TAG_MODELS[0]
 
 PICTURES_DIR = _get_windows_pictures_dir()

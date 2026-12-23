@@ -1,4 +1,5 @@
 {
+  "settings.cpu_lite": "WD ViT v3 · CPU 輕量版 (INT8)",
   "worker.pending": "已分析圖片中尚無相符項目",
   "worker.background": "繼續分析並前往搜尋",
   "viewer.trash": "將原始圖片移至資源回收筒",

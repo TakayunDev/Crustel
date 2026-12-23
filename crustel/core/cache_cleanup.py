@@ -10,7 +10,7 @@ import re
 import sqlite3
 from zipfile import BadZipFile, ZipFile
 
-from crustel.core.config_manager import LEGACY_TAG_MODEL, TAG_MODELS, LauncherSettings
+from crustel.core.config_manager import LEGACY_TAG_MODEL, TAG_MODELS, LauncherSettings, model_repository
 
 
 def _directory(path: Path) -> bool:
@@ -46,7 +46,8 @@ def _cache_files(settings: LauncherSettings):
         path = Path(replace(settings, tag_model=model).db_path())
         if path.parent == root:
             archives[path] = {"files.npy", "X.npy", "tag_names.npy"}
-        yield from _model_files(root / "models", model)
+        if model_repository(model) == model:
+            yield from _model_files(root / "models", model)
 
     # The database filename is configurable. Never delete by name alone.
     for path, keys in archives.items():

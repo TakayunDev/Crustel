@@ -21,7 +21,7 @@ from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
-from crustel.core.config_manager import CONFIG_DIR, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
+from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
@@ -101,8 +101,9 @@ class SettingsDialog(QDialog):
             form.addRow(t("settings." + key), row(entry, browse))
         form.addRow(t("settings.db_name"), self.db)
         self.model = ThemedComboBox()
-        self.model.addItems(TAG_MODELS)
-        self.model.setCurrentText(settings.tag_model)
+        for model in TAG_MODELS:
+            self.model.addItem(t("settings.cpu_lite") if model == CPU_LITE_MODEL else model, model)
+        self.model.setCurrentIndex(self.model.findData(settings.tag_model))
         self.download_btn = button(t("settings.redownload"), self.redownload)
         self.download_btn.setEnabled(self.launcher.classifier.run_btn.isEnabled())
         form.addRow(t("settings.tag_model"), row(self.model, self.download_btn))
@@ -145,7 +146,7 @@ class SettingsDialog(QDialog):
         target = Path(settings.db_path()).parent / "models"
         if YesNoDialog.ask(
             self, t("settings.redownload"),
-            t("settings.download_prompt", model=settings.tag_model, folder=target),
+            t("settings.download_prompt", model=self.model.currentText(), folder=target),
         ) != QMessageBox.Yes:
             return
         self.downloading = True
@@ -174,7 +175,7 @@ class SettingsDialog(QDialog):
         return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
                        auto_analyze=self.auto_analyze.isChecked(),
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
-                       db_name=self.db.text(), tag_model=self.model.currentText()).normalized()
+                       db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
 class SingleWindowLauncher(QMainWindow):

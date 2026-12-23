@@ -14,6 +14,35 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_cpu_lite_reuses_vit_weights_and_quantizes_linear_layers(self):
+        from crustel.core.config_manager import CPU_LITE_MODEL
+        from crustel.core.app_logic import redownload_tag_model
+        from unittest.mock import Mock
+        import torch
+
+        self.assertIn(CPU_LITE_MODEL, TAG_MODELS)
+        with patch.object(torch.cuda, "is_available", return_value=True):
+            device = classifier.get_device(CPU_LITE_MODEL)
+            self.assertEqual(device.type, "cpu")
+        with TemporaryDirectory() as folder:
+            cache = Path(folder)
+            csv = cache / "selected_tags.csv"
+            csv.write_text("name,category\nsky,0\n", encoding="utf8")
+            net = torch.nn.Sequential(torch.nn.Linear(4, 1))
+            with (patch.object(classifier.timm, "create_model", return_value=net) as create,
+                  patch.object(classifier, "resolve_data_config", return_value={}),
+                  patch.object(classifier, "create_transform", return_value=Mock()),
+                  patch.object(classifier, "hf_hub_download", return_value=csv) as download):
+                model, _, names, _ = classifier.load_wd_tagger(CPU_LITE_MODEL, device, cache)
+            create.assert_called_once_with(f"hf-hub:{LEGACY_TAG_MODEL}", pretrained=True, cache_dir=cache)
+            self.assertEqual(download.call_args.kwargs["repo_id"], LEGACY_TAG_MODEL)
+            self.assertEqual(names, ["sky"])
+            self.assertEqual(model[0].weight().dtype, torch.qint8)
+            self.assertEqual(model(torch.ones(1, 4)).shape, (1, 1))
+            with patch("huggingface_hub.hf_hub_download") as refresh:
+                redownload_tag_model(CPU_LITE_MODEL, cache)
+                self.assertEqual(refresh.call_args.kwargs["repo_id"], LEGACY_TAG_MODEL)
+
     def test_live_search_merges_completed_batches_without_overwriting_cache(self):
         from crustel.core.live_tags import LiveTags, publish, snapshot
 

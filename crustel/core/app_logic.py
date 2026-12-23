@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from crustel.core.config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS, LauncherSettings, cpu_slots
+from crustel.core.config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS, LauncherSettings, cpu_slots, model_repository
 from crustel.core.i18n_manager import t
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -305,6 +305,7 @@ def redownload_tag_model(repo_id: str, cache_dir: Path) -> None:
     """Refresh the files used by timm and the WD tag reader."""
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import RemoteEntryNotFoundError
+    repo_id = model_repository(repo_id)
 
     def download(filename):
         hf_hub_download(repo_id=repo_id, filename=filename,

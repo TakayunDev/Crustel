@@ -20,7 +20,7 @@ from torchvision import transforms
 from torchvision import io as vision_io
 from tqdm import tqdm
 
-from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
+from crustel.core.config_manager import CPU_LITE_MODEL, DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, model_repository
 from crustel.analysis import resource_limits as limits
 from crustel.core.live_tags import publish
 from crustel.core.i18n_manager import t
@@ -746,9 +746,9 @@ def require_path(value: Path | str | None, name: str) -> Path:
     return Path(value)
 
 
-def get_device() -> torch.device:
+def get_device(tag_model=DEFAULT_TAG_MODEL) -> torch.device:
     """Describe the purpose of this function."""
-    if torch.cuda.is_available():
+    if tag_model != CPU_LITE_MODEL and torch.cuda.is_available():
         # Parallelize across images, not again inside every preprocessing thread.
         torch.set_num_threads(1)
         dev = torch.device("cuda")
@@ -762,11 +762,18 @@ def get_device() -> torch.device:
 def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
     """Describe the purpose of this function."""
     print(f"{t('worker.model')}: {repo_id}", flush=True)
+    lite = repo_id == CPU_LITE_MODEL
+    repo_id = model_repository(repo_id)
     model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True, cache_dir=model_cache)
     model.eval().to(device)
 
     config = resolve_data_config({}, model=model)
     transform = create_transform(**config, is_training=False)
+    if lite:
+        from torch.ao.quantization import per_channel_dynamic_qconfig, quantize_dynamic
+
+        # Keep attention and normalization in floating point, quantize dense weights in RAM.
+        model = quantize_dynamic(model, {torch.nn.Linear: per_channel_dynamic_qconfig}, inplace=True)
     if device.type == "cuda" and CudaPreprocess.supports(transform):
         transform = CudaPreprocess(transform, device)
         print(f"{t('worker.resize')}: GPU", flush=True)
@@ -912,7 +919,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
 
     with tqdm(total=len(files), desc=f"{repo_id} {t('worker.extract')}", unit=t("worker.unit")) as pbar:
         batches = iter_batches(files, transform, prefetch=use_amp and not limits.limited_gpu(device),
-                               size=limits.batch_size(BATCH_SIZE, device))
+                               size=4 if repo_id == CPU_LITE_MODEL else limits.batch_size(BATCH_SIZE, device))
         for count, (valid_paths, batch_tensor) in batches:
             if batch_tensor is None:
                 pbar.update(count)
@@ -1131,7 +1138,7 @@ def main(
     if dry_run:
         print("[DRY-RUN] DBの保存・更新は行いません。", flush=True)
 
-    device = get_device()
+    device = get_device(tag_model)
     current_files = scan_image_files(image_dir)
     if not current_files:
         print(t("worker.empty"), flush=True)
@@ -1150,7 +1157,7 @@ def main(
         cached_files, cached_probs_fp16, tag_names = cached
         if tag_names is None:
             csv_path = hf_hub_download(
-                repo_id=tag_model, filename="selected_tags.csv", cache_dir=model_cache
+                repo_id=model_repository(tag_model), filename="selected_tags.csv", cache_dir=model_cache
             )
             tags_df = pd.read_csv(csv_path)
             tag_names = tags_df.loc[tags_df["category"] == 0, "name"].tolist()
