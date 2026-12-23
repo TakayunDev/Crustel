@@ -3,6 +3,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 import os
 import tempfile
 import zipfile
@@ -15,6 +16,8 @@ from PIL import Image
 import timm
 from timm.data import create_transform, resolve_data_config
 import torch
+from torchvision import transforms
+from torchvision import io as vision_io
 from tqdm import tqdm
 
 from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
@@ -25,6 +28,7 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 BATCH_SIZE = 64
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_WORKERS = min(16, (os.cpu_count() or 4) * 2)
+GPU_DECODE_WORKERS = min(24, os.process_cpu_count() or 4)
 
 # 季節イベント判定ルール（AND条件 + 複合/主軸タグの組み合わせ・誤爆抑制済み）
 SEASONAL_EVENT_RULES = [
@@ -742,6 +746,8 @@ def require_path(value: Path | str | None, name: str) -> Path:
 def get_device() -> torch.device:
     """Describe the purpose of this function."""
     if torch.cuda.is_available():
+        # Parallelize across images, not again inside every preprocessing thread.
+        torch.set_num_threads(1)
         dev = torch.device("cuda")
         print(f"使用デバイス: GPU ({torch.cuda.get_device_name(0)})", flush=True)
     else:
@@ -758,6 +764,9 @@ def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
 
     config = resolve_data_config({}, model=model)
     transform = create_transform(**config, is_training=False)
+    if device.type == "cuda" and CudaPreprocess.supports(transform):
+        transform = CudaPreprocess(transform, device)
+        print("画像の縮小・正規化: GPU", flush=True)
 
     csv_path = hf_hub_download(repo_id=repo_id, filename="selected_tags.csv", cache_dir=model_cache)
     tags_df = pd.read_csv(csv_path)
@@ -767,13 +776,70 @@ def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
     return model, transform, tag_names, general_mask
 
 
+class CudaPreprocess:
+    """Run the tagger's standard resize, center crop and normalization on CUDA."""
+
+    MAX_PIXELS = 4096 * 4096
+
+    @staticmethod
+    def supports(transform):
+        steps = getattr(transform, "transforms", ())
+        return (len(steps) == 4 and isinstance(steps[0], transforms.Resize)
+                and isinstance(steps[0].size, int) and steps[0].max_size is None
+                and steps[0].interpolation in (transforms.InterpolationMode.BICUBIC,
+                                               transforms.InterpolationMode.BILINEAR)
+                and isinstance(steps[1], transforms.CenterCrop)
+                and isinstance(steps[2], transforms.ToTensor)
+                and isinstance(steps[3], transforms.Normalize))
+
+    def __init__(self, transform, device):
+        self.cpu = transform
+        self.device = device
+        self.resize, self.crop, _, norm = transform.transforms
+        self.mean = torch.as_tensor(norm.mean, device=device).view(3, 1, 1)
+        self.std = torch.as_tensor(norm.std, device=device).view(3, 1, 1)
+
+    def resize_image(self, image):
+        # Match Pillow's intermediate byte rounding between horizontal and vertical passes.
+        _, h, w = image.shape
+        size = self.resize.size
+        width = size * w // min(h, w)
+        height = size * h // min(h, w)
+        resize = transforms.functional.resize
+        image = resize(image, [h, width], self.resize.interpolation, antialias=True)
+        return resize(image, [height, width], self.resize.interpolation, antialias=True)
+
+    def finish(self, pixels):
+        if pixels.dtype != torch.uint8:
+            return pixels.to(self.device)
+        image = pixels.to(self.device, non_blocking=True)
+        image = self.crop(self.resize_image(image)).float().div_(255)
+        return image.sub_(self.mean).div_(self.std).flip(0)
+
+
 def preprocess_image_wd(path: Path, transform) -> tuple[Path, torch.Tensor] | None:
     """Describe the purpose of this function."""
     try:
         with Image.open(path) as img:
-            rgba = img.convert("RGBA")
-            bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-            rgb = Image.alpha_composite(bg, rgba).convert("RGB")
+            if img.mode == "RGB" and "transparency" not in img.info:
+                if (isinstance(transform, CudaPreprocess) and img.format == "PNG"
+                        and img.width * img.height <= transform.MAX_PIXELS):
+                    try:
+                        pixels = vision_io.decode_png(vision_io.read_file(str(path)))
+                        if pixels.dtype == torch.uint8 and pixels.shape[0] == 3:
+                            return path, pixels
+                    except (AttributeError, RuntimeError, OSError):
+                        pass  # Use Pillow if torchvision's PNG decoder is unavailable.
+                rgb = img
+            else:
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+                rgb = Image.alpha_composite(bg, rgba).convert("RGB")
+            if isinstance(transform, CudaPreprocess):
+                if img.width * img.height <= transform.MAX_PIXELS:
+                    return path, transforms.functional.pil_to_tensor(rgb)
+                # Limit VRAM use for unusually large images.
+                transform = transform.cpu
             tensor = transform(rgb)
             tensor = tensor[[2, 1, 0], :, :]  # RGB -> BGR
             return path, tensor
@@ -782,18 +848,40 @@ def preprocess_image_wd(path: Path, transform) -> tuple[Path, torch.Tensor] | No
         return None
 
 
-def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor | None]:
-    """Describe the purpose of this function."""
+def load_batch(decoded, transform, count) -> tuple[list[Path], torch.Tensor | None]:
+    """Consume one batch in input order, including unreadable files in the count."""
     valid_paths = []
     tensors = []
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
-        for res in ex.map(lambda p: preprocess_image_wd(p, transform), paths):
-            if res is not None:
-                valid_paths.append(res[0])
-                tensors.append(res[1])
+    for res in islice(decoded, count):
+        if res is not None:
+            valid_paths.append(res[0])
+            tensors.append(transform.finish(res[1]) if isinstance(transform, CudaPreprocess) else res[1])
     if not tensors:
         return [], None
     return valid_paths, torch.stack(tensors)
+
+
+def iter_batches(files, transform, *, prefetch):
+    """Prepare at most one extra batch while CUDA runs inference."""
+    workers = GPU_DECODE_WORKERS if prefetch else MAX_WORKERS
+    counts = (min(BATCH_SIZE, len(files) - i) for i in range(0, len(files), BATCH_SIZE))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        # Keep decoding across batch boundaries without buffering the whole library.
+        decoded = pool.map(lambda p: preprocess_image_wd(p, transform), files, buffersize=workers)
+        if not prefetch or len(files) <= BATCH_SIZE:
+            for count in counts:
+                yield count, load_batch(decoded, transform, count)
+            return
+
+        with ThreadPoolExecutor(max_workers=1) as loader:
+            count = next(counts)
+            pending = loader.submit(load_batch, decoded, transform, count)
+            for following in counts:
+                batch = pending.result()
+                pending = loader.submit(load_batch, decoded, transform, following)
+                yield count, batch
+                count = following
+            yield count, pending.result()
 
 
 @torch.no_grad()
@@ -812,11 +900,9 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
     use_amp = device.type == "cuda"
 
     with tqdm(total=len(files), desc=f"{repo_id} タグ特徴抽出", unit="枚") as pbar:
-        for i in range(0, len(files), BATCH_SIZE):
-            batch_paths = files[i : i + BATCH_SIZE]
-            valid_paths, batch_tensor = load_batch(batch_paths, transform)
+        for count, (valid_paths, batch_tensor) in iter_batches(files, transform, prefetch=use_amp):
             if batch_tensor is None:
-                pbar.update(len(batch_paths))
+                pbar.update(count)
                 continue
 
             batch_tensor = batch_tensor.to(device, non_blocking=True)
@@ -828,7 +914,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
             gen_probs = probs[:, general_indices].float().cpu().numpy()
             all_valid_files.extend(valid_paths)
             all_probs.append(gen_probs.astype(np.float16))
-            pbar.update(len(batch_paths))
+            pbar.update(count)
 
     if not all_valid_files:
         return [], np.empty((0, 0), dtype=np.float16), []

@@ -14,6 +14,56 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_tensor_preprocessing_matches_pillow(self):
+        import torch
+        from PIL import Image
+
+        transform = classifier.create_transform(input_size=32, crop_pct=1.0,
+                                                interpolation="bicubic", is_training=False)
+        self.assertTrue(classifier.CudaPreprocess.supports(transform))
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        processor = classifier.CudaPreprocess(transform, device)
+        rng = np.random.default_rng(27)
+        with TemporaryDirectory() as folder:
+            for height, width, channels in [(81, 145, 3), (145, 81, 3), (96, 96, 4)]:
+                path = Path(folder) / "test.png"
+                pixels = rng.integers(0, 256, (height, width, channels), dtype=np.uint8)
+                Image.fromarray(pixels).save(path)
+                _, expected = classifier.preprocess_image_wd(path, transform)
+                _, raw = classifier.preprocess_image_wd(path, processor)
+                self.assertEqual(raw.dtype, torch.uint8)
+                result = processor.finish(raw)
+                self.assertEqual(result.device.type, device.type)
+                # Allow a single byte of interpolation rounding after normalization.
+                torch.testing.assert_close(result.cpu(), expected, rtol=0, atol=1 / 255 / .22)
+            with patch.object(processor, "MAX_PIXELS", 1):
+                _, fallback = classifier.preprocess_image_wd(path, processor)
+                torch.testing.assert_close(processor.finish(fallback).cpu(), expected)
+
+    def test_prefetch_preserves_order_and_counts_skipped_images(self):
+        from threading import Event
+
+        ready = Event()
+
+        def decode(path, transform):
+            if path == 2:
+                ready.set()
+            if path in (2, 3):
+                return None
+            return path, classifier.torch.tensor(path)
+
+        with (patch.object(classifier, "BATCH_SIZE", 2),
+              patch.object(classifier, "GPU_DECODE_WORKERS", 2),
+              patch.object(classifier, "preprocess_image_wd", decode)):
+            batches = classifier.iter_batches(list(range(5)), None, prefetch=True)
+            count, (paths, tensor) = next(batches)
+            self.assertEqual((count, paths, tensor.tolist()), (2, [0, 1], [0, 1]))
+            self.assertTrue(ready.wait(5))
+            self.assertEqual(next(batches), (2, ([], None)))
+            count, (paths, tensor) = next(batches)
+            self.assertEqual((count, paths, tensor.tolist()), (1, [4], [4]))
+            self.assertEqual(list(batches), [])
+
     def test_legacy_source_settings_migrate_on_save(self):
         from crustel.core import config_manager
 
