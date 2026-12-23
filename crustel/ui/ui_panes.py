@@ -20,7 +20,7 @@ from crustel.collection.memory_collection import Card, Collection, scan_library
 from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
 from crustel.collection.discoveries import combo, discover, level
 from crustel.core.app_logic import scan_images_and_groups
-from crustel.core.i18n_manager import t
+from crustel.core.i18n_manager import folder_title, t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
@@ -244,7 +244,7 @@ class ViewerPane(QGroupBox):
         self.combo.clear()
         self.combo.addItem(t("common.all"))
         for name, files in self.groups.items():
-            self.combo.addItem(f"{name} ({len(files):,})", name)
+            self.combo.addItem(f"{folder_title(name)} ({len(files):,})", name)
         self.render()
 
     def reload(self, root, cache):
@@ -443,7 +443,7 @@ class ViewerPane(QGroupBox):
         self.toggle.setText(t("viewer.to_grid_mode" if single or folders else "viewer.to_single"))
         category = isinstance(self.folder, tuple)
         self.combo.setCurrentIndex(self.combo.findData(self.folder) if self.folder and not category else 0)
-        title = " / ".join(self.folder) if category else self.folder or t("viewer.bc_all")
+        title = " / ".join(self.folder) if category else folder_title(self.folder or t("viewer.bc_all"))
         if self._result_tags:
             title = " AND ".join(self._result_tags)
         elif self._search_result_badges:

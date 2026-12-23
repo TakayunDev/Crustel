@@ -59,6 +59,31 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_root_folder_translates_without_rescanning(self):
+        from crustel.core.i18n_manager import SUPPORTED_LANGS
+
+        sub = self.root / "(Root)"
+        sub.mkdir()
+        Image.new("RGB", (12, 12)).save(sub / "other.png")
+        view = self.viewer
+        view.reload(str(self.root), self.root)
+        self.wait_for(lambda: view.collection.ready and len(view.cards) == 2)
+        for lang in SUPPORTED_LANGS:
+            set_language(lang)
+            view.refresh_language()
+            title = t("common.root_folder")
+            idx = view.combo.findData(".")
+            self.assertGreater(idx, 0)
+            self.assertEqual(view.combo.itemText(idx), f"{title} (3)")
+            self.assertEqual(view.cards[idx-1].title, title)
+            self.assertEqual(view.groups["(Root)"], [sub / "other.png"])
+        view._on_folder_filter_changed(idx)
+        set_language("en")
+        view.refresh_language()
+        self.assertEqual(view.crumb.text(), "(Root)")
+        self.assertEqual(view.image_files, self.files)
+        self.assertEqual(view.combo.currentData(), ".")
+
     def test_resource_limits_saved_without_restarting_analysis(self):
         from crustel.core.config_manager import load_settings, save_settings
         from crustel.core.app_logic import _build_child_env

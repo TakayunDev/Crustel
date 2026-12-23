@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 import torch
 from crustel.analysis import resource_limits as limits
+from crustel.core.i18n_manager import t
 
 CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
 VISUAL_CACHE_FILE = Path(r"D:\Pictures\vrchat_visual_features.npz")
@@ -56,8 +57,8 @@ def print_progress(done: int, total: int, start_time: float, bar_width: int = 24
         eta_str = "00:00"
 
     msg = (
-        f"\rGPU視覚特徴を抽出中: [{bar}] {ratio * 100:5.1f}% "
-        f"({done:,}/{total:,}) | 経過 {format_seconds(elapsed)} | 残約 {eta_str}"
+        f"\r{t('worker.features')}: [{bar}] {ratio * 100:5.1f}% "
+        f"({done:,}/{total:,}) | {t('worker.elapsed')} {format_seconds(elapsed)} | {t('worker.remaining')} {eta_str}"
     )
     print(msg, end="", flush=True)
     if done >= total:
@@ -67,7 +68,7 @@ def print_progress(done: int, total: int, start_time: float, bar_width: int = 24
 def load_tag_db(cache_path: Path) -> tuple[list[Path], np.ndarray]:
     """Describe the purpose of this function."""
     if not cache_path.exists():
-        raise FileNotFoundError(f"キャッシュDBが見つかりません: {cache_path}")
+        raise FileNotFoundError(t("picker.db_missing", path=cache_path))
 
     data = np.load(cache_path, allow_pickle=False)
     files = [Path(s) for s in data["files"].tolist()]
@@ -234,7 +235,7 @@ def load_or_build_visual_db(
             files=np.array([str(p) for p in files]),
             V=vis_matrix.astype(np.float16),
         )
-        print(f"視覚特徴キャッシュを保存しました: {visual_cache_path}")
+        print(f"{t('worker.saved')}: {visual_cache_path}")
 
     norm_vis = l2_normalize_np(vis_matrix)
     return norm_vis, valid_mask
@@ -355,7 +356,7 @@ def export_results(
             os.link(src, dst)
         except OSError:
             shutil.copy2(src, dst)
-    print(f"類似画像を出力しました: {target_dir}")
+    print(f"{t('worker.saved')}: {target_dir}")
 
 
 def run_once(
@@ -373,18 +374,18 @@ def run_once(
     """Describe the purpose of this function."""
     matched = find_query_indices(query, files)
     if not matched:
-        print(f"一致するファイルが見つかりませんでした: {query}")
+        print(f"{t('common.no_result')} {query}")
         return
 
     if len(matched) > 1:
-        print(f"'{query}' に {len(matched)} 件一致しました。先頭候補を使用します:")
+        print(f"{t('worker.first')} ({len(matched)}): {query}")
         for idx in matched[:5]:
             print(f"  - {files[idx]}")
 
     q_idx = matched[0]
     q_path = files[q_idx]
-    print(f"\n基準画像: {q_path}")
-    print(f"重み設定: タグ {alpha:.2f} / 見た目 {1.0 - alpha:.2f} | 上位 {top_k} 件:")
+    print(f"\n{t('picker.query_label')} {q_path}")
+    print(f"{t('worker.weights')}: {t('viewer.tags')} {alpha:.2f} / {t('worker.visual')} {1.0 - alpha:.2f} | {t('picker.top_label')} {top_k}")
 
     results = search_hybrid(
         q_idx,
@@ -398,12 +399,12 @@ def run_once(
         min_sim=min_sim,
     )
     if not results:
-        print("  条件を満たす類似画像はありませんでした。")
+        print(t("common.no_result"))
         return
 
     for rank, (total_s, t_s, v_s, path) in enumerate(results, start=1):
         print(
-            f"  {rank:2d}. [総合 {total_s:.4f} | タグ {t_s:.4f} | 見た目 {v_s:.4f}] {path}"
+            f"  {rank:2d}. [{total_s:.4f} | {t('viewer.tags')} {t_s:.4f} | {t('worker.visual')} {v_s:.4f}] {path}"
         )
 
     if out_dir is not None:
@@ -476,13 +477,13 @@ def main() -> None:
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"使用デバイス: {device}")
+    print(f"{t('worker.device')}: {device}")
 
     alpha = max(0.0, min(1.0, args.alpha))
     batch_size = limits.batch_size(max(1, args.batch_size), device)
 
     files, norm_tag_feats = load_tag_db(args.db)
-    print(f"タグDBロード完了: {len(files)} 枚分（{args.db}）")
+    print(f"{t('worker.cached')}: {len(files)} ({args.db})")
 
     if args.no_visual:
         norm_vis_feats, vis_valid_mask = None, None

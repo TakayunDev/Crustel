@@ -789,10 +789,12 @@ class PickerPane(WorkerPane):
         self.present(None)
         self.history_box.setCurrentIndex(-1)
 
+        query_prefix = t("picker.query_label") + " "
+
         def report(text, step, count):
             nonlocal source
-            if text.startswith("基準画像: "):
-                source = Path(text.partition(": ")[2]).absolute()
+            if text.startswith(query_prefix):
+                source = Path(text.removeprefix(query_prefix)).absolute()
             self.line.emit(text, step)
 
         pool_size = candidate_count(mode, limit)

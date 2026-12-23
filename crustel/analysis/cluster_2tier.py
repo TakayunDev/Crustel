@@ -22,6 +22,7 @@ from tqdm import tqdm
 
 from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
 from crustel.analysis import resource_limits as limits
+from crustel.core.i18n_manager import t
 
 # ==========================================
 # 設定（--input / --output / --db は実行時に必ず指定）
@@ -750,16 +751,16 @@ def get_device() -> torch.device:
         # Parallelize across images, not again inside every preprocessing thread.
         torch.set_num_threads(1)
         dev = torch.device("cuda")
-        print(f"使用デバイス: GPU ({torch.cuda.get_device_name(0)})", flush=True)
+        print(f"{t('worker.device')}: GPU ({torch.cuda.get_device_name(0)})", flush=True)
     else:
         dev = torch.device("cpu")
-        print("使用デバイス: CPU", flush=True)
+        print(f"{t('worker.device')}: CPU", flush=True)
     return dev
 
 
 def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
     """Describe the purpose of this function."""
-    print(f"モデルとタグ一覧をロード中: {repo_id}", flush=True)
+    print(f"{t('worker.model')}: {repo_id}", flush=True)
     model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True, cache_dir=model_cache)
     model.eval().to(device)
 
@@ -767,7 +768,7 @@ def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
     transform = create_transform(**config, is_training=False)
     if device.type == "cuda" and CudaPreprocess.supports(transform):
         transform = CudaPreprocess(transform, device)
-        print("画像の縮小・正規化: GPU", flush=True)
+        print(f"{t('worker.resize')}: GPU", flush=True)
 
     csv_path = hf_hub_download(repo_id=repo_id, filename="selected_tags.csv", cache_dir=model_cache)
     tags_df = pd.read_csv(csv_path)
@@ -845,7 +846,7 @@ def preprocess_image_wd(path: Path, transform) -> tuple[Path, torch.Tensor] | No
             tensor = tensor[[2, 1, 0], :, :]  # RGB -> BGR
             return path, tensor
     except Exception as e:
-        tqdm.write(f"スキップ: {path} ({e})")
+        tqdm.write(f"{t('worker.skip')}: {path} ({e})")
         return None
 
 
@@ -905,7 +906,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
 
     use_amp = device.type == "cuda"
 
-    with tqdm(total=len(files), desc=f"{repo_id} タグ特徴抽出", unit="枚") as pbar:
+    with tqdm(total=len(files), desc=f"{repo_id} {t('worker.extract')}", unit=t("worker.unit")) as pbar:
         batches = iter_batches(files, transform, prefetch=use_amp and not limits.limited_gpu(device),
                                size=limits.batch_size(BATCH_SIZE, device))
         for count, (valid_paths, batch_tensor) in batches:
@@ -1039,7 +1040,7 @@ def classify_event_or_clothing(
 def scan_image_files(folder: Path) -> list[Path]:
     """Describe the purpose of this function."""
     if not folder.exists():
-        raise FileNotFoundError(f"ディレクトリが見つかりません: {folder}")
+        raise FileNotFoundError(t("common.folder_not_found", path=folder))
     return [
         p
         for p in sorted(folder.rglob("*"))
@@ -1113,17 +1114,17 @@ def main(
     device = get_device()
     current_files = scan_image_files(image_dir)
     if not current_files:
-        print("対象の画像ファイルが見つかりませんでした。", flush=True)
+        print(t("worker.empty"), flush=True)
         return
 
     recomputed_features = False
     cached = None
     if use_cache and cache_file.exists():
-        print(f"DBから読み込み中: {cache_file}", flush=True)
+        print(f"{t('worker.load')}: {cache_file}", flush=True)
         try:
             cached = _load_features(cache_file, tag_model)
         except (zipfile.BadZipFile, EOFError, ValueError, KeyError, zlib.error) as exc:
-            print(f"DBを読み込めないため特徴量を再計算します: {exc}", flush=True)
+            print(f"{t('worker.retry')}: {exc}", flush=True)
 
     if cached is not None:
         cached_files, cached_probs_fp16, tag_names = cached
@@ -1142,12 +1143,12 @@ def main(
         new_files = [p for p in current_files if p not in cached_set]
 
         if removed_count == 0 and len(new_files) == 0:
-            print(f"差分なし: DB登録済み {len(cached_files)} 枚を使用します。", flush=True)
+            print(f"{t('worker.cached')}: {len(cached_files)}", flush=True)
             files = cached_files
             probs_fp16 = cached_probs_fp16
         else:
             print(
-                f"差分検知: 新規追加 {len(new_files)} 枚 / 削除除外 {removed_count} 枚",
+                f"{t('worker.changes')}: +{len(new_files)} / -{removed_count}",
                 flush=True,
             )
             kept_files = [cached_files[i] for i in keep_indices]
@@ -1181,7 +1182,7 @@ def main(
                 probs_fp16 = kept_probs
 
             if len(files) == 0:
-                print("有効な画像ファイルが残っていません。", flush=True)
+                print(t("worker.empty"), flush=True)
                 return
 
             order = sorted(range(len(files)), key=lambda i: str(files[i]))
@@ -1191,7 +1192,7 @@ def main(
         valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device, model_cache, tag_model)
         recomputed_features = True
         if not valid_files:
-            print("有効な画像ファイルが見つかりませんでした。", flush=True)
+            print(t("worker.empty"), flush=True)
             return
         order = sorted(range(len(valid_files)), key=lambda i: str(valid_files[i]))
         files = [valid_files[i] for i in order]
@@ -1204,8 +1205,8 @@ def main(
     sub_labels: list[str] = []
     tier_paths: list[str] = []
 
-    print(f"階層振り分けを開始します（対象: {len(files)} 枚）", flush=True)
-    with tqdm(total=len(files), desc="階層振り分け", unit="枚") as pbar:
+    print(f"{t('worker.classify')}: {len(files)}", flush=True)
+    with tqdm(total=len(files), desc=t("worker.classify"), unit=t("worker.unit")) as pbar:
         for idx, src_path in enumerate(files):
             row = probs_f32[idx]
             top_label = classify_subject(row, tag_to_idx)
@@ -1218,7 +1219,7 @@ def main(
             pbar.update(1)
 
     if not dry_run and (use_cache or recomputed_features or not cache_file.exists()):
-        print("特徴量DBを保存中...", flush=True)
+        print(t("worker.save"), flush=True)
         save_cache(
             cache_file,
             files,
@@ -1229,9 +1230,9 @@ def main(
             tier_paths,
             tag_model=tag_model,
         )
-        print(f"DBへ階層分類結果を保存しました: {cache_file}", flush=True)
+        print(f"{t('worker.saved')}: {cache_file}", flush=True)
 
-    print("階層振り分けが完了しました。", flush=True)
+    print(t("common.done"), flush=True)
 
 
 def cli():

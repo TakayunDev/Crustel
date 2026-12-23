@@ -92,6 +92,10 @@ def unregister_language_listener(callback: Callable[[str], None]) -> None:
         _listeners.remove(callback)
 
 
+def folder_title(name: str) -> str:
+    return t("common.root_folder") if name == "." else name
+
+
 def t(key: str, **kwargs: object) -> str:
     """Describe the purpose of this function."""
     active_map = _load_catalog(_current_lang)
