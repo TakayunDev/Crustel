@@ -619,6 +619,8 @@ class PickerPane(WorkerPane):
         self.grid.clicked.connect(self.explore_result)
         self.grid.backRequested.connect(self.back_btn.click)
         self.viewer.explored.connect(self.update_exploration)
+        self.viewer.photoFavoritesChanged.connect(self.refresh_actions)
+        self.viewer.photoFavoritesChanged.connect(self.grid.viewport().update)
         self.viewer.imageTrashed.connect(self.remove_image)
         self.grid.deleteRequested.connect(self.trash_current)
         self.grid.setItemDelegate(self.matches)
@@ -770,8 +772,7 @@ class PickerPane(WorkerPane):
             library.state["hunt"] = previous
             self.status.setText(t("memory.failed"))
             return
-        self.refresh_actions()
-        self.grid.viewport().update()
+        self.viewer.photoFavoritesChanged.emit()
         if self.viewer.mode == "favorites":
             self.viewer.render()
         if adding:

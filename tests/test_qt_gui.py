@@ -1588,6 +1588,28 @@ class QtGuiTests(TestCase):
         picker.copy_btn.click()
         self.wait_for(lambda: (Path(self.settings.pick_out_path()) / "1.png").is_file())
 
+    def test_viewer_photo_favorite(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.go("grid", self.files, 0)
+        view.favorite_btn.click()
+        self.assertTrue(view.favorite_btn.isChecked())
+        view.open_at(1)
+        self.assertFalse(view.favorite_btn.isChecked())
+        view.move_image(-1)
+        self.assertTrue(view.favorite_btn.isChecked())
+        with patch.object(view.collection, "save", return_value=False):
+            view.favorite_btn.click()
+        self.assertTrue(view.favorite_btn.isChecked())
+        self.win.reload()
+        self.wait_for(lambda: view.collection.ready)
+        view.show_shelf("favorites")
+        self.assertEqual(view.image_files, self.files[:1])
+        view.go("single", self.files, 0)
+        view.favorite_btn.click()
+        view.show_shelf("favorites")
+        self.assertFalse(view.cards)
+
     def test_world_cards_favorites_and_history(self):
         view = self.viewer
         self.wait_for(lambda: view.collection.ready)

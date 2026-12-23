@@ -51,6 +51,7 @@ class ViewerPane(QGroupBox):
     indexing = Signal(int, int)
     images_loaded = Signal()
     imageTrashed = Signal(object)
+    photoFavoritesChanged = Signal()
 
     def __init__(self, tasks, classifier):
         super().__init__()
@@ -98,6 +99,11 @@ class ViewerPane(QGroupBox):
         self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta_btn = button("", self.update_details)
         self.meta_btn.setCheckable(True)
+        self.favorite_btn = button("♡", self.toggle_photo_favorite)
+        self.favorite_btn.setCheckable(True)
+        self.favorite_btn.setFixedSize(24, 24)
+        self.favorite_btn.setStyleSheet("padding: 0; border-radius: 12px;")
+        self.photoFavoritesChanged.connect(self.refresh_photo_favorite)
         self.summary = label(muted=True)
         self.summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.metadata = QTextBrowser()
@@ -136,7 +142,8 @@ class ViewerPane(QGroupBox):
         block.setVerticalSpacing(5)
         block.setColumnStretch(1, 1)
         block.addWidget(self.meta_btn, 0, 0)
-        block.addWidget(self.summary, 0, 1, 1, 2)
+        block.addWidget(self.summary, 0, 1)
+        block.addWidget(self.favorite_btn, 0, 2, Qt.AlignRight | Qt.AlignVCenter)
         block.addWidget(self.metadata, 1, 0, 1, 3)
         block.addWidget(self.category_title, 2, 0, Qt.AlignCenter)
         block.addWidget(self.category_label, 2, 1, 1, 2)
@@ -238,6 +245,8 @@ class ViewerPane(QGroupBox):
             btn.setText(t("memory."+key))
         self.world_btn.setText(t("common.open_world"))
         self.meta_btn.setText(t("viewer.metadata"))
+        self.favorite_btn.setToolTip(t("memory.favorites"))
+        self.favorite_btn.setAccessibleName(t("memory.favorites"))
         self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
         self.tag_button.setText(t("viewer.tag_search"))
         self.tag_feedback.clear()
@@ -430,12 +439,35 @@ class ViewerPane(QGroupBox):
             card.favorite = card.key in library.favorites
         return cards
 
+    def refresh_photo_favorite(self):
+        if self.mode in CARD_MODES or not 0 <= self.current_idx < len(self.image_files):
+            return
+        liked = "photo:" + str(self.image_files[self.current_idx]) in self.collection.favorites
+        self.favorite_btn.setChecked(liked)
+        self.favorite_btn.setText("♥" if liked else "♡")
+
+    def toggle_photo_favorite(self):
+        if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
+            self._toggle_favorite_key("photo:" + str(self.image_files[self.current_idx]))
+
+    def _toggle_favorite_key(self, key):
+        library = self.collection
+        library.favorites.symmetric_difference_update({key})
+        if not library.save():
+            library.favorites.symmetric_difference_update({key})
+            library.state["favorites"] = sorted(library.favorites)
+            self.refresh_photo_favorite()
+            self.notice.announce(t("memory.failed"))
+            return False
+        if key.startswith("photo:"):
+            self.photoFavoritesChanged.emit()
+        return True
+
     def toggle_favorite(self, number):
         card = self.cards[number]
-        self.collection.favorites.symmetric_difference_update({card.key})
+        if not self._toggle_favorite_key(card.key):
+            return
         card.favorite = not card.favorite
-        if not self.collection.save():
-            self.notice.announce(t("memory.failed"))
         if self.mode == "favorites":
             self.render()
         else:
@@ -849,6 +881,7 @@ class ViewerPane(QGroupBox):
         self.details.setVisible(visible)
         if not visible:
             return
+        self.refresh_photo_favorite()
         path = self.image_files[self.current_idx]
         if self.mode == "single" and str(path) not in self.collection.seen:
             self.collection.seen.add(str(path))
