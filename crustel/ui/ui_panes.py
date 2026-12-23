@@ -8,10 +8,10 @@ from pathlib import Path
 import re
 
 from PySide6.QtCore import QEvent, QFile, QSize, QStringListModel, Qt, QTimer, Signal
-from PySide6.QtGui import QShortcut, QKeySequence
+from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QMessageBox, QSizePolicy,
-    QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 import image_actions
@@ -45,6 +45,61 @@ SHELVES = ("memories", "worlds", "awards", "favorites")
 CARD_MODES = ("folders", *SHELVES)
 
 
+class ShelfButton(QPushButton):
+    """Draw the navigation symbols on a 24-unit grid."""
+
+    def __init__(self, mode, callback):
+        super().__init__()
+        self.setFixedSize(34, 34)
+        self.setCheckable(True)
+        self.setAutoDefault(False)
+        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(lambda checked: callback())
+        path = self.symbol = QPainterPath()
+        if mode == "folders":
+            path.moveTo(2, 5)
+            for x, y in [(9, 5), (12, 8), (22, 8), (22, 20), (2, 20)]:
+                path.lineTo(x, y)
+            path.closeSubpath()
+        elif mode == "memories":
+            path.addRoundedRect(3, 5, 18, 16, 2, 2)
+            path.moveTo(3, 10)
+            path.lineTo(21, 10)
+            for x in (8, 16):
+                path.moveTo(x, 3)
+                path.lineTo(x, 7)
+        elif mode == "worlds":
+            path.addEllipse(2, 2, 20, 20)
+            path.addEllipse(8, 2, 8, 20)
+            path.moveTo(2, 12)
+            path.lineTo(22, 12)
+        elif mode == "awards":
+            path.moveTo(6, 4)
+            path.lineTo(18, 4)
+            path.cubicTo(18, 19, 6, 19, 6, 4)
+            for x, edge in ((6, 1), (18, 23)):
+                path.moveTo(x, 6)
+                path.cubicTo(edge, 5, edge, 12, 12 + (x - 12) * .75, 12)
+            path.moveTo(12, 15)
+            path.lineTo(12, 21)
+            path.moveTo(8, 21)
+            path.lineTo(16, 21)
+        elif mode == "favorites":
+            path.moveTo(12, 21)
+            path.cubicTo(-8, 8, 7, -1, 12, 7)
+            path.cubicTo(17, -1, 32, 8, 12, 21)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(5, 5)
+        palette = self.palette()
+        color = palette.highlightedText() if self.isChecked() else palette.buttonText()
+        painter.setPen(QPen(color, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPath(self.symbol)
+
+
 class ViewerPane(QGroupBox):
     similar = Signal(object)
     explored = Signal()
@@ -74,7 +129,7 @@ class ViewerPane(QGroupBox):
         self.callbacks = []
         self.back_btn = button("←", self.navigate_back)
         self.next_btn = button("→", self.navigate_forward)
-        self.folders_btn = button("", self.show_folders)
+        self.folders_btn = ShelfButton("folders", self.show_folders)
         self.combo = ThemedComboBox()
         self.combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.combo.setMinimumContentsLength(8)
@@ -173,7 +228,8 @@ class ViewerPane(QGroupBox):
         self.cards = []
         self.card_delegate = CardDelegate(self.grid)
         self.card_delegate.favorite.connect(self.toggle_favorite)
-        self.shelves = {key: button("", partial(self.show_shelf, key)) for key in SHELVES}
+        self.shelves = {key: ShelfButton(key, partial(self.show_shelf, key)) for key in SHELVES}
+        self.navigation = {"folders": self.folders_btn, **self.shelves}
         self.world_btn = button("", self.visit_world)
         self.world_btn.hide()
         self.notice = CollectionNotice()
@@ -201,12 +257,22 @@ class ViewerPane(QGroupBox):
         self.next_image = button("›", lambda: self.move_image(1))
         self.find_btn = button("", self.find)
         layout = QVBoxLayout(self)
-        layout.addWidget(row(self.back_btn, self.next_btn, self.folders_btn, self.combo, self.toggle))
+        layout.addWidget(row(self.back_btn, self.next_btn, self.combo, self.toggle))
         layout.addWidget(row(self.tag_input, self.tag_button, self.tag_feedback))
-        layout.addWidget(row(self.crumb, self.crumb_count, *self.shelves.values()))
-        layout.addWidget(self.notice)
-        layout.addWidget(self.details)
-        layout.addWidget(self.stack, 1)
+        body = QHBoxLayout()
+        sidebar = QVBoxLayout()
+        sidebar.setSpacing(5)
+        for btn in self.navigation.values():
+            sidebar.addWidget(btn)
+        sidebar.addStretch()
+        body.addLayout(sidebar)
+        content = QVBoxLayout()
+        content.addWidget(row(self.crumb, self.crumb_count))
+        content.addWidget(self.notice)
+        content.addWidget(self.details)
+        content.addWidget(self.stack, 1)
+        body.addLayout(content, 1)
+        layout.addLayout(body, 1)
         self.zoom_controls = ThumbnailZoom(self.grid)
         layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image,
                              self.find_btn, self.zoom_controls))
@@ -240,9 +306,10 @@ class ViewerPane(QGroupBox):
         self.setTitle(t("viewer.title"))
         self.back_btn.setToolTip(t("common.back"))
         self.next_btn.setToolTip(t("common.forward"))
-        self.folders_btn.setText(t("viewer.bc_folders"))
-        for key, btn in self.shelves.items():
-            btn.setText(t("memory."+key))
+        for key, btn in self.navigation.items():
+            title = t("viewer.bc_folders" if key == "folders" else "memory."+key)
+            btn.setToolTip(title)
+            btn.setAccessibleName(title)
         self.world_btn.setText(t("common.open_world"))
         self.meta_btn.setText(t("viewer.metadata"))
         self.favorite_btn.setToolTip(t("memory.favorites"))
@@ -485,7 +552,8 @@ class ViewerPane(QGroupBox):
             self.cards = self.shelf_cards()
             self.image_files = [card.paths[0] if card.paths else None for card in self.cards]
             self.current_idx = min(max(0, self.current_idx), len(self.cards)-1)
-        for key, btn in self.shelves.items():
+        for key, btn in self.navigation.items():
+            btn.setChecked(self.mode == key)
             btn.setEnabled(bool(self.all_image_files) and self.mode != key)
         single = self.mode == "single"
         self.back_btn.setEnabled(bool(self.history))

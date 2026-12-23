@@ -1610,6 +1610,20 @@ class QtGuiTests(TestCase):
         view.show_shelf("favorites")
         self.assertFalse(view.cards)
 
+    def test_viewer_sidebar(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        for mode, btn in view.navigation.items():
+            self.assertTrue(btn.toolTip())
+            self.assertEqual(btn.accessibleName(), btn.toolTip())
+            self.assertEqual(btn.text(), "")
+            btn.click()
+            self.assertEqual(view.mode, mode)
+            self.assertEqual([b for b in view.navigation.values() if b.isChecked()], [btn])
+        view.navigate_back()
+        self.assertTrue(view.shelves["awards"].isChecked())
+        self.assertFalse(view.shelves["favorites"].isChecked())
+
     def test_world_cards_favorites_and_history(self):
         view = self.viewer
         self.wait_for(lambda: view.collection.ready)
