@@ -285,13 +285,15 @@ class _ImageKeys:
         super().focusOutEvent(event)
 
     def keyPressEvent(self, event):
-        if event.modifiers() == Qt.NoModifier and event.key() in (Qt.Key_Space, Qt.Key_Backspace):
+        if event.modifiers() == Qt.NoModifier and event.key() in (Qt.Key_Space, Qt.Key_Backspace, Qt.Key_Delete):
             event.accept()
             if event.isAutoRepeat():
                 return
             double = self.space_timer.isActive()
             self.space_timer.stop()
-            if event.key() == Qt.Key_Backspace:
+            if event.key() == Qt.Key_Delete:
+                self.deleteRequested.emit()
+            elif event.key() == Qt.Key_Backspace:
                 self.backRequested.emit()
             else:
                 if not double:
@@ -303,6 +305,7 @@ class _ImageKeys:
 
 
 class ImageGrid(_ImageKeys, QListView):
+    deleteRequested = Signal()
     zoomChanged = Signal(int, bool, bool)
     menuRequested = Signal(int, object)
     chosen = Signal(int)
@@ -543,6 +546,7 @@ class ImageGrid(_ImageKeys, QListView):
 
 
 class Photo(_ImageKeys, QGraphicsView):
+    deleteRequested = Signal()
     closeRequested = Signal()
     menuRequested = Signal(object)
     backRequested = Signal()

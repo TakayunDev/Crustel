@@ -1,4 +1,7 @@
 {
+  "viewer.trash": "Mettre l’original à la corbeille",
+  "viewer.trash_prompt": "Mettre l’image originale à la corbeille ?\nElle sera retirée de son dossier sur le disque.\n\n{path}",
+  "viewer.trash_failed": "Impossible de mettre l’image originale à la corbeille.\n\n{path}",
   "worker.device": "Périphérique",
   "worker.model": "Chargement du modèle et des tags",
   "worker.resize": "Redimensionnement et normalisation",

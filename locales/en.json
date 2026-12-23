@@ -1,4 +1,7 @@
 {
+  "viewer.trash": "Move original to Recycle Bin",
+  "viewer.trash_prompt": "Move the original image to the Recycle Bin?\nThis removes it from its folder on disk.\n\n{path}",
+  "viewer.trash_failed": "Could not move the original image to the Recycle Bin.\n\n{path}",
   "worker.device": "Device",
   "worker.model": "Loading model and tags",
   "worker.resize": "Image resizing and normalization",

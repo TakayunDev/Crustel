@@ -37,8 +37,9 @@ def load_categories(db):
             for name, top, sub in zip(data["files"].tolist(), data["top_labels"].tolist(),
                                       data["sub_labels"].tolist(), strict=True):
                 path = Path(name)
-                if path.is_file():
-                    album = grouped.setdefault(top, {}).setdefault(sub, [])
+                if not path.is_file():
+                    continue
+                album = grouped.setdefault(top, {}).setdefault(sub, [])
                 locations[path] = (top, sub, len(album))
                 album.append(path)
     return grouped, locations
@@ -582,6 +583,8 @@ class PickerPane(WorkerPane):
         self.grid.clicked.connect(self.explore_result)
         self.grid.backRequested.connect(self.back_btn.click)
         self.viewer.explored.connect(self.update_exploration)
+        self.viewer.imageTrashed.connect(self.remove_image)
+        self.grid.deleteRequested.connect(self.trash_current)
         self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
         self.grid.menuRequested.connect(self.context)
@@ -658,7 +661,34 @@ class PickerPane(WorkerPane):
                  (t("picker.copy_selected"), self.copy_selected)]
         path = self.items[number][1]
         extra.extend(self.viewer.image_navigation_actions(path))
-        image_menu(self, pos, path, self.search, extra)
+        image_menu(self, pos, path, self.search, extra, trash=self.viewer.trash_image)
+
+    def trash_current(self):
+        index = self.grid.currentIndex()
+        if index.isValid() and self.grid.selectionModel().isSelected(index):
+            self.viewer.trash_image(self.items[index.row()][1], self)
+
+    def remove_image(self, path):
+        self.matches.dismiss()
+        if self.query.text() == str(path):
+            self.query.clear()
+        number = self.grid.currentIndex().row()
+        for i in reversed(range(len(self.history))):
+            entry = self.history[i]
+            if entry.source == path:
+                self.history.pop(i)
+                self.history_box.removeItem(i)
+                continue
+            entry.items = [item for item in entry.items if item[1] != path]
+            self.history_box.setItemText(i, self.search_summary(entry))
+        if self.current and self.current.source == path:
+            self.present(None)
+            self.status.clear()
+            self.history_box.setCurrentIndex(-1)
+        elif self.current:
+            self.present(self.current)
+            if self.items:
+                self.grid.select(min(max(number, 0), len(self.items)-1))
 
     def open(self, number, single):
         if self.items:
@@ -736,6 +766,14 @@ class PickerPane(WorkerPane):
         self.mode_box.setCurrentIndex(MODES.index(entry.mode))
         self.present(entry)
 
+    @staticmethod
+    def search_summary(entry):
+        if not entry.items:
+            return entry.source.name
+        best = max(score(raw) for raw, _ in entry.items)
+        count = t("viewer.folder_count", count=len(entry.items))
+        return f"{best:.2f}%  ·  {count}  ·  {entry.source.name}"
+
     def present(self, entry):
         self.current = entry
         self.matches.reference = None
@@ -808,7 +846,8 @@ class PickerPane(WorkerPane):
             if code:
                 self.failed(errors or t("picker.exit_code", code=code))
                 return
-            if not items:
+            items = [item for item in items if item[1].is_file()]
+            if not items or not source.is_file():
                 self.status.setText(t("common.no_result"))
                 return
             filtered = filter_results(items, source, mode, limit, self.viewer.collection,
@@ -819,10 +858,7 @@ class PickerPane(WorkerPane):
             if len(self.history) > 30:
                 self.history.pop(0)
                 self.history_box.removeItem(0)
-            best = max((score(raw) for raw, _ in filtered), default=0)
-            count = t("viewer.folder_count", count=len(filtered))
-            summary = f"{best:.2f}%  ·  {count}  ·  {source.name}" if filtered else source.name
-            self.history_box.addItem(summary)
+            self.history_box.addItem(self.search_summary(entry))
             self.history_box.setCurrentIndex(len(self.history)-1)
             self.history_box.setItemData(len(self.history)-1, str(source), Qt.ToolTipRole)
             self.present(entry)

@@ -1,4 +1,7 @@
 {
+  "viewer.trash": "將原始圖片移至資源回收筒",
+  "viewer.trash_prompt": "確定要將原始圖片移至資源回收筒嗎？\n圖片將從儲存資料夾中移除。\n\n{path}",
+  "viewer.trash_failed": "無法將原始圖片移至資源回收筒。\n\n{path}",
   "worker.device": "使用裝置",
   "worker.model": "正在載入模型和標籤",
   "worker.resize": "圖片縮放與正規化",

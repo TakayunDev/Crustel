@@ -195,7 +195,7 @@ def invoke(parent, callback):
         QMessageBox.warning(parent, t("common.error"), str(exc))
 
 
-def image_menu(parent, position, path: Path, similar, extra=()):
+def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None):
     menu = QMenu(parent)
     for title, callback in extra:
         menu.addAction(title, callback)
@@ -203,5 +203,8 @@ def image_menu(parent, position, path: Path, similar, extra=()):
     menu.addSeparator()
     for title, callback in image_actions.menu_items(path):
         menu.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
+    if trash is not None:
+        menu.addSeparator()
+        menu.addAction(t("viewer.trash") + "\tDel", lambda: trash(path, parent))
     menu.exec(position)
     menu.deleteLater()

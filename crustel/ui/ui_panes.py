@@ -7,10 +7,10 @@ from html import escape
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QFile, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QSizePolicy,
+    QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QMessageBox, QSizePolicy,
     QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -24,7 +24,7 @@ from crustel.core.i18n_manager import folder_title, t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
-from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, button, image_menu, invoke, label, row
+from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -50,6 +50,7 @@ class ViewerPane(QGroupBox):
     explored = Signal()
     indexing = Signal(int, int)
     images_loaded = Signal()
+    imageTrashed = Signal(object)
 
     def __init__(self, tasks, classifier):
         super().__init__()
@@ -179,6 +180,8 @@ class ViewerPane(QGroupBox):
         self.grid.backRequested.connect(self.back_btn.click)
         self.grid.doubleClicked.connect(lambda index: self.open_at(index.row()))
         self.grid.menuRequested.connect(self.context)
+        self.grid.deleteRequested.connect(self.trash_current)
+        self.photo.deleteRequested.connect(self.trash_current)
         self.photo.closeRequested.connect(self.switch_mode)
         self.photo.backRequested.connect(self.back_btn.click)
         self.photo.menuRequested.connect(lambda pos: self.context(self.current_idx, pos))
@@ -241,11 +244,14 @@ class ViewerPane(QGroupBox):
         self.tag_help.setToolTip(t("viewer.tag_and"))
         self.tag_help.setAccessibleName(t("viewer.tag_and"))
         self.find_btn.setText(t("viewer.to_similar"))
+        self.refresh_folders()
+        self.render()
+
+    def refresh_folders(self):
         self.combo.clear()
         self.combo.addItem(t("common.all"))
         for name, files in self.groups.items():
             self.combo.addItem(f"{folder_title(name)} ({len(files):,})", name)
-        self.render()
 
     def reload(self, root, cache):
         self.scan_id += 1
@@ -280,6 +286,8 @@ class ViewerPane(QGroupBox):
             def indexed(info):
                 if scan_id != self.scan_id:
                     return
+                if files is not self.all_image_files:
+                    info = {p: info[p] for p in self.all_image_files if p in info}
                 if not self.collection.populate(info, self.groups):
                     self.notice.announce(t("memory.failed"))
                 self.refresh_collection()
@@ -607,6 +615,10 @@ class ViewerPane(QGroupBox):
         if self.mode in CARD_MODES:
             menu = QMenu(self)
             menu.addAction(t("viewer.ctx_open_folder"), lambda: self.open_at(number))
+            if self.is_photo_card(number):
+                path = self.image_files[number]
+                menu.addSeparator()
+                menu.addAction(t("viewer.trash") + "\tDel", lambda: self.trash_image(path, self))
             menu.exec(pos)
             menu.deleteLater()
         elif number >= 0:
@@ -615,7 +627,74 @@ class ViewerPane(QGroupBox):
             extra = self.image_navigation_actions(path)
             if fixed or "photo:"+str(path) in self.collection.favorites:
                 extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
-            image_menu(self, pos, path, self.similar.emit, extra)
+            image_menu(self, pos, path, self.similar.emit, extra, trash=self.trash_image)
+
+    def is_photo_card(self, number):
+        return (self.mode == "favorites" and 0 <= number < len(self.cards)
+                and self.cards[number].key.startswith("photo:"))
+
+    def trash_current(self):
+        number = self.current_idx if self.mode == "single" else self.grid.currentIndex().row()
+        if self.mode in CARD_MODES and not self.is_photo_card(number):
+            return
+        if 0 <= number < len(self.image_files):
+            self.trash_image(self.image_files[number], self)
+
+    def trash_image(self, path, parent):
+        title = t("viewer.trash")
+        target = path.absolute()
+        if path not in self.all_image_files or not path.is_file():
+            QMessageBox.warning(parent, title, t("viewer.trash_failed", path=target))
+            return
+        dialog = YesNoDialog(parent, title, t("viewer.trash_prompt", path=target))
+        dialog.setIcon(QMessageBox.Warning)
+        dialog.setTextFormat(Qt.PlainText)
+        confirmed = dialog.exec() == QMessageBox.Yes
+        dialog.deleteLater()
+        if not confirmed:
+            return
+        if path not in self.all_image_files or not target.is_file() or not QFile(str(target)).moveToTrash():
+            QMessageBox.warning(parent, title, t("viewer.trash_failed", path=target))
+            return
+        self.remove_image(path)
+        self.classifier.refresh_categories()
+        self.imageTrashed.emit(path)
+
+    def remove_image(self, path):
+        # Replace lists instead of mutating the snapshot used by the background scan.
+        self.all_image_files = [p for p in self.all_image_files if p != path]
+        for name, paths in list(self.groups.items()):
+            if path in paths:
+                self.groups[name] = [p for p in paths if p != path]
+                if not self.groups[name]:
+                    del self.groups[name]
+                break
+        info = self.collection.info.pop(path, None)
+        if info and info[1] in self.collection.worlds:
+            worlds = self.collection.worlds
+            worlds[info[1]] = [p for p in worlds[info[1]] if p != path]
+            if not worlds[info[1]]:
+                del worlds[info[1]]
+        self._tag_index.pop(path.absolute(), None)
+
+        def without_image(state):
+            mode, folder, paths, number, badges, tags = state
+            if mode in CARD_MODES or path not in paths:
+                return state
+            number -= paths[:number].count(path)
+            paths = [p for p in paths if p != path]
+            if not paths:
+                return None
+            return mode, folder, paths, min(number, len(paths)-1), badges, tags
+
+        self.history = list(filter(None, map(without_image, self.history)))
+        self.forward = list(filter(None, map(without_image, self.forward)))
+        state = without_image(self.snapshot())
+        if state is None:
+            state = self.history.pop() if self.history else ("grid", None, self.all_image_files,
+                                                            0 if self.all_image_files else -1, {}, ())
+        self.refresh_folders()
+        self.apply(state)
 
     def set_tag_index(self, index):
         self._tag_index = index

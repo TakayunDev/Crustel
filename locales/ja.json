@@ -1,4 +1,7 @@
 {
+  "viewer.trash": "元画像をごみ箱に移動",
+  "viewer.trash_prompt": "元画像をごみ箱に移動しますか？\n保存先からも削除されます。\n\n{path}",
+  "viewer.trash_failed": "元画像をごみ箱に移動できませんでした。\n\n{path}",
   "worker.device": "使用デバイス",
   "worker.model": "モデルとタグ一覧をロード中",
   "worker.resize": "画像の縮小・正規化",

@@ -1,4 +1,7 @@
 {
+  "viewer.trash": "将原图移至回收站",
+  "viewer.trash_prompt": "要将原图移至回收站吗？\n原图将从保存文件夹中删除。\n\n{path}",
+  "viewer.trash_failed": "无法将原图移至回收站。\n\n{path}",
   "worker.device": "使用设备",
   "worker.model": "正在加载模型和标签",
   "worker.resize": "图像缩放与归一化",

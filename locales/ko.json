@@ -1,4 +1,7 @@
 {
+  "viewer.trash": "원본 이미지를 휴지통으로 이동",
+  "viewer.trash_prompt": "원본 이미지를 휴지통으로 이동할까요?\n저장된 폴더에서도 삭제됩니다.\n\n{path}",
+  "viewer.trash_failed": "원본 이미지를 휴지통으로 이동할 수 없습니다.\n\n{path}",
   "worker.device": "사용 장치",
   "worker.model": "모델 및 태그 불러오는 중",
   "worker.resize": "이미지 크기 조절 및 정규화",

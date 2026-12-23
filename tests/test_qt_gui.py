@@ -59,6 +59,79 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_delete_requires_confirmation_and_ignores_non_image_controls(self):
+        view = self.viewer
+        view.grid.select(1)
+        prompts = []
+        with (patch.object(YesNoDialog, "exec", lambda dialog: prompts.append(dialog) or QMessageBox.No),
+              patch("crustel.ui.ui_panes.QFile") as file):
+            QTest.keyClick(view.grid, Qt.Key_Delete)
+            self.assertEqual(len(prompts), 1)
+            prompt = prompts[0]
+            self.assertIn(str(self.files[1]), prompt.text())
+            self.assertEqual(prompt.defaultButton(), prompt.button(QMessageBox.No))
+            self.assertEqual(prompt.icon(), QMessageBox.Warning)
+            QTest.keyClick(view.tag_input, Qt.Key_Delete)
+            view.show_folders()
+            QTest.keyClick(view.grid, Qt.Key_Delete)
+            self.assertEqual(len(prompts), 1)
+            file.assert_not_called()
+        self.assertTrue(self.files[1].is_file())
+
+    def test_delete_single_photo_and_navigate_back(self):
+        view = self.viewer
+        path = self.files[1]
+        view.open_at(1)
+        self.wait_for(lambda: view.photo_job.done() and view.metadata_job.done() and view.collection.ready)
+        with (patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes),
+              patch("crustel.ui.ui_panes.QFile") as file):
+            file.return_value.moveToTrash.side_effect = lambda: path.rename(self.root / "trash.tmp")
+            QTest.keyClick(view.photo, Qt.Key_Delete)
+            file.assert_called_once_with(str(path))
+        self.assertEqual(view.mode, "single")
+        self.assertEqual(view.image_files[view.current_idx], self.files[2])
+        view.navigate_back()
+        self.assertEqual(view.image_files, [self.files[0], self.files[2]])
+        self.assertNotIn(path, view.all_image_files)
+        self.wait_for(lambda: self.files[2] in self.win.classifier.locations)
+        self.assertNotIn(path, self.win.classifier.locations)
+
+    def test_context_trash_uses_clicked_image_and_handles_failure(self):
+        from PySide6.QtWidgets import QMenu
+
+        class TestMenu(QMenu):
+            def exec(self, pos):
+                self.actions()[-1].trigger()
+
+        view = self.viewer
+        view.grid.select(0)
+        with (patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes),
+              patch("crustel.ui.ui_panes.QFile") as file,
+              patch.object(QMessageBox, "warning") as warning,
+              patch("crustel.ui.qt_support.QMenu", TestMenu)):
+            file.return_value.moveToTrash.return_value = False
+            view.context(2, None)
+            file.assert_called_once_with(str(self.files[2]))
+            warning.assert_called_once()
+        self.assertEqual(view.image_files, self.files)
+        self.assertTrue(self.files[2].is_file())
+
+    def test_delete_from_similarity_results(self):
+        from crustel.ui.similarity_cards import Search
+
+        picker = self.win.picker
+        entry = Search(self.files[0], 65, 20, "precise",
+                       [("[95%]", self.files[1]), ("[91%]", self.files[2])], ())
+        picker.history.append(entry)
+        picker.history_box.addItem("test")
+        picker.present(entry)
+        with (patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes),
+              patch("crustel.ui.ui_panes.QFile") as file):
+            QTest.keyClick(picker.grid, Qt.Key_Delete)
+            file.assert_called_once_with(str(self.files[1]))
+        self.assertEqual(picker.items, [("[91%]", self.files[2])])
+        self.assertNotIn(self.files[1], self.viewer.image_files)
+
     def test_root_folder_translates_without_rescanning(self):
         from crustel.core.i18n_manager import SUPPORTED_LANGS
 

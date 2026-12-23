@@ -1,4 +1,7 @@
 {
+  "viewer.trash": "Original in den Papierkorb verschieben",
+  "viewer.trash_prompt": "Das Originalbild in den Papierkorb verschieben?\nEs wird aus seinem Ordner entfernt.\n\n{path}",
+  "viewer.trash_failed": "Das Originalbild konnte nicht in den Papierkorb verschoben werden.\n\n{path}",
   "worker.device": "Gerät",
   "worker.model": "Modell und Tags werden geladen",
   "worker.resize": "Bildskalierung und Normalisierung",
