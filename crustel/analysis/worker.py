@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+import os
 import sys
+
+from crustel.core.i18n_manager import set_language
 
 
 def _restore_redirected_stdio() -> None:
@@ -36,11 +39,14 @@ def _restore_redirected_stdio() -> None:
 
 def main(args: list[str] | None = None) -> None:
     _restore_redirected_stdio()
+    set_language(os.environ.get("CRUSTEL_LANG", "ja"))
     worker_args = list(sys.argv[1:] if args is None else args)
     if not worker_args:
         raise SystemExit("Expected a worker module name.")
 
     worker_module = worker_args[0]
+    from .resource_limits import restrict_cpu
+    restrict_cpu()
     sys.argv = [f"{worker_module}.py", *worker_args[1:]]
 
     if worker_module == "cluster_2tier":

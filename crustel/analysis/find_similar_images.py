@@ -12,6 +12,9 @@ import time
 import numpy as np
 from PIL import Image
 import torch
+from crustel.analysis import resource_limits as limits
+from crustel.core.live_tags import snapshot
+from crustel.core.i18n_manager import t
 
 CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
 VISUAL_CACHE_FILE = Path(r"D:\Pictures\vrchat_visual_features.npz")
@@ -55,8 +58,8 @@ def print_progress(done: int, total: int, start_time: float, bar_width: int = 24
         eta_str = "00:00"
 
     msg = (
-        f"\rGPU視覚特徴を抽出中: [{bar}] {ratio * 100:5.1f}% "
-        f"({done:,}/{total:,}) | 経過 {format_seconds(elapsed)} | 残約 {eta_str}"
+        f"\r{t('worker.features')}: [{bar}] {ratio * 100:5.1f}% "
+        f"({done:,}/{total:,}) | {t('worker.elapsed')} {format_seconds(elapsed)} | {t('worker.remaining')} {eta_str}"
     )
     print(msg, end="", flush=True)
     if done >= total:
@@ -65,12 +68,18 @@ def print_progress(done: int, total: int, start_time: float, bar_width: int = 24
 
 def load_tag_db(cache_path: Path) -> tuple[list[Path], np.ndarray]:
     """Describe the purpose of this function."""
+    live = os.environ.get("CRUSTEL_LIVE_TAGS")
+    if live:
+        partial = snapshot(cache_path, live)
+        if partial:
+            files, rows = partial
+            return files, l2_normalize_np(rows.astype(np.float32))
     if not cache_path.exists():
-        raise FileNotFoundError(f"キャッシュDBが見つかりません: {cache_path}")
+        raise FileNotFoundError(t("picker.db_missing", path=cache_path))
 
-    data = np.load(cache_path, allow_pickle=False)
-    files = [Path(s) for s in data["files"].tolist()]
-    feats = data["X"].astype(np.float32)
+    with np.load(cache_path, allow_pickle=False) as data:
+        files = [Path(s) for s in data["files"].tolist()]
+        feats = data["X"].astype(np.float32)
     return files, l2_normalize_np(feats)
 
 
@@ -187,8 +196,8 @@ def load_or_build_visual_db(
             batch_imgs: list[np.ndarray] = []
             read_in_batch = 0
 
-            with ThreadPoolExecutor(max_workers=IO_WORKERS) as ex:
-                for idx, arr in ex.map(_read_resized_rgb, missing_tasks, chunksize=64):
+            with ThreadPoolExecutor(max_workers=limits.worker_count(IO_WORKERS)) as ex:
+                for idx, arr in ex.map(_read_resized_rgb, missing_tasks, buffersize=IO_WORKERS):
                     read_in_batch += 1
                     if arr is not None:
                         batch_indices.append(idx)
@@ -216,7 +225,8 @@ def load_or_build_visual_db(
                 break
             b_indices, b_imgs, consumed_count = item
             if b_imgs:
-                feats_gpu = _extract_batch_gpu(b_imgs, device).cpu().numpy()
+                with limits.gpu_budget(device):
+                    feats_gpu = _extract_batch_gpu(b_imgs, device).cpu().numpy()
                 for b_i, f_vec in zip(b_indices, feats_gpu):
                     vis_matrix[b_i] = f_vec
                     valid_mask[b_i] = True
@@ -232,7 +242,7 @@ def load_or_build_visual_db(
             files=np.array([str(p) for p in files]),
             V=vis_matrix.astype(np.float16),
         )
-        print(f"視覚特徴キャッシュを保存しました: {visual_cache_path}")
+        print(f"{t('worker.saved')}: {visual_cache_path}")
 
     norm_vis = l2_normalize_np(vis_matrix)
     return norm_vis, valid_mask
@@ -268,6 +278,20 @@ def find_query_indices(query: str, files: list[Path]) -> list[int]:
     ]
 
 
+def _similarities(features, query_idx, device):
+    if not limits.limited_gpu(device):
+        matrix = torch.from_numpy(features).to(device=device, dtype=torch.float32)
+        return matrix @ matrix[query_idx]
+    scores = torch.empty(len(features), dtype=torch.float32)
+    step = limits.batch_size(4096, device)
+    query = torch.from_numpy(features[query_idx]).to(device=device, dtype=torch.float32)
+    for start in range(0, len(features), step):
+        with limits.gpu_budget(device):
+            chunk = torch.from_numpy(features[start:start + step]).to(device=device, dtype=torch.float32)
+            scores[start:start + step] = (chunk @ query).cpu()
+    return scores
+
+
 @torch.inference_mode()
 def search_hybrid(
     query_idx: int,
@@ -281,8 +305,7 @@ def search_hybrid(
     min_sim: float = 0.0,
 ) -> list[tuple[float, float, float, Path]]:
     """Describe the purpose of this function."""
-    t_mat = torch.from_numpy(norm_tag_feats).to(device=device, dtype=torch.float32)
-    tag_sims_t = t_mat @ t_mat[query_idx]
+    tag_sims_t = _similarities(norm_tag_feats, query_idx, device)
 
     use_vis = (
         norm_vis_feats is not None
@@ -292,9 +315,8 @@ def search_hybrid(
     )
 
     if use_vis:
-        v_mat = torch.from_numpy(norm_vis_feats).to(device=device, dtype=torch.float32)
-        vis_sims_t = v_mat @ v_mat[query_idx]
-        valid_t = torch.from_numpy(vis_valid_mask).to(device=device)
+        vis_sims_t = _similarities(norm_vis_feats, query_idx, device)
+        valid_t = torch.from_numpy(vis_valid_mask).to(device=tag_sims_t.device)
         combined_t = torch.where(
             valid_t,
             alpha * tag_sims_t + (1.0 - alpha) * vis_sims_t,
@@ -341,7 +363,7 @@ def export_results(
             os.link(src, dst)
         except OSError:
             shutil.copy2(src, dst)
-    print(f"類似画像を出力しました: {target_dir}")
+    print(f"{t('worker.saved')}: {target_dir}")
 
 
 def run_once(
@@ -359,18 +381,18 @@ def run_once(
     """Describe the purpose of this function."""
     matched = find_query_indices(query, files)
     if not matched:
-        print(f"一致するファイルが見つかりませんでした: {query}")
+        print(f"{t('common.no_result')} {query}")
         return
 
     if len(matched) > 1:
-        print(f"'{query}' に {len(matched)} 件一致しました。先頭候補を使用します:")
+        print(f"{t('worker.first')} ({len(matched)}): {query}")
         for idx in matched[:5]:
             print(f"  - {files[idx]}")
 
     q_idx = matched[0]
     q_path = files[q_idx]
-    print(f"\n基準画像: {q_path}")
-    print(f"重み設定: タグ {alpha:.2f} / 見た目 {1.0 - alpha:.2f} | 上位 {top_k} 件:")
+    print(f"\n{t('picker.query_label')} {q_path}")
+    print(f"{t('worker.weights')}: {t('viewer.tags')} {alpha:.2f} / {t('worker.visual')} {1.0 - alpha:.2f} | {t('picker.top_label')} {top_k}")
 
     results = search_hybrid(
         q_idx,
@@ -384,12 +406,12 @@ def run_once(
         min_sim=min_sim,
     )
     if not results:
-        print("  条件を満たす類似画像はありませんでした。")
+        print(t("common.no_result"))
         return
 
     for rank, (total_s, t_s, v_s, path) in enumerate(results, start=1):
         print(
-            f"  {rank:2d}. [総合 {total_s:.4f} | タグ {t_s:.4f} | 見た目 {v_s:.4f}] {path}"
+            f"  {rank:2d}. [{total_s:.4f} | {t('viewer.tags')} {t_s:.4f} | {t('worker.visual')} {v_s:.4f}] {path}"
         )
 
     if out_dir is not None:
@@ -462,13 +484,13 @@ def main() -> None:
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"使用デバイス: {device}")
+    print(f"{t('worker.device')}: {device}")
 
     alpha = max(0.0, min(1.0, args.alpha))
-    batch_size = max(1, args.batch_size)
+    batch_size = limits.batch_size(max(1, args.batch_size), device)
 
     files, norm_tag_feats = load_tag_db(args.db)
-    print(f"タグDBロード完了: {len(files)} 枚分（{args.db}）")
+    print(f"{t('worker.cached')}: {len(files)} ({args.db})")
 
     if args.no_visual:
         norm_vis_feats, vis_valid_mask = None, None

@@ -6,12 +6,58 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, Signal, Qt
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QEvent, QObject, QSize, Signal, Qt
+from PySide6.QtGui import QKeySequence, QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
 from crustel.core.i18n_manager import t
+
+
+class YesNoDialog(QMessageBox):
+    def __init__(self, parent, title, message, default=QMessageBox.No):
+        super().__init__(QMessageBox.Question, title, message, QMessageBox.Yes | QMessageBox.No, parent)
+        self.setOption(QMessageBox.Option.DontUseNativeDialog, True)
+        self.show_mnemonics(False)
+        self.button(QMessageBox.Yes).setToolTip("Alt+Y")
+        self.button(QMessageBox.No).setToolTip("Alt+N")
+        self.setDefaultButton(default)
+
+    def show_mnemonics(self, visible):
+        marker = "&" if visible else ""
+        for result, label, key in ((QMessageBox.Yes, "common.yes", "Y"),
+                                   (QMessageBox.No, "common.no", "N")):
+            button = self.button(result)
+            button.setText(f"{t(label)} ({marker}{key})")
+            # Keep the explicit Alt handlers in charge of activation and repeat.
+            button.setShortcut(QKeySequence())
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.ActivationChange and not self.isActiveWindow():
+            self.show_mnemonics(False)
+        super().changeEvent(event)
+
+    def keyReleaseEvent(self, event):
+        if event.key() == Qt.Key_Alt and not event.isAutoRepeat():
+            self.show_mnemonics(False)
+        super().keyReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Alt and not event.isAutoRepeat():
+            self.show_mnemonics(True)
+        if event.modifiers() == Qt.AltModifier and event.key() in (Qt.Key_Y, Qt.Key_N):
+            event.accept()
+            if not event.isAutoRepeat():
+                self.button(QMessageBox.Yes if event.key() == Qt.Key_Y else QMessageBox.No).click()
+            return
+        super().keyPressEvent(event)
+
+    @classmethod
+    def ask(cls, parent, title, message, default=QMessageBox.No):
+        dialog = cls(parent, title, message, default)
+        result = dialog.exec()
+        dialog.deleteLater()
+        return result
 
 
 class ThemedComboBox(QComboBox):
@@ -179,7 +225,7 @@ def invoke(parent, callback):
         QMessageBox.warning(parent, t("common.error"), str(exc))
 
 
-def image_menu(parent, position, path: Path, similar, extra=()):
+def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None):
     menu = QMenu(parent)
     for title, callback in extra:
         menu.addAction(title, callback)
@@ -187,5 +233,8 @@ def image_menu(parent, position, path: Path, similar, extra=()):
     menu.addSeparator()
     for title, callback in image_actions.menu_items(path):
         menu.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
+    if trash is not None:
+        menu.addSeparator()
+        menu.addAction(t("viewer.trash") + "\tDel", lambda: trash(path, parent))
     menu.exec(position)
     menu.deleteLater()

@@ -32,6 +32,8 @@ In the first-launch tutorial, click **Set screenshot folder**, choose the folder
 
 To change folders later, open **File → Settings**. Press **F1** to reopen the tutorial.
 
+For faster CPU tagging, select **WD ViT v3 · CPU Lite (INT8)** under **File → Settings → Tagging model**. It reuses the standard WD ViT v3 download. Tag predictions can differ, so Crustel stores results separately.
+
 If you just want to browse, you can skip classification for now.
 
 ## Find similar images

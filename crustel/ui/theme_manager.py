@@ -149,6 +149,7 @@ def apply_theme(app, theme="system"):
             color: white; background: {accent}; border-color: {accent}; font-weight: 600;
         }}
         QPushButton:disabled {{ background: {button_disabled}; color: {muted}; border-color: {border}; }}
+        ShelfButton:checked {{ background: {accent}; border-color: {accent}; color: white; }}
         QPushButton#windowButton {{ padding: 0; border-color: transparent; background: {tool_bg}; }}
         QPushButton#windowButton:hover, QPushButton#windowButton:focus {{ background: {hover}; }}
         QPushButton#captionButton, QPushButton#captionClose {{

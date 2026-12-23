@@ -12,8 +12,8 @@ from dataclasses import replace
 from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QFormLayout, QLineEdit,
-    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -21,10 +21,10 @@ from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
-from crustel.core.config_manager import CONFIG_DIR, LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
+from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
-from crustel.ui.qt_support import ThemedComboBox, Tasks, button, label, row
+from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.tutorial import Tutorial
 from crustel.ui.ui_panes import ViewerPane
@@ -101,16 +101,46 @@ class SettingsDialog(QDialog):
             form.addRow(t("settings." + key), row(entry, browse))
         form.addRow(t("settings.db_name"), self.db)
         self.model = ThemedComboBox()
-        self.model.addItems(TAG_MODELS)
-        self.model.setCurrentText(settings.tag_model)
+        for model in TAG_MODELS:
+            self.model.addItem(t("settings.cpu_lite") if model == CPU_LITE_MODEL else model, model)
+        self.model.setCurrentIndex(self.model.findData(settings.tag_model))
         self.download_btn = button(t("settings.redownload"), self.redownload)
         self.download_btn.setEnabled(self.launcher.classifier.run_btn.isEnabled())
         form.addRow(t("settings.tag_model"), row(self.model, self.download_btn))
         hint = label(t("settings.tag_model_hint"), muted=True)
         hint.setWordWrap(True)
         form.addRow(hint)
+        self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
+        self.auto_analyze.setChecked(settings.auto_analyze)
+        form.addRow(self.auto_analyze)
+        self.cpu_limit, self.cpu_percent = self.limit_slider("settings.cpu_limit", 1, settings.cpu_percent)
+        self.gpu_limit, self.gpu_percent = self.limit_slider("settings.gpu_limit", 0, settings.gpu_limit)
+        self.cpu_count = label("", muted=True)
+        self.cpu_count.setMinimumWidth(self.cpu_count.fontMetrics().horizontalAdvance("000 / 000"))
+        self.cpu_limit.valueChanged.connect(self.update_cpu_count)
+        self.update_cpu_count(settings.cpu_percent)
+        form.addRow(row(label(t("settings.cpu_limit")), self.cpu_count), row(self.cpu_limit, self.cpu_percent))
+        form.addRow(t("settings.gpu_limit"), row(self.gpu_limit, self.gpu_percent))
+        limits_hint = label(t("settings.limits_hint"), muted=True)
+        limits_hint.setWordWrap(True)
+        form.addRow(limits_hint)
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+
+    @staticmethod
+    def limit_slider(key, minimum, value):
+        slider = QSlider(Qt.Horizontal)
+        slider.setAccessibleName(t(key))
+        slider.setRange(minimum, 100)
+        slider.setValue(value)
+        percent = label(f"{value}%")
+        percent.setMinimumWidth(percent.fontMetrics().horizontalAdvance("100%"))
+        percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        slider.valueChanged.connect(lambda n: percent.setText(f"{n}%"))
+        return slider, percent
+
+    def update_cpu_count(self, percent):
+        self.cpu_count.setText(f"{cpu_slots(percent)} / {cpu_capacity()}")
 
     def reject(self):
         if not self.downloading:
@@ -119,10 +149,9 @@ class SettingsDialog(QDialog):
     def redownload(self):
         settings = self.values()
         target = Path(settings.db_path()).parent / "models"
-        if QMessageBox.question(
+        if YesNoDialog.ask(
             self, t("settings.redownload"),
-            t("settings.download_prompt", model=settings.tag_model, folder=target),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            t("settings.download_prompt", model=self.model.currentText(), folder=target),
         ) != QMessageBox.Yes:
             return
         self.downloading = True
@@ -149,7 +178,9 @@ class SettingsDialog(QDialog):
 
     def values(self):
         return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
-                       db_name=self.db.text(), tag_model=self.model.currentText()).normalized()
+                       auto_analyze=self.auto_analyze.isChecked(),
+                       cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
+                       db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
 class SingleWindowLauncher(QMainWindow):
@@ -170,11 +201,16 @@ class SingleWindowLauncher(QMainWindow):
         self.viewer = ViewerPane(self.tasks, self.classifier)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
+        self.analysis_prompt = None
+        self.viewer.images_loaded.connect(self.check_new_images)
+        self.tutorial.finished.connect(self.check_new_images)
         self.viewer.similar.connect(self.picker.search)
         self.picker.openResults.connect(
             lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
         self.classifier.selected.connect(self.viewer.show_category)
         self.classifier.classified.connect(self.reload_tags)
+        self.classifier.tags_updated.connect(self.viewer.add_tags)
+        self.classifier.preview_discarded.connect(self.reload_tags)
         self.create_menus()
         self.lang = ThemedComboBox()
         for code, name in LANGUAGE_NAMES.items():
@@ -470,14 +506,21 @@ class SingleWindowLauncher(QMainWindow):
         if dialog.exec() == QDialog.Accepted:
             updated = dialog.values()
             if updated != self.settings:
-                self.settings = updated
-                self.classifier.result_key = None
+                if replace(self.settings, cpu_percent=updated.cpu_percent, gpu_limit=updated.gpu_limit) == updated:
+                    # Keep results from a running worker valid when only limits change.
+                    self.settings.cpu_percent = updated.cpu_percent
+                    self.settings.gpu_limit = updated.gpu_limit
+                else:
+                    self.settings = updated
+                    self.classifier.result_key = None
+                    self.reload()
                 save_settings(updated)
-                self.reload()
             self.tutorial.settings_saved()
         dialog.deleteLater()
 
     def reload(self):
+        if self.analysis_prompt is not None:
+            self.analysis_prompt.reject()
         self.update_info()
         self.classifier.settings = self.picker.settings = self.settings
         self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
@@ -485,17 +528,56 @@ class SingleWindowLauncher(QMainWindow):
         self.picker.reset_searches()
         self.picker.grid.images.icons.clear()
         self.classifier.refresh_categories()
-        self.reload_tags()
+        self.reload_tags(check_new=True)
 
-    def reload_tags(self):
+    def check_new_images(self):
+        if (self.pending_index is None
+                or not self.viewer.all_image_files or self.tutorial.isVisible()):
+            return
+        index, self.pending_index = self.pending_index, None
+        if not self.classifier.run_btn.isEnabled():
+            return
+        count = sum(path.absolute() not in index for path in self.viewer.all_image_files)
+        if not count:
+            return
+        if self.settings.auto_analyze:
+            self.classifier.start()
+            return
+
+        prompt = YesNoDialog(self, t("classifier.title"), t("classifier.new_images", count=count))
+        auto = QCheckBox(t("settings.auto_analyze"))
+        prompt.setCheckBox(auto)
+        self.analysis_prompt = prompt
+
+        def answered(result):
+            self.analysis_prompt = None
+            prompt.deleteLater()
+            if result == QMessageBox.Yes and self.classifier.run_btn.isEnabled():
+                if auto.isChecked():
+                    self.settings.auto_analyze = True
+                    save_settings(self.settings)
+                self.classifier.start()
+
+        prompt.finished.connect(answered)
+        prompt.open()
+
+    def reload_tags(self, *, check_new=False):
+        self.pending_index = None
         self.tag_generation += 1
         generation = self.tag_generation
-        self.viewer.set_tag_index({})
+        if check_new:
+            self.viewer.set_tag_index({})
         db = Path(self.settings.db_path())
 
         def loaded(index):
             if generation == self.tag_generation:
+                live = self.classifier.live
+                if live is not None and live.settings is self.settings:
+                    index.update(live.index)
                 self.viewer.set_tag_index(index)
+                if check_new:
+                    self.pending_index = index
+                    self.check_new_images()
 
         def failed(exc):
             if generation == self.tag_generation:
@@ -504,6 +586,11 @@ class SingleWindowLauncher(QMainWindow):
 
         if db.is_file():
             self.tasks.run(lambda: load_image_tags(db), loaded, failed)
+        elif not check_new:
+            self.viewer.set_tag_index({})
+        else:
+            self.pending_index = {}
+            self.check_new_images()
 
     def about(self):
         version = t("about.version_commit", version=APP_VERSION, commit=_get_commit_id())
@@ -551,10 +638,25 @@ class SingleWindowLauncher(QMainWindow):
         super().closeEvent(event)
 
 
+def confirm_cache_cleanup():
+    from crustel.core.cache_cleanup import clear_cache
+
+    settings = load_settings()
+    set_language(settings.lang)
+    if YesNoDialog.ask(
+        None, "Crustel", t("uninstall.cache", path=settings.cache_path().absolute()),
+    ) == QMessageBox.Yes:
+        if not clear_cache(settings):
+            QMessageBox.warning(None, "Crustel", t("uninstall.failed"))
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Crustel")
     app.setStyle("Fusion")
+    if sys.argv[1:] == ["--uninstall-cache"]:
+        confirm_cache_cleanup()
+        return 0
     if sys.argv[1:] == ["--check-qt"]:
         import PySide6
         import shiboken6

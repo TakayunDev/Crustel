@@ -20,11 +20,12 @@ from PySide6.QtWidgets import (
 
 from crustel.core.app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
 from crustel.core.i18n_manager import t
+from crustel.core.live_tags import LiveTags, READY
 from crustel.ui.image_grid import ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -37,8 +38,9 @@ def load_categories(db):
             for name, top, sub in zip(data["files"].tolist(), data["top_labels"].tolist(),
                                       data["sub_labels"].tolist(), strict=True):
                 path = Path(name)
-                if path.is_file():
-                    album = grouped.setdefault(top, {}).setdefault(sub, [])
+                if not path.is_file():
+                    continue
+                album = grouped.setdefault(top, {}).setdefault(sub, [])
                 locations[path] = (top, sub, len(album))
                 album.append(path)
     return grouped, locations
@@ -363,12 +365,18 @@ class WorkerPane(QGroupBox):
 
 class ClassifierPane(WorkerPane):
     classified = Signal()
+    tags_ready = Signal(object, object)
+    tags_updated = Signal(object)
+    preview_discarded = Signal()
     categories_changed = Signal()
     selected = Signal(object, object, int)
 
     def __init__(self, tasks):
         super().__init__(tasks)
         self.cancel_event = Event()
+        self.live = None
+        self.tags_ready.connect(self.merge_batch)
+        self.state_changed.connect(self.finish_preview)
         self.stop_btn = stop_button(self.cancel)
         self.rebuild_btn = button("", self.confirm_rebuild)
         self.state_changed.connect(self.refresh_stop)
@@ -488,13 +496,23 @@ class ClassifierPane(WorkerPane):
 
     def confirm_rebuild(self):
         settings = self.settings
-        answer = QMessageBox.question(
+        answer = YesNoDialog.ask(
             self, t("classifier.rebuild"),
             t("classifier.rebuild_prompt", folder=settings.img_dir, model=settings.tag_model),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if answer == QMessageBox.Yes and settings is self.settings:
             self.start(no_cache=True)
+
+    def merge_batch(self, live, index):
+        if self.live is live and self.settings is live.settings:
+            live.index.update(index)
+            self.tags_updated.emit(index)
+
+    def finish_preview(self):
+        if self.run_btn.isEnabled() and self.live is not None:
+            live, self.live = self.live, None
+            if live.index and live.settings is self.settings and self.result_key != "common.done":
+                self.preview_discarded.emit()
 
     def start(self, resume=None, *, no_cache=False):
         if not self.run_btn.isEnabled():
@@ -502,8 +520,25 @@ class ClassifierPane(WorkerPane):
         settings = self.settings
         db = settings.db_path()
         self.cancel_event = Event()
+        try:
+            live = self.live = LiveTags(settings)
+        except OSError:
+            # A missing temporary directory must not prevent normal classification.
+            live = self.live = None
+
+        def report(text, step):
+            if live and text.startswith(READY) and text[len(READY):].isdigit():
+                try:
+                    index = live.read(int(text[len(READY):]))
+                except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+                    self.line.emit(str(error), step)
+                else:
+                    self.tags_ready.emit(live, index)
+                return
+            self.line.emit(text, step)
+
         work = partial(run_classify_process, Path(settings.img_dir), db, False,
-                       self.line.emit, settings.tag_model, cancel_event=self.cancel_event)
+                       report, settings.tag_model, cancel_event=self.cancel_event, settings=settings, live=live)
         if no_cache:
             work = partial(work, no_cache=True)
 
@@ -525,6 +560,7 @@ class ClassifierPane(WorkerPane):
                 return
             self.status.setText(t("common.done"))
             self.result_key = "common.done"
+            self.live = None
             self.refresh_categories()
             self.classified.emit()
             if resume:
@@ -583,6 +619,10 @@ class PickerPane(WorkerPane):
         self.grid.clicked.connect(self.explore_result)
         self.grid.backRequested.connect(self.back_btn.click)
         self.viewer.explored.connect(self.update_exploration)
+        self.viewer.photoFavoritesChanged.connect(self.refresh_actions)
+        self.viewer.photoFavoritesChanged.connect(self.grid.viewport().update)
+        self.viewer.imageTrashed.connect(self.remove_image)
+        self.grid.deleteRequested.connect(self.trash_current)
         self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
         self.grid.menuRequested.connect(self.context)
@@ -659,7 +699,36 @@ class PickerPane(WorkerPane):
                  (t("picker.copy_selected"), self.copy_selected)]
         path = self.items[number][1]
         extra.extend(self.viewer.image_navigation_actions(path))
-        image_menu(self, pos, path, self.search, extra)
+        image_menu(self, pos, path, self.search, extra, trash=self.viewer.trash_image)
+
+    def trash_current(self):
+        index = self.grid.currentIndex()
+        if index.isValid() and self.grid.selectionModel().isSelected(index):
+            self.viewer.trash_image(self.items[index.row()][1], self)
+
+    def remove_image(self, path):
+        self.matches.dismiss()
+        scroll = self.grid.verticalScrollBar().value()
+        if self.query.text() == str(path):
+            self.query.clear()
+        number = self.grid.currentIndex().row()
+        for i in reversed(range(len(self.history))):
+            entry = self.history[i]
+            if entry.source == path:
+                self.history.pop(i)
+                self.history_box.removeItem(i)
+                continue
+            entry.items = [item for item in entry.items if item[1] != path]
+            self.history_box.setItemText(i, self.search_summary(entry))
+        if self.current and self.current.source == path:
+            self.present(None)
+            self.status.clear()
+            self.history_box.setCurrentIndex(-1)
+        elif self.current:
+            self.present(self.current)
+            if self.items:
+                self.grid.select(min(max(number, 0), len(self.items)-1))
+                self.grid.keep_scroll(scroll)
 
     def open(self, number, single):
         if self.items:
@@ -703,8 +772,7 @@ class PickerPane(WorkerPane):
             library.state["hunt"] = previous
             self.status.setText(t("memory.failed"))
             return
-        self.refresh_actions()
-        self.grid.viewport().update()
+        self.viewer.photoFavoritesChanged.emit()
         if self.viewer.mode == "favorites":
             self.viewer.render()
         if adding:
@@ -737,6 +805,14 @@ class PickerPane(WorkerPane):
         self.mode_box.setCurrentIndex(MODES.index(entry.mode))
         self.present(entry)
 
+    @staticmethod
+    def search_summary(entry):
+        if not entry.items:
+            return entry.source.name
+        best = max(score(raw) for raw, _ in entry.items)
+        count = t("viewer.folder_count", count=len(entry.items))
+        return f"{best:.2f}%  ·  {count}  ·  {entry.source.name}"
+
     def present(self, entry):
         self.current = entry
         self.matches.reference = None
@@ -768,12 +844,18 @@ class PickerPane(WorkerPane):
             self.status.setText(t("picker.enter_query_msg"))
             return
         db = settings.db_path()
-        if not zipfile.is_zipfile(db):
+        live = self.classifier.live
+        if live is not None and (live.settings is not settings or not live.index):
+            live = None
+        if live and Path(query).is_file() and Path(query).absolute() not in self.viewer._tag_index:
+            self.status.setText(t("worker.pending"))
+            return
+        if live is None and not zipfile.is_zipfile(db):
             if not self.classifier.run_btn.isEnabled():
-                self.status.setText(t("classifier.running_status"))
+                self.status.setText(t("worker.pending"))
                 return
-            if QMessageBox.question(self, t("picker.db_missing_title"),
-                                    t("picker.db_missing_prompt")) == QMessageBox.Yes:
+            if YesNoDialog.ask(self, t("picker.db_missing_title"),
+                               t("picker.db_missing_prompt"), QMessageBox.Yes) == QMessageBox.Yes:
                 self.classifier.start(self.start)
             return
         mode = MODES[self.mode_box.currentIndex()]
@@ -790,15 +872,17 @@ class PickerPane(WorkerPane):
         self.present(None)
         self.history_box.setCurrentIndex(-1)
 
+        query_prefix = t("picker.query_label") + " "
+
         def report(text, step, count):
             nonlocal source
-            if text.startswith("基準画像: "):
-                source = Path(text.partition(": ")[2]).absolute()
+            if text.startswith(query_prefix):
+                source = Path(text.removeprefix(query_prefix)).absolute()
             self.line.emit(text, step)
 
         pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
-                       str(pool_size), Path(settings.img_dir), report)
+                       str(pool_size), Path(settings.img_dir), report, settings=settings, live=live)
 
         def done(result):
             items, code, errors = result
@@ -807,7 +891,8 @@ class PickerPane(WorkerPane):
             if code:
                 self.failed(errors or t("picker.exit_code", code=code))
                 return
-            if not items:
+            items = [item for item in items if item[1].is_file()]
+            if not items or not source.is_file():
                 self.status.setText(t("common.no_result"))
                 return
             filtered = filter_results(items, source, mode, limit, self.viewer.collection,
@@ -818,10 +903,7 @@ class PickerPane(WorkerPane):
             if len(self.history) > 30:
                 self.history.pop(0)
                 self.history_box.removeItem(0)
-            best = max((score(raw) for raw, _ in filtered), default=0)
-            count = t("viewer.folder_count", count=len(filtered))
-            summary = f"{best:.2f}%  ·  {count}  ·  {source.name}" if filtered else source.name
-            self.history_box.addItem(summary)
+            self.history_box.addItem(self.search_summary(entry))
             self.history_box.setCurrentIndex(len(self.history)-1)
             self.history_box.setItemData(len(self.history)-1, str(source), Qt.ToolTipRole)
             self.present(entry)

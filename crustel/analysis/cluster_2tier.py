@@ -3,6 +3,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 import os
 import tempfile
 import zipfile
@@ -15,9 +16,14 @@ from PIL import Image
 import timm
 from timm.data import create_transform, resolve_data_config
 import torch
+from torchvision import transforms
+from torchvision import io as vision_io
 from tqdm import tqdm
 
-from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
+from crustel.core.config_manager import CPU_LITE_MODEL, DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, model_repository
+from crustel.analysis import resource_limits as limits
+from crustel.core.live_tags import publish
+from crustel.core.i18n_manager import t
 
 # ==========================================
 # 設定（--input / --output / --db は実行時に必ず指定）
@@ -25,6 +31,7 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 BATCH_SIZE = 64
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_WORKERS = min(16, (os.cpu_count() or 4) * 2)
+GPU_DECODE_WORKERS = min(24, os.process_cpu_count() or 4)
 
 # 季節イベント判定ルール（AND条件 + 複合/主軸タグの組み合わせ・誤爆抑制済み）
 SEASONAL_EVENT_RULES = [
@@ -739,25 +746,37 @@ def require_path(value: Path | str | None, name: str) -> Path:
     return Path(value)
 
 
-def get_device() -> torch.device:
+def get_device(tag_model=DEFAULT_TAG_MODEL) -> torch.device:
     """Describe the purpose of this function."""
-    if torch.cuda.is_available():
+    if tag_model != CPU_LITE_MODEL and torch.cuda.is_available():
+        # Parallelize across images, not again inside every preprocessing thread.
+        torch.set_num_threads(1)
         dev = torch.device("cuda")
-        print(f"使用デバイス: GPU ({torch.cuda.get_device_name(0)})", flush=True)
+        print(f"{t('worker.device')}: GPU ({torch.cuda.get_device_name(0)})", flush=True)
     else:
         dev = torch.device("cpu")
-        print("使用デバイス: CPU", flush=True)
+        print(f"{t('worker.device')}: CPU", flush=True)
     return dev
 
 
 def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
     """Describe the purpose of this function."""
-    print(f"モデルとタグ一覧をロード中: {repo_id}", flush=True)
+    print(f"{t('worker.model')}: {repo_id}", flush=True)
+    lite = repo_id == CPU_LITE_MODEL
+    repo_id = model_repository(repo_id)
     model = timm.create_model(f"hf-hub:{repo_id}", pretrained=True, cache_dir=model_cache)
     model.eval().to(device)
 
     config = resolve_data_config({}, model=model)
     transform = create_transform(**config, is_training=False)
+    if lite:
+        from torch.ao.quantization import per_channel_dynamic_qconfig, quantize_dynamic
+
+        # Keep attention and normalization in floating point, quantize dense weights in RAM.
+        model = quantize_dynamic(model, {torch.nn.Linear: per_channel_dynamic_qconfig}, inplace=True)
+    if device.type == "cuda" and CudaPreprocess.supports(transform):
+        transform = CudaPreprocess(transform, device)
+        print(f"{t('worker.resize')}: GPU", flush=True)
 
     csv_path = hf_hub_download(repo_id=repo_id, filename="selected_tags.csv", cache_dir=model_cache)
     tags_df = pd.read_csv(csv_path)
@@ -767,33 +786,117 @@ def load_wd_tagger(repo_id: str, device: torch.device, model_cache: Path):
     return model, transform, tag_names, general_mask
 
 
+class CudaPreprocess:
+    """Run the tagger's standard resize, center crop and normalization on CUDA."""
+
+    MAX_PIXELS = 4096 * 4096
+
+    @staticmethod
+    def supports(transform):
+        steps = getattr(transform, "transforms", ())
+        return (len(steps) == 4 and isinstance(steps[0], transforms.Resize)
+                and isinstance(steps[0].size, int) and steps[0].max_size is None
+                and steps[0].interpolation in (transforms.InterpolationMode.BICUBIC,
+                                               transforms.InterpolationMode.BILINEAR)
+                and isinstance(steps[1], transforms.CenterCrop)
+                and isinstance(steps[2], transforms.ToTensor)
+                and isinstance(steps[3], transforms.Normalize))
+
+    def __init__(self, transform, device):
+        self.cpu = transform
+        self.device = device
+        self.resize, self.crop, _, norm = transform.transforms
+        self.mean = torch.as_tensor(norm.mean, device=device).view(3, 1, 1)
+        self.std = torch.as_tensor(norm.std, device=device).view(3, 1, 1)
+
+    def resize_image(self, image):
+        # Match Pillow's intermediate byte rounding between horizontal and vertical passes.
+        _, h, w = image.shape
+        size = self.resize.size
+        width = size * w // min(h, w)
+        height = size * h // min(h, w)
+        resize = transforms.functional.resize
+        image = resize(image, [h, width], self.resize.interpolation, antialias=True)
+        return resize(image, [height, width], self.resize.interpolation, antialias=True)
+
+    def finish(self, pixels):
+        if pixels.dtype != torch.uint8:
+            return pixels.to(self.device)
+        image = pixels.to(self.device, non_blocking=True)
+        image = self.crop(self.resize_image(image)).float().div_(255)
+        return image.sub_(self.mean).div_(self.std).flip(0)
+
+
 def preprocess_image_wd(path: Path, transform) -> tuple[Path, torch.Tensor] | None:
     """Describe the purpose of this function."""
     try:
         with Image.open(path) as img:
-            rgba = img.convert("RGBA")
-            bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-            rgb = Image.alpha_composite(bg, rgba).convert("RGB")
+            if img.mode == "RGB" and "transparency" not in img.info:
+                if (isinstance(transform, CudaPreprocess) and img.format == "PNG"
+                        and img.width * img.height <= transform.MAX_PIXELS):
+                    try:
+                        pixels = vision_io.decode_png(vision_io.read_file(str(path)))
+                        if pixels.dtype == torch.uint8 and pixels.shape[0] == 3:
+                            return path, pixels
+                    except (AttributeError, RuntimeError, OSError):
+                        pass  # Use Pillow if torchvision's PNG decoder is unavailable.
+                rgb = img
+            else:
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+                rgb = Image.alpha_composite(bg, rgba).convert("RGB")
+            if isinstance(transform, CudaPreprocess):
+                if img.width * img.height <= transform.MAX_PIXELS:
+                    return path, transforms.functional.pil_to_tensor(rgb)
+                # Limit VRAM use for unusually large images.
+                transform = transform.cpu
             tensor = transform(rgb)
             tensor = tensor[[2, 1, 0], :, :]  # RGB -> BGR
             return path, tensor
     except Exception as e:
-        tqdm.write(f"スキップ: {path} ({e})")
+        tqdm.write(f"{t('worker.skip')}: {path} ({e})")
         return None
 
 
-def load_batch(paths: list[Path], transform) -> tuple[list[Path], torch.Tensor | None]:
-    """Describe the purpose of this function."""
+def load_batch(decoded, transform, count) -> tuple[list[Path], torch.Tensor | None]:
+    """Consume one batch in input order, including unreadable files in the count."""
     valid_paths = []
     tensors = []
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
-        for res in ex.map(lambda p: preprocess_image_wd(p, transform), paths):
-            if res is not None:
-                valid_paths.append(res[0])
+    for res in islice(decoded, count):
+        if res is not None:
+            valid_paths.append(res[0])
+            if isinstance(transform, CudaPreprocess):
+                with limits.gpu_budget(transform.device):
+                    tensors.append(transform.finish(res[1]))
+            else:
                 tensors.append(res[1])
     if not tensors:
         return [], None
     return valid_paths, torch.stack(tensors)
+
+
+def iter_batches(files, transform, *, prefetch, size=None):
+    """Prepare at most one extra batch while CUDA runs inference."""
+    size = size or BATCH_SIZE
+    workers = limits.worker_count(GPU_DECODE_WORKERS if prefetch else MAX_WORKERS)
+    counts = (min(size, len(files) - i) for i in range(0, len(files), size))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        # Keep decoding across batch boundaries without buffering the whole library.
+        decoded = pool.map(lambda p: preprocess_image_wd(p, transform), files, buffersize=workers)
+        if not prefetch or len(files) <= size:
+            for count in counts:
+                yield count, load_batch(decoded, transform, count)
+            return
+
+        with ThreadPoolExecutor(max_workers=1) as loader:
+            count = next(counts)
+            pending = loader.submit(load_batch, decoded, transform, count)
+            for following in counts:
+                batch = pending.result()
+                pending = loader.submit(load_batch, decoded, transform, following)
+                yield count, batch
+                count = following
+            yield count, pending.result()
 
 
 @torch.no_grad()
@@ -810,30 +913,48 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
     all_probs: list[np.ndarray] = []
 
     use_amp = device.type == "cuda"
+    live = os.environ.get("CRUSTEL_LIVE_TAGS")
+    published = 0
+    pending = []
 
-    with tqdm(total=len(files), desc=f"{repo_id} タグ特徴抽出", unit="枚") as pbar:
-        for i in range(0, len(files), BATCH_SIZE):
-            batch_paths = files[i : i + BATCH_SIZE]
-            valid_paths, batch_tensor = load_batch(batch_paths, transform)
+    with tqdm(total=len(files), desc=f"{repo_id} {t('worker.extract')}", unit=t("worker.unit")) as pbar:
+        batches = iter_batches(files, transform, prefetch=use_amp and not limits.limited_gpu(device),
+                               size=4 if repo_id == CPU_LITE_MODEL else limits.batch_size(BATCH_SIZE, device))
+        for count, (valid_paths, batch_tensor) in batches:
             if batch_tensor is None:
-                pbar.update(len(batch_paths))
+                pbar.update(count)
                 continue
 
-            batch_tensor = batch_tensor.to(device, non_blocking=True)
-
-            with torch.amp.autocast("cuda", enabled=use_amp):
-                logits = model(batch_tensor)
-                probs = torch.sigmoid(logits)
-
-            gen_probs = probs[:, general_indices].float().cpu().numpy()
+            with limits.gpu_budget(device):
+                batch_tensor = batch_tensor.to(device, non_blocking=True)
+                with torch.amp.autocast("cuda", enabled=use_amp):
+                    logits = model(batch_tensor)
+                    probs = torch.sigmoid(logits)
+                gen_probs = probs[:, general_indices].float().cpu().numpy()
             all_valid_files.extend(valid_paths)
             all_probs.append(gen_probs.astype(np.float16))
-            pbar.update(len(batch_paths))
+            if live:
+                pending.append(all_probs[-1])
+                if len(all_valid_files) - published >= (64 if published else 2):
+                    try:
+                        publish(live, published, all_valid_files[published:],
+                                np.concatenate(pending), general_tag_names)
+                    except OSError as error:
+                        tqdm.write(str(error))
+                        live = None
+                    published = len(all_valid_files)
+                    pending.clear()
+            pbar.update(count)
 
     if not all_valid_files:
         return [], np.empty((0, 0), dtype=np.float16), []
 
     probs_matrix = np.concatenate(all_probs, axis=0)
+    if live and pending:
+        try:
+            publish(live, published, all_valid_files[published:], probs_matrix[published:], general_tag_names)
+        except OSError as error:
+            tqdm.write(str(error))
     return all_valid_files, probs_matrix, general_tag_names
 
 
@@ -946,7 +1067,7 @@ def classify_event_or_clothing(
 def scan_image_files(folder: Path) -> list[Path]:
     """Describe the purpose of this function."""
     if not folder.exists():
-        raise FileNotFoundError(f"ディレクトリが見つかりません: {folder}")
+        raise FileNotFoundError(t("common.folder_not_found", path=folder))
     return [
         p
         for p in sorted(folder.rglob("*"))
@@ -1017,26 +1138,26 @@ def main(
     if dry_run:
         print("[DRY-RUN] DBの保存・更新は行いません。", flush=True)
 
-    device = get_device()
+    device = get_device(tag_model)
     current_files = scan_image_files(image_dir)
     if not current_files:
-        print("対象の画像ファイルが見つかりませんでした。", flush=True)
+        print(t("worker.empty"), flush=True)
         return
 
     recomputed_features = False
     cached = None
     if use_cache and cache_file.exists():
-        print(f"DBから読み込み中: {cache_file}", flush=True)
+        print(f"{t('worker.load')}: {cache_file}", flush=True)
         try:
             cached = _load_features(cache_file, tag_model)
         except (zipfile.BadZipFile, EOFError, ValueError, KeyError, zlib.error) as exc:
-            print(f"DBを読み込めないため特徴量を再計算します: {exc}", flush=True)
+            print(f"{t('worker.retry')}: {exc}", flush=True)
 
     if cached is not None:
         cached_files, cached_probs_fp16, tag_names = cached
         if tag_names is None:
             csv_path = hf_hub_download(
-                repo_id=tag_model, filename="selected_tags.csv", cache_dir=model_cache
+                repo_id=model_repository(tag_model), filename="selected_tags.csv", cache_dir=model_cache
             )
             tags_df = pd.read_csv(csv_path)
             tag_names = tags_df.loc[tags_df["category"] == 0, "name"].tolist()
@@ -1049,12 +1170,12 @@ def main(
         new_files = [p for p in current_files if p not in cached_set]
 
         if removed_count == 0 and len(new_files) == 0:
-            print(f"差分なし: DB登録済み {len(cached_files)} 枚を使用します。", flush=True)
+            print(f"{t('worker.cached')}: {len(cached_files)}", flush=True)
             files = cached_files
             probs_fp16 = cached_probs_fp16
         else:
             print(
-                f"差分検知: 新規追加 {len(new_files)} 枚 / 削除除外 {removed_count} 枚",
+                f"{t('worker.changes')}: +{len(new_files)} / -{removed_count}",
                 flush=True,
             )
             kept_files = [cached_files[i] for i in keep_indices]
@@ -1088,7 +1209,7 @@ def main(
                 probs_fp16 = kept_probs
 
             if len(files) == 0:
-                print("有効な画像ファイルが残っていません。", flush=True)
+                print(t("worker.empty"), flush=True)
                 return
 
             order = sorted(range(len(files)), key=lambda i: str(files[i]))
@@ -1098,7 +1219,7 @@ def main(
         valid_files, probs_fp16, tag_names = extract_wd_features(current_files, device, model_cache, tag_model)
         recomputed_features = True
         if not valid_files:
-            print("有効な画像ファイルが見つかりませんでした。", flush=True)
+            print(t("worker.empty"), flush=True)
             return
         order = sorted(range(len(valid_files)), key=lambda i: str(valid_files[i]))
         files = [valid_files[i] for i in order]
@@ -1111,8 +1232,8 @@ def main(
     sub_labels: list[str] = []
     tier_paths: list[str] = []
 
-    print(f"階層振り分けを開始します（対象: {len(files)} 枚）", flush=True)
-    with tqdm(total=len(files), desc="階層振り分け", unit="枚") as pbar:
+    print(f"{t('worker.classify')}: {len(files)}", flush=True)
+    with tqdm(total=len(files), desc=t("worker.classify"), unit=t("worker.unit")) as pbar:
         for idx, src_path in enumerate(files):
             row = probs_f32[idx]
             top_label = classify_subject(row, tag_to_idx)
@@ -1125,7 +1246,7 @@ def main(
             pbar.update(1)
 
     if not dry_run and (use_cache or recomputed_features or not cache_file.exists()):
-        print("特徴量DBを保存中...", flush=True)
+        print(t("worker.save"), flush=True)
         save_cache(
             cache_file,
             files,
@@ -1136,9 +1257,9 @@ def main(
             tier_paths,
             tag_model=tag_model,
         )
-        print(f"DBへ階層分類結果を保存しました: {cache_file}", flush=True)
+        print(f"{t('worker.saved')}: {cache_file}", flush=True)
 
-    print("階層振り分けが完了しました。", flush=True)
+    print(t("common.done"), flush=True)
 
 
 def cli():

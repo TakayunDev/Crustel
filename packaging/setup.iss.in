@@ -69,3 +69,18 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#DoubleAmp(MyAppName)}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  AppExe: String;
+  ResultCode: Integer;
+begin
+  if (CurUninstallStep <> usUninstall) or UninstallSilent then
+    Exit;
+
+  AppExe := ExpandConstant('{app}\{#MyAppExeName}');
+  if FileExists(AppExe) then
+    Exec(AppExe, '--uninstall-cache', ExpandConstant('{app}'), SW_SHOWNORMAL,
+         ewWaitUntilTerminated, ResultCode);
+end;

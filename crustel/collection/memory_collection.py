@@ -14,7 +14,7 @@ import sqlite3
 from PIL import Image
 from PySide6.QtCore import QIODevice, QSaveFile
 
-from crustel.core.i18n_manager import t
+from crustel.core.i18n_manager import folder_title, t
 from crustel.collection.discoveries import HIDDEN, TROPHIES
 from image_actions.vrchat import WORLD_ID
 from crustel.core.image_metadata import _xmp_fields, _exif_fields
@@ -240,7 +240,7 @@ class Collection:
             if cover and Path(cover) in paths:
                 chosen = Path(cover)
                 paths = [chosen] + [path for path in paths if path != chosen]
-            cards.append(Card(str(paths[0].parent), name, paths, detail, analyzed, len(paths),
+            cards.append(Card(str(paths[0].parent), folder_title(name), paths, detail, analyzed, len(paths),
                               world_count=len(worlds), folder=True, theme=theme, evidence=evidence))
         return self.decorate(cards)
 

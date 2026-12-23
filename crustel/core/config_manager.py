@@ -35,6 +35,13 @@ CONFIG_DIR = BASE_DIR if FROZEN else BASE_DIR / "config"
 SETTINGS_FILE = CONFIG_DIR / "crustel_launcher_settings.json"
 # Databases written before model selection always used this repository.
 LEGACY_TAG_MODEL = "SmilingWolf/wd-vit-tagger-v3"
+CPU_LITE_MODEL = "wd-vit-v3-cpu-int8"
+
+
+def model_repository(model: str) -> str:
+    return LEGACY_TAG_MODEL if model == CPU_LITE_MODEL else model
+
+
 MODEL_CONFIG_DIR = Path(sys.executable).parent if FROZEN else CONFIG_DIR
 
 
@@ -57,6 +64,8 @@ def load_tag_models(path: Path) -> tuple[str, ...]:
 
 
 TAG_MODELS = load_tag_models(MODEL_CONFIG_DIR / "tag_models.json")
+if LEGACY_TAG_MODEL in TAG_MODELS:
+    TAG_MODELS += (CPU_LITE_MODEL,)
 DEFAULT_TAG_MODEL = TAG_MODELS[0]
 
 PICTURES_DIR = _get_windows_pictures_dir()
@@ -101,6 +110,14 @@ def normalize_lang_code(raw: str | None) -> str:
     return "ja"
 
 
+def cpu_capacity():
+    return os.process_cpu_count() or os.cpu_count() or 1
+
+
+def cpu_slots(percent: int) -> int:
+    return max(1, cpu_capacity() * percent // 100)
+
+
 @dataclass
 class LauncherSettings:
     img_dir: str
@@ -111,6 +128,9 @@ class LauncherSettings:
     theme: str = "system"
     light_theme: str = "system"
     dark_theme: str = "system"
+    auto_analyze: bool = False
+    cpu_percent: int = 50
+    gpu_limit: int = 50
 
     @classmethod
     def defaults(cls) -> LauncherSettings:
@@ -134,9 +154,12 @@ class LauncherSettings:
             light_theme=self.light_theme if self.light_theme in THEMES else "system",
             dark_theme=self.dark_theme if self.dark_theme in THEMES else "system",
             tag_model=self.tag_model if self.tag_model in TAG_MODELS else DEFAULT_TAG_MODEL,
+            auto_analyze=self.auto_analyze,
+            cpu_percent=min(100, max(1, self.cpu_percent)) if type(self.cpu_percent) is int else 50,
+            gpu_limit=min(100, max(0, self.gpu_limit)) if type(self.gpu_limit) is int else 50,
         )
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, str | bool | int]:
         """Describe the purpose of this function."""
         n = self.normalized()
         return {
@@ -148,6 +171,9 @@ class LauncherSettings:
             "light_theme": n.light_theme,
             "dark_theme": n.dark_theme,
             "tag_model": n.tag_model,
+            "auto_analyze": n.auto_analyze,
+            "cpu_percent": n.cpu_percent,
+            "gpu_limit": n.gpu_limit,
         }
 
     def cache_path(self) -> Path:
@@ -204,6 +230,14 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
             d.db_name = Path(db_path_raw.strip()).name
 
         d.tag_model = data.get("tag_model", DEFAULT_TAG_MODEL)
+        d.auto_analyze = data.get("auto_analyze") is True
+        if "cpu_percent" in data:
+            d.cpu_percent = data["cpu_percent"]
+        elif type(count := data.get("cpu_limit")) is int and count >= 0:
+            # Legacy settings stored a processor count, with zero meaning unlimited.
+            capacity = cpu_capacity()
+            d.cpu_percent = (100 * count + capacity - 1) // capacity if count else 100
+        d.gpu_limit = data.get("gpu_limit", d.gpu_limit)
         d.theme = data.get("theme", "system")
         d.light_theme = data.get("light_theme", "system")
         d.dark_theme = data.get("dark_theme", "system")

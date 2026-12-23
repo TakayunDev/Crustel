@@ -12,7 +12,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from crustel.core.config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS
+from crustel.core.config_manager import DEFAULT_TAG_MODEL, IMAGE_EXTS, LauncherSettings, cpu_slots, model_repository
+from crustel.core.i18n_manager import t
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 _PROCESS_GROUP_FLAGS = (
@@ -106,7 +107,7 @@ def scan_images_and_groups(
             rel_str = p.relative_to(root_dir).as_posix()
         except ValueError:
             rel_str = p.name
-        folder_label = "(ルート直下)" if "/" not in rel_str else rel_str.rsplit("/", 1)[0]
+        folder_label = rel_str.rpartition("/")[0] or "."
         rel_folders[p] = folder_label
         grouped.setdefault(folder_label, []).append(p)
 
@@ -140,12 +141,25 @@ def estimate_progress_from_line(
     return current_progress 
 
 
-def _build_child_env() -> dict[str, str]:
-    """Describe the purpose of this function."""
+def _build_child_env(settings: LauncherSettings | None = None, live=None) -> dict[str, str]:
+    """Apply limits only to the analysis subprocess, before torch is imported."""
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
+    if live is not None:
+        env["CRUSTEL_LIVE_TAGS"] = str(live.folder)
+    if settings is not None:
+        limits = settings.normalized()
+        env["CRUSTEL_LANG"] = limits.lang
+        slots = cpu_slots(limits.cpu_percent) if limits.cpu_percent < 100 else 0
+        env["CRUSTEL_CPU_LIMIT"] = str(slots)
+        env["CRUSTEL_GPU_LIMIT"] = str(limits.gpu_limit)
+        if slots:
+            for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+                env[key] = str(slots)
+        if not limits.gpu_limit:
+            env["CUDA_VISIBLE_DEVICES"] = "-1"
     return env
 
 
@@ -178,6 +192,9 @@ def run_similar_search_process(
     top: str,
     root_img_dir: Path,
     on_line: Callable[[str, int, int], None],
+    *,
+    settings: LauncherSettings | None = None,
+    live=None,
 ) -> tuple[list[tuple[str, Path]], int, str]:
     """Describe the purpose of this function."""
     cmd = _get_worker_command(
@@ -200,7 +217,7 @@ def run_similar_search_process(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
-        env=_build_child_env(),
+        env=_build_child_env(settings, live),
         creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
         start_new_session=sys.platform != "win32",
     )
@@ -288,6 +305,7 @@ def redownload_tag_model(repo_id: str, cache_dir: Path) -> None:
     """Refresh the files used by timm and the WD tag reader."""
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import RemoteEntryNotFoundError
+    repo_id = model_repository(repo_id)
 
     def download(filename):
         hf_hub_download(repo_id=repo_id, filename=filename,
@@ -310,6 +328,8 @@ def run_classify_process(
     *,
     no_cache: bool = False,
     cancel_event: threading.Event | None = None,
+    settings: LauncherSettings | None = None,
+    live=None,
 ) -> tuple[int, str, str] | None:
     """Return None when this classification was cancelled."""
     if cancel_event is not None and cancel_event.is_set():
@@ -336,7 +356,7 @@ def run_classify_process(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
-        env=_build_child_env(),
+        env=_build_child_env(settings, live),
         creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
         start_new_session=sys.platform != "win32",
     )
@@ -348,39 +368,18 @@ def run_classify_process(
     stage_rank = 0
     lock = threading.Lock()
 
+    stages = (
+        (t("worker.device"), t("worker.load"), t("worker.changes")),
+        (t("worker.model"), "download"),
+        (t("worker.extract"),),
+        (t("worker.classify"),),
+        (t("worker.save"), t("worker.saved")),
+    )
+
     def get_classify_stage(line: str) -> int | None:
-        """Map classifier output to its major processing stage."""
         low = line.lower()
-        if any(
-            marker in low
-            for marker in ("使用デバイス", "dbから読み込み中", "差分検知")
-        ):
-            return 1
-        if any(
-            marker in low
-            for marker in ("モデルとタグ一覧をロード中", "loading model", "download")
-        ):
-            return 2
-        if any(
-            marker in low
-            for marker in ("タグ特徴抽出", "feature extraction")
-        ):
-            return 3
-        if any(
-            marker in low
-            for marker in ("階層振り分け", "categorizing")
-        ):
-            return 4
-        if any(
-            marker in low
-            for marker in (
-                "特徴量dbを保存中",
-                "dbへ階層分類結果を保存",
-                "saving feature database",
-            )
-        ):
-            return 5
-        return None
+        return next((i for i, markers in enumerate(stages, 1)
+                     if any(marker.lower() in low for marker in markers)), None)
 
     def emit_line(s: str) -> None:
         """Describe the purpose of this function."""

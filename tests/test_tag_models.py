@@ -14,6 +14,146 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_cpu_lite_reuses_vit_weights_and_quantizes_linear_layers(self):
+        from crustel.core.config_manager import CPU_LITE_MODEL
+        from crustel.core.app_logic import redownload_tag_model
+        from unittest.mock import Mock
+        import torch
+
+        self.assertIn(CPU_LITE_MODEL, TAG_MODELS)
+        with patch.object(torch.cuda, "is_available", return_value=True):
+            device = classifier.get_device(CPU_LITE_MODEL)
+            self.assertEqual(device.type, "cpu")
+        with TemporaryDirectory() as folder:
+            cache = Path(folder)
+            csv = cache / "selected_tags.csv"
+            csv.write_text("name,category\nsky,0\n", encoding="utf8")
+            net = torch.nn.Sequential(torch.nn.Linear(4, 1))
+            with (patch.object(classifier.timm, "create_model", return_value=net) as create,
+                  patch.object(classifier, "resolve_data_config", return_value={}),
+                  patch.object(classifier, "create_transform", return_value=Mock()),
+                  patch.object(classifier, "hf_hub_download", return_value=csv) as download):
+                model, _, names, _ = classifier.load_wd_tagger(CPU_LITE_MODEL, device, cache)
+            create.assert_called_once_with(f"hf-hub:{LEGACY_TAG_MODEL}", pretrained=True, cache_dir=cache)
+            self.assertEqual(download.call_args.kwargs["repo_id"], LEGACY_TAG_MODEL)
+            self.assertEqual(names, ["sky"])
+            self.assertEqual(model[0].weight().dtype, torch.qint8)
+            self.assertEqual(model(torch.ones(1, 4)).shape, (1, 1))
+            with patch("huggingface_hub.hf_hub_download") as refresh:
+                redownload_tag_model(CPU_LITE_MODEL, cache)
+                self.assertEqual(refresh.call_args.kwargs["repo_id"], LEGACY_TAG_MODEL)
+
+    def test_live_search_merges_completed_batches_without_overwriting_cache(self):
+        from crustel.core.live_tags import LiveTags, publish, snapshot
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "tags.npz"
+            files = [root / f"{n}.png" for n in range(3)]
+            for path in files:
+                path.touch()
+            np.savez(db, files=list(map(str, files[:2])), X=[[.2], [.7]], tag_names=["sky"])
+            original = db.read_bytes()
+            live = LiveTags(None)
+            try:
+                publish(live.folder, 0, files[1:], np.array([[.8], [.9]]), ["sky"])
+                (live.folder / "2.tmp").write_bytes(b"incomplete")
+                self.assertEqual(live.read(0)[files[1]], {"sky": .8})
+                paths, rows = snapshot(db, live.folder)
+                self.assertEqual(paths, [files[1], files[2], files[0]])
+                np.testing.assert_allclose(rows, [[.8], [.9], [.2]])
+                self.assertEqual(db.read_bytes(), original)
+            finally:
+                live.directory.cleanup()
+
+    def test_cpu_percentage_migration_and_scaling(self):
+        from crustel.core.app_logic import _build_child_env
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "limits.json"
+            with patch("os.process_cpu_count", return_value=24):
+                for count, percent in [(0, 100), (4, 17), (12, 50)]:
+                    path.write_text(json.dumps({"cpu_limit": count}))
+                    settings = load_settings(path)
+                    self.assertEqual(settings.cpu_percent, percent)
+                    self.assertEqual(_build_child_env(settings)["CRUSTEL_CPU_LIMIT"], str(count))
+                save_settings(settings, path)
+            for capacity, expected in [(1, 1), (8, 4), (16, 8), (24, 12)]:
+                with patch("os.process_cpu_count", return_value=capacity):
+                    self.assertEqual(_build_child_env(load_settings(path))["CRUSTEL_CPU_LIMIT"], str(expected))
+
+    def test_resource_limits_shorten_gpu_bursts_and_leave_cpu_unpaced(self):
+        from crustel.analysis import resource_limits as limits
+        gpu = classifier.torch.device("cuda")
+        cpu = classifier.torch.device("cpu")
+        with patch.multiple(limits, CPU_LIMIT=3, GPU_LIMIT=50):
+            self.assertEqual(limits.worker_count(24), 3)
+            self.assertEqual(limits.worker_count(2), 2)
+            self.assertEqual(limits.batch_size(64, gpu), 1)
+            self.assertEqual(limits.batch_size(64, cpu), 64)
+            with (patch.object(classifier.torch.cuda, "synchronize") as sync,
+                  patch.object(limits.time, "perf_counter", side_effect=[1.0, 1.125]),
+                  patch.object(limits.time, "sleep") as sleep):
+                with limits.gpu_budget(cpu):
+                    pass
+                sleep.assert_not_called()
+                with limits.gpu_budget(gpu):
+                    pass
+                sync.assert_called_once_with(gpu)
+                sleep.assert_called_once_with(.125)
+        with patch.multiple(limits, CPU_LIMIT=0, GPU_LIMIT=100):
+            self.assertEqual(limits.batch_size(64, gpu), 64)
+            self.assertEqual(limits.worker_count(24), 24)
+
+    def test_tensor_preprocessing_matches_pillow(self):
+        import torch
+        from PIL import Image
+
+        transform = classifier.create_transform(input_size=32, crop_pct=1.0,
+                                                interpolation="bicubic", is_training=False)
+        self.assertTrue(classifier.CudaPreprocess.supports(transform))
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        processor = classifier.CudaPreprocess(transform, device)
+        rng = np.random.default_rng(27)
+        with TemporaryDirectory() as folder:
+            for height, width, channels in [(81, 145, 3), (145, 81, 3), (96, 96, 4)]:
+                path = Path(folder) / "test.png"
+                pixels = rng.integers(0, 256, (height, width, channels), dtype=np.uint8)
+                Image.fromarray(pixels).save(path)
+                _, expected = classifier.preprocess_image_wd(path, transform)
+                _, raw = classifier.preprocess_image_wd(path, processor)
+                self.assertEqual(raw.dtype, torch.uint8)
+                result = processor.finish(raw)
+                self.assertEqual(result.device.type, device.type)
+                # Allow a single byte of interpolation rounding after normalization.
+                torch.testing.assert_close(result.cpu(), expected, rtol=0, atol=1 / 255 / .22)
+            with patch.object(processor, "MAX_PIXELS", 1):
+                _, fallback = classifier.preprocess_image_wd(path, processor)
+                torch.testing.assert_close(processor.finish(fallback).cpu(), expected)
+
+    def test_prefetch_preserves_order_and_counts_skipped_images(self):
+        from threading import Event
+
+        ready = Event()
+
+        def decode(path, transform):
+            if path == 2:
+                ready.set()
+            if path in (2, 3):
+                return None
+            return path, classifier.torch.tensor(path)
+
+        with (patch.object(classifier, "BATCH_SIZE", 2),
+              patch.object(classifier, "GPU_DECODE_WORKERS", 2),
+              patch.object(classifier, "preprocess_image_wd", decode)):
+            batches = classifier.iter_batches(list(range(5)), None, prefetch=True)
+            count, (paths, tensor) = next(batches)
+            self.assertEqual((count, paths, tensor.tolist()), (2, [0, 1], [0, 1]))
+            self.assertTrue(ready.wait(5))
+            self.assertEqual(next(batches), (2, ([], None)))
+            count, (paths, tensor) = next(batches)
+            self.assertEqual((count, paths, tensor.tolist()), (1, [4], [4]))
+            self.assertEqual(list(batches), [])
+
     def test_legacy_source_settings_migrate_on_save(self):
         from crustel.core import config_manager
 
