@@ -1135,9 +1135,50 @@ class QtGuiTests(TestCase):
             self.assertEqual(run.call_count, 2)
             self.assertFalse(run.call_args.kwargs.get("no_cache", False))
 
+    def test_search_during_first_analysis(self):
+        from crustel.core.live_tags import READY, publish
+
+        self.settings.db_name = "first.npz"
+        self.viewer.set_tag_index({})
+        pane, picker = self.win.classifier, self.win.picker
+        guide = self.win.tutorial
+        guide.setAttribute(Qt.WA_DontShowOnScreen)
+        guide.show()
+        guide.confirm.click()
+
+        def analyze(root, db, dry, report, model, *, cancel_event, settings, live):
+            publish(live.folder, 0, self.files[:2], np.array([[.9], [.75]], dtype=np.float16), ["cloud"])
+            report(READY + "0", 1)
+            if not cancel_event.wait(10):
+                raise TimeoutError("Cancellation was not requested")
+
+        with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=analyze):
+            guide.run.click()
+            try:
+                self.assertTrue(guide.background.isVisible())
+                guide.background.click()
+                self.assertFalse(guide.isVisible())
+                self.wait_for(lambda: "cloud" in self.viewer.tag_names.stringList())
+                self.viewer.search_tag("cloud")
+                self.assertEqual(self.viewer.image_files, self.files[:2])
+                self.assertFalse(pane.run_btn.isEnabled())
+                with patch("crustel.ui.analysis_panes.run_similar_search_process",
+                           return_value=([("[95%]", self.files[1])], 0, "")) as search:
+                    picker.search(self.files[2])
+                    search.assert_not_called()
+                    picker.search(self.files[0])
+                    self.wait_for(lambda: bool(picker.items))
+                    self.assertIs(search.call_args.kwargs["live"], pane.live)
+                    self.assertFalse(Path(self.settings.db_path()).exists())
+            finally:
+                pane.cancel()
+                self.wait_for(pane.run_btn.isEnabled)
+            self.assertIsNone(pane.live)
+            self.assertFalse(self.viewer._tag_index)
+
     def test_main_cancel_does_not_resume_similarity_search(self):
         pane = self.win.classifier
-        def wait_for_stop(*args, cancel_event, settings):
+        def wait_for_stop(*args, cancel_event, settings, live):
             if not cancel_event.wait(3):
                 raise TimeoutError("Cancellation was not requested")
         with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=wait_for_stop):

@@ -14,6 +14,29 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_live_search_merges_completed_batches_without_overwriting_cache(self):
+        from crustel.core.live_tags import LiveTags, publish, snapshot
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "tags.npz"
+            files = [root / f"{n}.png" for n in range(3)]
+            for path in files:
+                path.touch()
+            np.savez(db, files=list(map(str, files[:2])), X=[[.2], [.7]], tag_names=["sky"])
+            original = db.read_bytes()
+            live = LiveTags(None)
+            try:
+                publish(live.folder, 0, files[1:], np.array([[.8], [.9]]), ["sky"])
+                (live.folder / "2.tmp").write_bytes(b"incomplete")
+                self.assertEqual(live.read(0)[files[1]], {"sky": .8})
+                paths, rows = snapshot(db, live.folder)
+                self.assertEqual(paths, [files[1], files[2], files[0]])
+                np.testing.assert_allclose(rows, [[.8], [.9], [.2]])
+                self.assertEqual(db.read_bytes(), original)
+            finally:
+                live.directory.cleanup()
+
     def test_cpu_percentage_migration_and_scaling(self):
         from crustel.core.app_logic import _build_child_env
         with TemporaryDirectory() as folder:

@@ -711,6 +711,16 @@ class ViewerPane(QGroupBox):
         if keep_position:
             self.grid.keep_scroll(scroll)
 
+    def add_tags(self, index):
+        self._tag_index.update(index)
+        names = set(self.tag_names.stringList())
+        added = {name for scores in index.values() for name in scores} - names
+        if added:
+            self.tag_names.setStringList(sorted(names | added, key=str.casefold))
+        if self.mode not in CARD_MODES and self.current_idx >= 0:
+            if self.image_files[self.current_idx].absolute() in index:
+                self.refresh_tags()
+
     def set_tag_index(self, index):
         self._tag_index = index
         names = {name for scores in index.values() for name in scores}
@@ -731,13 +741,10 @@ class ViewerPane(QGroupBox):
             self.tag_candidates.complete()
             return
         if not names:
-            self.tag_feedback.setText(t("common.no_result"))
+            self.tag_feedback.setText(t("worker.pending" if self.classifier.live else "common.no_result"))
             return
         tag = tag or names[0]
         self.tag_input.setText(tag)
-        if self.mode == "grid" and self._result_tags == (tag,):
-            self.tag_feedback.clear()
-            return
         self._search_tags((tag,))
 
     def _open_tag(self, position: int, *, combine: bool = False):
@@ -758,6 +765,13 @@ class ViewerPane(QGroupBox):
         matches = matching_images(self._tag_index, tags, self.all_image_files or self.image_files)
         self.tag_feedback.setText("" if matches else t("common.no_result"))
         if matches:
+            if self.mode == "grid" and self._result_tags == tags:
+                current = self.image_files[self.current_idx]
+                self.image_files = [path for path, _ in matches]
+                self.current_idx = self.image_files.index(current) if current in self.image_files else 0
+                self._search_result_badges = {path: f"[{score:.0%}] " for path, score in matches}
+                self.render()
+                return
             selected = 0
             if combine:
                 current = self.image_files[self.current_idx]

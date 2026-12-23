@@ -203,6 +203,8 @@ class SingleWindowLauncher(QMainWindow):
             lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
         self.classifier.selected.connect(self.viewer.show_category)
         self.classifier.classified.connect(self.reload_tags)
+        self.classifier.tags_updated.connect(self.viewer.add_tags)
+        self.classifier.preview_discarded.connect(self.reload_tags)
         self.create_menus()
         self.lang = ThemedComboBox()
         for code, name in LANGUAGE_NAMES.items():
@@ -557,11 +559,15 @@ class SingleWindowLauncher(QMainWindow):
         self.pending_index = None
         self.tag_generation += 1
         generation = self.tag_generation
-        self.viewer.set_tag_index({})
+        if check_new:
+            self.viewer.set_tag_index({})
         db = Path(self.settings.db_path())
 
         def loaded(index):
             if generation == self.tag_generation:
+                live = self.classifier.live
+                if live is not None and live.settings is self.settings:
+                    index.update(live.index)
                 self.viewer.set_tag_index(index)
                 if check_new:
                     self.pending_index = index
@@ -574,7 +580,9 @@ class SingleWindowLauncher(QMainWindow):
 
         if db.is_file():
             self.tasks.run(lambda: load_image_tags(db), loaded, failed)
-        elif check_new:
+        elif not check_new:
+            self.viewer.set_tag_index({})
+        else:
             self.pending_index = {}
             self.check_new_images()
 

@@ -1,4 +1,6 @@
 {
+  "worker.pending": "분석된 이미지 중 일치 항목 없음",
+  "worker.background": "분석을 계속하며 검색",
   "viewer.trash": "원본 이미지를 휴지통으로 이동",
   "viewer.trash_prompt": "원본 이미지를 휴지통으로 이동할까요?\n저장된 폴더에서도 삭제됩니다.\n\n{path}",
   "viewer.trash_failed": "원본 이미지를 휴지통으로 이동할 수 없습니다.\n\n{path}",

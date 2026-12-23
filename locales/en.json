@@ -1,4 +1,6 @@
 {
+  "worker.pending": "No match among analyzed images yet",
+  "worker.background": "Keep analyzing and search",
   "viewer.trash": "Move original to Recycle Bin",
   "viewer.trash_prompt": "Move the original image to the Recycle Bin?\nThis removes it from its folder on disk.\n\n{path}",
   "viewer.trash_failed": "Could not move the original image to the Recycle Bin.\n\n{path}",

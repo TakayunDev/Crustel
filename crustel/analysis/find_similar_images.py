@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 import torch
 from crustel.analysis import resource_limits as limits
+from crustel.core.live_tags import snapshot
 from crustel.core.i18n_manager import t
 
 CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
@@ -67,12 +68,18 @@ def print_progress(done: int, total: int, start_time: float, bar_width: int = 24
 
 def load_tag_db(cache_path: Path) -> tuple[list[Path], np.ndarray]:
     """Describe the purpose of this function."""
+    live = os.environ.get("CRUSTEL_LIVE_TAGS")
+    if live:
+        partial = snapshot(cache_path, live)
+        if partial:
+            files, rows = partial
+            return files, l2_normalize_np(rows.astype(np.float32))
     if not cache_path.exists():
         raise FileNotFoundError(t("picker.db_missing", path=cache_path))
 
-    data = np.load(cache_path, allow_pickle=False)
-    files = [Path(s) for s in data["files"].tolist()]
-    feats = data["X"].astype(np.float32)
+    with np.load(cache_path, allow_pickle=False) as data:
+        files = [Path(s) for s in data["files"].tolist()]
+        feats = data["X"].astype(np.float32)
     return files, l2_normalize_np(feats)
 
 

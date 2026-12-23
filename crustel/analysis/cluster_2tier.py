@@ -22,6 +22,7 @@ from tqdm import tqdm
 
 from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
 from crustel.analysis import resource_limits as limits
+from crustel.core.live_tags import publish
 from crustel.core.i18n_manager import t
 
 # ==========================================
@@ -905,6 +906,9 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
     all_probs: list[np.ndarray] = []
 
     use_amp = device.type == "cuda"
+    live = os.environ.get("CRUSTEL_LIVE_TAGS")
+    published = 0
+    pending = []
 
     with tqdm(total=len(files), desc=f"{repo_id} {t('worker.extract')}", unit=t("worker.unit")) as pbar:
         batches = iter_batches(files, transform, prefetch=use_amp and not limits.limited_gpu(device),
@@ -922,12 +926,28 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
                 gen_probs = probs[:, general_indices].float().cpu().numpy()
             all_valid_files.extend(valid_paths)
             all_probs.append(gen_probs.astype(np.float16))
+            if live:
+                pending.append(all_probs[-1])
+                if len(all_valid_files) - published >= (64 if published else 2):
+                    try:
+                        publish(live, published, all_valid_files[published:],
+                                np.concatenate(pending), general_tag_names)
+                    except OSError as error:
+                        tqdm.write(str(error))
+                        live = None
+                    published = len(all_valid_files)
+                    pending.clear()
             pbar.update(count)
 
     if not all_valid_files:
         return [], np.empty((0, 0), dtype=np.float16), []
 
     probs_matrix = np.concatenate(all_probs, axis=0)
+    if live and pending:
+        try:
+            publish(live, published, all_valid_files[published:], probs_matrix[published:], general_tag_names)
+        except OSError as error:
+            tqdm.write(str(error))
     return all_valid_files, probs_matrix, general_tag_names
 
 

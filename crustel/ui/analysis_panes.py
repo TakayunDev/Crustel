@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from crustel.core.app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
 from crustel.core.i18n_manager import t
+from crustel.core.live_tags import LiveTags, READY
 from crustel.ui.image_grid import ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
@@ -364,12 +365,18 @@ class WorkerPane(QGroupBox):
 
 class ClassifierPane(WorkerPane):
     classified = Signal()
+    tags_ready = Signal(object, object)
+    tags_updated = Signal(object)
+    preview_discarded = Signal()
     categories_changed = Signal()
     selected = Signal(object, object, int)
 
     def __init__(self, tasks):
         super().__init__(tasks)
         self.cancel_event = Event()
+        self.live = None
+        self.tags_ready.connect(self.merge_batch)
+        self.state_changed.connect(self.finish_preview)
         self.stop_btn = stop_button(self.cancel)
         self.rebuild_btn = button("", self.confirm_rebuild)
         self.state_changed.connect(self.refresh_stop)
@@ -496,14 +503,42 @@ class ClassifierPane(WorkerPane):
         if answer == QMessageBox.Yes and settings is self.settings:
             self.start(no_cache=True)
 
+    def merge_batch(self, live, index):
+        if self.live is live and self.settings is live.settings:
+            live.index.update(index)
+            self.tags_updated.emit(index)
+
+    def finish_preview(self):
+        if self.run_btn.isEnabled() and self.live is not None:
+            live, self.live = self.live, None
+            if live.index and live.settings is self.settings and self.result_key != "common.done":
+                self.preview_discarded.emit()
+
     def start(self, resume=None, *, no_cache=False):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
         db = settings.db_path()
         self.cancel_event = Event()
+        try:
+            live = self.live = LiveTags(settings)
+        except OSError:
+            # A missing temporary directory must not prevent normal classification.
+            live = self.live = None
+
+        def report(text, step):
+            if live and text.startswith(READY) and text[len(READY):].isdigit():
+                try:
+                    index = live.read(int(text[len(READY):]))
+                except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+                    self.line.emit(str(error), step)
+                else:
+                    self.tags_ready.emit(live, index)
+                return
+            self.line.emit(text, step)
+
         work = partial(run_classify_process, Path(settings.img_dir), db, False,
-                       self.line.emit, settings.tag_model, cancel_event=self.cancel_event, settings=settings)
+                       report, settings.tag_model, cancel_event=self.cancel_event, settings=settings, live=live)
         if no_cache:
             work = partial(work, no_cache=True)
 
@@ -525,6 +560,7 @@ class ClassifierPane(WorkerPane):
                 return
             self.status.setText(t("common.done"))
             self.result_key = "common.done"
+            self.live = None
             self.refresh_categories()
             self.classified.emit()
             if resume:
@@ -807,9 +843,15 @@ class PickerPane(WorkerPane):
             self.status.setText(t("picker.enter_query_msg"))
             return
         db = settings.db_path()
-        if not zipfile.is_zipfile(db):
+        live = self.classifier.live
+        if live is not None and (live.settings is not settings or not live.index):
+            live = None
+        if live and Path(query).is_file() and Path(query).absolute() not in self.viewer._tag_index:
+            self.status.setText(t("worker.pending"))
+            return
+        if live is None and not zipfile.is_zipfile(db):
             if not self.classifier.run_btn.isEnabled():
-                self.status.setText(t("classifier.running_status"))
+                self.status.setText(t("worker.pending"))
                 return
             if YesNoDialog.ask(self, t("picker.db_missing_title"),
                                t("picker.db_missing_prompt"), QMessageBox.Yes) == QMessageBox.Yes:
@@ -839,7 +881,7 @@ class PickerPane(WorkerPane):
 
         pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
-                       str(pool_size), Path(settings.img_dir), report, settings=settings)
+                       str(pool_size), Path(settings.img_dir), report, settings=settings, live=live)
 
         def done(result):
             items, code, errors = result

@@ -141,12 +141,14 @@ def estimate_progress_from_line(
     return current_progress 
 
 
-def _build_child_env(settings: LauncherSettings | None = None) -> dict[str, str]:
+def _build_child_env(settings: LauncherSettings | None = None, live=None) -> dict[str, str]:
     """Apply limits only to the analysis subprocess, before torch is imported."""
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
+    if live is not None:
+        env["CRUSTEL_LIVE_TAGS"] = str(live.folder)
     if settings is not None:
         limits = settings.normalized()
         env["CRUSTEL_LANG"] = limits.lang
@@ -192,6 +194,7 @@ def run_similar_search_process(
     on_line: Callable[[str, int, int], None],
     *,
     settings: LauncherSettings | None = None,
+    live=None,
 ) -> tuple[list[tuple[str, Path]], int, str]:
     """Describe the purpose of this function."""
     cmd = _get_worker_command(
@@ -214,7 +217,7 @@ def run_similar_search_process(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
-        env=_build_child_env(settings),
+        env=_build_child_env(settings, live),
         creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
         start_new_session=sys.platform != "win32",
     )
@@ -325,6 +328,7 @@ def run_classify_process(
     no_cache: bool = False,
     cancel_event: threading.Event | None = None,
     settings: LauncherSettings | None = None,
+    live=None,
 ) -> tuple[int, str, str] | None:
     """Return None when this classification was cancelled."""
     if cancel_event is not None and cancel_event.is_set():
@@ -351,7 +355,7 @@ def run_classify_process(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
-        env=_build_child_env(settings),
+        env=_build_child_env(settings, live),
         creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
         start_new_session=sys.platform != "win32",
     )

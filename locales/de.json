@@ -1,4 +1,6 @@
 {
+  "worker.pending": "Noch kein Treffer unter den analysierten Bildern",
+  "worker.background": "Während der Analyse suchen",
   "viewer.trash": "Original in den Papierkorb verschieben",
   "viewer.trash_prompt": "Das Originalbild in den Papierkorb verschieben?\nEs wird aus seinem Ordner entfernt.\n\n{path}",
   "viewer.trash_failed": "Das Originalbild konnte nicht in den Papierkorb verschoben werden.\n\n{path}",

@@ -1,4 +1,6 @@
 {
+  "worker.pending": "已分析圖片中尚無相符項目",
+  "worker.background": "繼續分析並前往搜尋",
   "viewer.trash": "將原始圖片移至資源回收筒",
   "viewer.trash_prompt": "確定要將原始圖片移至資源回收筒嗎？\n圖片將從儲存資料夾中移除。\n\n{path}",
   "viewer.trash_failed": "無法將原始圖片移至資源回收筒。\n\n{path}",

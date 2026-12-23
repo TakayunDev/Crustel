@@ -1,4 +1,6 @@
 {
+  "worker.pending": "解析済みの画像に該当なし",
+  "worker.background": "解析を続けて検索へ",
   "viewer.trash": "元画像をごみ箱に移動",
   "viewer.trash_prompt": "元画像をごみ箱に移動しますか？\n保存先からも削除されます。\n\n{path}",
   "viewer.trash_failed": "元画像をごみ箱に移動できませんでした。\n\n{path}",
