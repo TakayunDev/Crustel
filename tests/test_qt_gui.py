@@ -234,6 +234,66 @@ class QtGuiTests(TestCase):
             frame.assert_called_once_with(self.win, "dark")
         self.win.apply_current_theme()
 
+    def test_zoom_preserves_visible_row_instead_of_offscreen_selection(self):
+        from PySide6.QtCore import QPoint
+        view = self.viewer
+        grid = view.grid
+        grid.setBatchSize(30)
+        view.go("grid", self.files * 300)
+        bar = grid.verticalScrollBar()
+        self.wait_for(lambda: bar.maximum() > 7000)
+        bar.setValue(5357)
+        index = grid.indexAt(QPoint(grid.gridSize().width() // 2, 0))
+        self.assertTrue(index.isValid())
+        top = grid.visualRect(index).top()
+        view.zoom_controls.more.click()
+        QTest.qWait(120)
+        self.assertEqual(grid.visualRect(index).top(), top)
+        anchor = grid.indexAt(grid.viewport().rect().center())
+        top = grid.visualRect(anchor).top()
+        grid.zoom_by(-1, anchor)
+        QTest.qWait(120)
+        self.assertEqual(grid.visualRect(anchor).top(), top)
+        bar.triggerAction(bar.SliderAction.SliderToMinimum)
+        bar.setMaximum(bar.maximum() + 1)
+        QTest.qWait(30)
+        self.assertEqual(bar.value(), 0)
+
+    def test_delete_in_single_view_keeps_grid_position_on_return(self):
+        view = self.viewer
+        grid = view.grid
+        paths = [self.root / f"scroll-{i}.png" for i in range(500)]
+        view.go("grid", paths)
+        bar = grid.verticalScrollBar()
+        self.wait_for(lambda: bar.maximum() > 5000)
+        bar.setValue(4201)
+        row = grid.indexAt(grid.viewport().rect().center()).row()
+        grid.select(row)
+        view.open_at(row)
+        view.remove_image(paths[row])
+        view.navigate_back()
+        QTest.qWait(120)
+        self.assertEqual(bar.value(), 4201)
+        self.assertEqual(view.image_files[view.current_idx], paths[row + 1])
+
+    def test_removal_preserves_scroll_in_viewer_and_picker(self):
+        from crustel.ui.similarity_cards import Search
+        paths = [self.root / f"scroll-{i}.png" for i in range(600)]
+        view, picker = self.viewer, self.win.picker
+        view.go("grid", paths)
+        entry = Search(self.files[0], 65, 600, "precise", [("[90%]", p) for p in paths], ())
+        picker.history.append(entry)
+        picker.history_box.addItem("test")
+        picker.present(entry)
+        for grid in (view.grid, picker.grid):
+            self.wait_for(lambda: grid.verticalScrollBar().maximum() > 5000)
+            grid.verticalScrollBar().setValue(4201)
+        view.remove_image(paths[201])
+        picker.remove_image(paths[201])
+        QTest.qWait(120)
+        for grid in (view.grid, picker.grid):
+            self.assertEqual(grid.verticalScrollBar().value(), 4201)
+
     def test_thumbnail_zoom_buttons_and_percentage(self):
         for pane in (self.viewer, self.win.picker):
             controls = pane.zoom_controls

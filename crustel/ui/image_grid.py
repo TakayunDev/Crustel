@@ -8,7 +8,7 @@ from random import shuffle
 
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
-from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
@@ -305,6 +305,7 @@ class _ImageKeys:
 
 
 class ImageGrid(_ImageKeys, QListView):
+    zoomStarted = Signal()
     deleteRequested = Signal()
     zoomChanged = Signal(int, bool, bool)
     menuRequested = Signal(int, object)
@@ -354,6 +355,14 @@ class ImageGrid(_ImageKeys, QListView):
         self.fit_width = True
         self.images.modelReset.connect(self.refresh_columns)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.scroll_anchor = None
+        self.scroll_timer = QTimer(self)
+        self.scroll_timer.setSingleShot(True)
+        self.scroll_timer.timeout.connect(self.restore_scroll)
+        self.verticalScrollBar().rangeChanged.connect(self.queue_scroll_restore)
+        self.verticalScrollBar().actionTriggered.connect(self.cancel_scroll_restore)
+        self.images.modelAboutToBeReset.connect(self.cancel_scroll_restore)
+        self.selectionModel().currentChanged.connect(self.cancel_scroll_restore)
         self.setWordWrap(True)
         self.setTextElideMode(Qt.ElideMiddle)
         if multiple:
@@ -487,17 +496,45 @@ class ImageGrid(_ImageKeys, QListView):
         self.wheel_delta = 0
         self.apply_zoom()
 
+    def cancel_scroll_restore(self, *_):
+        self.scroll_timer.stop()
+        self.scroll_anchor = None
+
+    def queue_scroll_restore(self, *_):
+        # Batched layouts can initially expose only a fraction of the scroll range.
+        if self.scroll_anchor is not None:
+            self.scroll_timer.start(0)
+
+    def keep_scroll(self, offset, row=None):
+        self.scroll_anchor = (row, offset)
+        self.restore_scroll()
+        self.queue_scroll_restore()
+
+    def restore_scroll(self):
+        if self.scroll_anchor is None:
+            return
+        row, offset = self.scroll_anchor
+        bar = self.verticalScrollBar()
+        if row is None:
+            bar.setValue(offset)
+        else:
+            rect = self.visualRect(self.images.index(row))
+            if rect.isValid():
+                bar.setValue(bar.value() + rect.top() - offset)
+
     def zoom_by(self, steps, anchor=None):
         minimum, maximum = self.zoom_limits()
         current = max(minimum, min(maximum, self.zoom_level))
         level = max(minimum, min(maximum, current + steps))
         if level != current:
+            self.zoomStarted.emit()
+            if anchor is None or not anchor.isValid():
+                anchor = self.indexAt(QPoint(self.gridSize().width() // 2, 0))
+            offset = self.visualRect(anchor).top() if anchor.isValid() else 0
             self.zoom_level = level
             self.apply_zoom()
-            if anchor is None:
-                anchor = self.currentIndex()
             if anchor.isValid():
-                self.scrollTo(anchor)
+                self.keep_scroll(offset, anchor.row())
 
     def wheelEvent(self, event):
         if self.viewMode() == QListView.IconMode and event.modifiers() == Qt.ControlModifier:

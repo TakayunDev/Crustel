@@ -670,6 +670,7 @@ class PickerPane(WorkerPane):
 
     def remove_image(self, path):
         self.matches.dismiss()
+        scroll = self.grid.verticalScrollBar().value()
         if self.query.text() == str(path):
             self.query.clear()
         number = self.grid.currentIndex().row()
@@ -689,6 +690,7 @@ class PickerPane(WorkerPane):
             self.present(self.current)
             if self.items:
                 self.grid.select(min(max(number, 0), len(self.items)-1))
+                self.grid.keep_scroll(scroll)
 
     def open(self, number, single):
         if self.items:

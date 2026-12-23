@@ -149,11 +149,13 @@ class ViewerPane(QGroupBox):
         self.stack = QStackedWidget()
         self.grid = ImageGrid(tasks, size=136, icon_height=77)
         self.returning_to_photo = False
+        self.single_scroll = None
         self.reveal_timer = QTimer(self)
         self.reveal_timer.setSingleShot(True)
         self.reveal_timer.timeout.connect(self.reveal_current)
         self.grid.verticalScrollBar().rangeChanged.connect(self.grid_range_changed)
         self.grid.verticalScrollBar().actionTriggered.connect(self.cancel_reveal)
+        self.grid.zoomStarted.connect(self.cancel_reveal)
         self.grid.selectionModel().currentChanged.connect(self.cancel_reveal)
         self.grid.images.modelAboutToBeReset.connect(self.cancel_reveal)
         self.thumbnail_height = 77 + 2 * self.grid.fontMetrics().height() + 10
@@ -324,13 +326,22 @@ class ViewerPane(QGroupBox):
     def apply(self, state):
         self.cancel_reveal()
         returning = self.mode == "single" and state[0] == "grid"
+        if state[0] == "single" and self.mode != "single":
+            self.single_scroll = None
+            if self.mode == "grid" and state[2] is self.image_files:
+                rect = self.grid.visualRect(self.grid.images.index(state[3]))
+                if self.grid.viewport().rect().contains(rect) and rect.isValid():
+                    self.single_scroll = (state[3], self.grid.verticalScrollBar().value())
         previous_files, previous_idx = self.image_files, self.current_idx
         (self.mode, self.folder, self.image_files, self.current_idx,
          self._search_result_badges, self._result_tags) = state
-        if returning and self.image_files is previous_files:
+        same_grid = returning and self.image_files == previous_files
+        if same_grid:
             self.current_idx = previous_idx
         self.render()
-        if returning and self.current_idx >= 0:
+        if same_grid and self.single_scroll and self.single_scroll[0] == self.current_idx:
+            self.grid.keep_scroll(self.single_scroll[1])
+        elif returning and self.current_idx >= 0:
             self.returning_to_photo = True
             self.reveal_timer.start(16)
 
@@ -661,6 +672,7 @@ class ViewerPane(QGroupBox):
         self.imageTrashed.emit(path)
 
     def remove_image(self, path):
+        scroll = self.grid.verticalScrollBar().value()
         # Replace lists instead of mutating the snapshot used by the background scan.
         self.all_image_files = [p for p in self.all_image_files if p != path]
         for name, paths in list(self.groups.items()):
@@ -690,11 +702,14 @@ class ViewerPane(QGroupBox):
         self.history = list(filter(None, map(without_image, self.history)))
         self.forward = list(filter(None, map(without_image, self.forward)))
         state = without_image(self.snapshot())
+        keep_position = state is not None and self.mode != "single"
         if state is None:
             state = self.history.pop() if self.history else ("grid", None, self.all_image_files,
                                                             0 if self.all_image_files else -1, {}, ())
         self.refresh_folders()
         self.apply(state)
+        if keep_position:
+            self.grid.keep_scroll(scroll)
 
     def set_tag_index(self, index):
         self._tag_index = index
