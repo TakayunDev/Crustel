@@ -24,7 +24,7 @@ from crustel.ui.image_grid import ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -488,10 +488,9 @@ class ClassifierPane(WorkerPane):
 
     def confirm_rebuild(self):
         settings = self.settings
-        answer = QMessageBox.question(
+        answer = YesNoDialog.ask(
             self, t("classifier.rebuild"),
             t("classifier.rebuild_prompt", folder=settings.img_dir, model=settings.tag_model),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if answer == QMessageBox.Yes and settings is self.settings:
             self.start(no_cache=True)
@@ -772,8 +771,8 @@ class PickerPane(WorkerPane):
             if not self.classifier.run_btn.isEnabled():
                 self.status.setText(t("classifier.running_status"))
                 return
-            if QMessageBox.question(self, t("picker.db_missing_title"),
-                                    t("picker.db_missing_prompt")) == QMessageBox.Yes:
+            if YesNoDialog.ask(self, t("picker.db_missing_title"),
+                               t("picker.db_missing_prompt"), QMessageBox.Yes) == QMessageBox.Yes:
                 self.classifier.start(self.start)
             return
         mode = MODES[self.mode_box.currentIndex()]

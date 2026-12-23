@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from crustel.core.config_manager import LauncherSettings, TAG_MODELS
 from crustel.ui.launcher import SettingsDialog, SingleWindowLauncher
+from crustel.ui.qt_support import YesNoDialog
 from crustel.core.i18n_manager import get_language, set_language, t
 from crustel.ui.theme_manager import apply_theme
 from crustel.ui.tutorial import STEPS
@@ -57,6 +58,42 @@ class QtGuiTests(TestCase):
         self.win.show()
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
+
+    def test_new_images_prompt_and_auto_analysis(self):
+        from crustel.core.config_manager import load_settings, save_settings
+        config = self.root / "settings.json"
+        self.assertIsNone(self.win.analysis_prompt)
+        Image.new("RGB", (30, 30)).save(self.root / "new.png")
+        with patch.object(self.win.classifier, "start") as start, patch(
+            "crustel.ui.launcher.save_settings", side_effect=lambda s: save_settings(s, config)
+        ):
+            self.win.reload()
+            self.wait_for(lambda: self.win.analysis_prompt is not None)
+            prompt = self.win.analysis_prompt
+            self.assertIn("1", prompt.text())
+            self.assertEqual(prompt.button(QMessageBox.Yes).text(), "はい")
+            self.assertEqual(prompt.button(QMessageBox.No).text(), "いいえ")
+            self.assertEqual(prompt.defaultButton(), prompt.button(QMessageBox.No))
+            prompt.button(QMessageBox.No).click()
+            start.assert_not_called()
+            self.assertFalse(config.exists())
+            for automatic in (False, True):
+                self.win.reload()
+                self.wait_for(lambda: self.win.analysis_prompt is not None)
+                prompt = self.win.analysis_prompt
+                prompt.checkBox().setChecked(automatic)
+                prompt.button(QMessageBox.Yes).click()
+                start.assert_called_once_with()
+                start.reset_mock()
+                self.assertEqual(self.settings.auto_analyze, automatic)
+            self.assertTrue(load_settings(config).auto_analyze)
+            self.win.reload()
+            self.wait_for(lambda: start.called)
+            self.assertIsNone(self.win.analysis_prompt)
+            dialog = SettingsDialog(self.win, self.settings, self.win)
+            dialog.auto_analyze.setChecked(False)
+            self.assertFalse(dialog.values().auto_analyze)
+            dialog.deleteLater()
 
     def test_frame_theme_on_show_and_preview(self):
         self.win.hide()
@@ -876,7 +913,7 @@ class QtGuiTests(TestCase):
     def test_rebuild_requires_confirmation_and_skips_cache_once(self):
         pane = self.win.classifier
         with patch("crustel.ui.analysis_panes.run_classify_process", return_value=None) as run, \
-                patch.object(QMessageBox, "question", side_effect=[QMessageBox.No, QMessageBox.Yes]):
+                patch.object(YesNoDialog, "ask", side_effect=[QMessageBox.No, QMessageBox.Yes]):
             pane.rebuild_btn.click()
             run.assert_not_called()
             pane.rebuild_btn.click()
@@ -922,7 +959,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(dialog.download_btn.text(), "再ダウンロード")
         dialog.model.setCurrentIndex(1)
         target = dialog.values().cache_path() / "models"
-        with patch.object(QMessageBox, "question", side_effect=[QMessageBox.No, QMessageBox.Yes]) as question, \
+        with patch.object(YesNoDialog, "ask", side_effect=[QMessageBox.No, QMessageBox.Yes]) as question, \
                 patch.object(QMessageBox, "information") as info, \
                 patch("huggingface_hub.hf_hub_download") as download:
             dialog.download_btn.click()
@@ -944,7 +981,7 @@ class QtGuiTests(TestCase):
 
     def test_model_redownload_failure_allows_retry(self):
         dialog = SettingsDialog(self.win, self.settings)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+        with patch.object(YesNoDialog, "ask", return_value=QMessageBox.Yes), \
                 patch.object(QMessageBox, "warning") as warning, \
                 patch("huggingface_hub.hf_hub_download", side_effect=OSError("offline")):
             dialog.download_btn.click()

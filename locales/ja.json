@@ -1,4 +1,8 @@
 {
+  "common.yes": "はい",
+  "common.no": "いいえ",
+  "classifier.new_images": "未解析の画像が {count} 枚見つかりました。今すぐ解析しますか？",
+  "settings.auto_analyze": "次回から新着画像を自動で解析する",
   "uninstall.cache": "解析データとダウンロード済みモデルのキャッシュを削除しますか？\n元画像やお気に入りの記録は残ります。\n\n{path}",
   "uninstall.failed": "一部のキャッシュを削除できませんでした。",
   "viewer.ctx_same_world": "同じワールドの画像を表示",

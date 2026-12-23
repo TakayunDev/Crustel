@@ -1,4 +1,8 @@
 {
+  "common.yes": "Yes",
+  "common.no": "No",
+  "classifier.new_images": "Images not yet analyzed: {count}. Analyze them now?",
+  "settings.auto_analyze": "Automatically analyze new images from now on",
   "uninstall.cache": "Delete cached analysis results and downloaded models?\nYour original images and favorites will be kept.\n\n{path}",
   "uninstall.failed": "Some cache files could not be deleted.",
   "viewer.ctx_same_world": "Show Images from the Same World",

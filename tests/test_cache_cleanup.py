@@ -24,10 +24,10 @@ class CacheCleanupTests(unittest.TestCase):
         from crustel.ui import launcher
         with (patch.object(launcher, "load_settings", return_value=self.settings),
               patch.object(launcher, "set_language"),
-              patch.object(launcher.QMessageBox, "question", return_value=launcher.QMessageBox.No) as ask,
+              patch.object(launcher.YesNoDialog, "ask", return_value=launcher.QMessageBox.No) as ask,
               patch("crustel.core.cache_cleanup.clear_cache") as clear):
             launcher.confirm_cache_cleanup()
-            self.assertEqual(ask.call_args.args[-1], launcher.QMessageBox.No)
+            ask.assert_called_once()
             clear.assert_not_called()
             ask.return_value = launcher.QMessageBox.Yes
             launcher.confirm_cache_cleanup()

@@ -1,4 +1,8 @@
 {
+  "common.yes": "Ja",
+  "common.no": "Nein",
+  "classifier.new_images": "Noch nicht analysierte Bilder: {count}. Jetzt analysieren?",
+  "settings.auto_analyze": "Neue Bilder künftig automatisch analysieren",
   "uninstall.cache": "Gespeicherte Analyseergebnisse und heruntergeladene Modelle löschen?\nOriginalbilder und Favoriten bleiben erhalten.\n\n{path}",
   "uninstall.failed": "Einige Cache-Dateien konnten nicht gelöscht werden.",
   "viewer.ctx_same_world": "Bilder aus derselben Welt anzeigen",

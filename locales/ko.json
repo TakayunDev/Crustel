@@ -1,4 +1,8 @@
 {
+  "common.yes": "예",
+  "common.no": "아니요",
+  "classifier.new_images": "분석하지 않은 이미지가 {count}장 있습니다. 지금 분석할까요?",
+  "settings.auto_analyze": "다음부터 새 이미지 자동 분석",
   "uninstall.cache": "분석 결과 캐시와 다운로드한 모델을 삭제하시겠습니까?\n원본 이미지와 즐겨찾기는 유지됩니다.\n\n{path}",
   "uninstall.failed": "일부 캐시 파일을 삭제하지 못했습니다.",
   "viewer.ctx_same_world": "같은 월드의 이미지 보기",

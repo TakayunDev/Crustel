@@ -1,4 +1,8 @@
 {
+  "common.yes": "是",
+  "common.no": "否",
+  "classifier.new_images": "找到 {count} 張尚未分析的圖片。現在要分析嗎？",
+  "settings.auto_analyze": "下次自動分析新圖片",
   "uninstall.cache": "要刪除快取的分析結果和已下載的模型嗎？\n原始圖片和收藏記錄會保留。\n\n{path}",
   "uninstall.failed": "部分快取檔案無法刪除。",
   "viewer.ctx_same_world": "顯示同一世界的圖片",

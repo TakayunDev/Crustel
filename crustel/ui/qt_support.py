@@ -14,6 +14,22 @@ import image_actions
 from crustel.core.i18n_manager import t
 
 
+class YesNoDialog(QMessageBox):
+    def __init__(self, parent, title, message, default=QMessageBox.No):
+        super().__init__(QMessageBox.Question, title, message, QMessageBox.Yes | QMessageBox.No, parent)
+        self.setOption(QMessageBox.Option.DontUseNativeDialog, True)
+        self.button(QMessageBox.Yes).setText(t("common.yes"))
+        self.button(QMessageBox.No).setText(t("common.no"))
+        self.setDefaultButton(default)
+
+    @classmethod
+    def ask(cls, parent, title, message, default=QMessageBox.No):
+        dialog = cls(parent, title, message, default)
+        result = dialog.exec()
+        dialog.deleteLater()
+        return result
+
+
 class ThemedComboBox(QComboBox):
     def __init__(self, parent=None):
         super().__init__(parent)

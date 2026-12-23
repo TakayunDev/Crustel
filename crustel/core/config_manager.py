@@ -111,6 +111,7 @@ class LauncherSettings:
     theme: str = "system"
     light_theme: str = "system"
     dark_theme: str = "system"
+    auto_analyze: bool = False
 
     @classmethod
     def defaults(cls) -> LauncherSettings:
@@ -134,9 +135,10 @@ class LauncherSettings:
             light_theme=self.light_theme if self.light_theme in THEMES else "system",
             dark_theme=self.dark_theme if self.dark_theme in THEMES else "system",
             tag_model=self.tag_model if self.tag_model in TAG_MODELS else DEFAULT_TAG_MODEL,
+            auto_analyze=self.auto_analyze,
         )
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, str | bool]:
         """Describe the purpose of this function."""
         n = self.normalized()
         return {
@@ -148,6 +150,7 @@ class LauncherSettings:
             "light_theme": n.light_theme,
             "dark_theme": n.dark_theme,
             "tag_model": n.tag_model,
+            "auto_analyze": n.auto_analyze,
         }
 
     def cache_path(self) -> Path:
@@ -204,6 +207,7 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
             d.db_name = Path(db_path_raw.strip()).name
 
         d.tag_model = data.get("tag_model", DEFAULT_TAG_MODEL)
+        d.auto_analyze = data.get("auto_analyze") is True
         d.theme = data.get("theme", "system")
         d.light_theme = data.get("light_theme", "system")
         d.dark_theme = data.get("dark_theme", "system")

@@ -49,6 +49,7 @@ class ViewerPane(QGroupBox):
     similar = Signal(object)
     explored = Signal()
     indexing = Signal(int, int)
+    images_loaded = Signal()
 
     def __init__(self, tasks, classifier):
         super().__init__()
@@ -297,6 +298,7 @@ class ViewerPane(QGroupBox):
                 self.tasks.run(partial(scan_library, files, cache, stop, progress), indexed, failed)
             if not self.root.is_dir():
                 self.status.setText(t("common.folder_not_found", path=self.root))
+            self.images_loaded.emit()
 
         self.tasks.run(partial(scan_images_and_groups, self.root), loaded)
 

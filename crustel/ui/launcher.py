@@ -12,7 +12,7 @@ from dataclasses import replace
 from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter,
     QVBoxLayout, QWidget,
 )
@@ -24,7 +24,7 @@ from crustel.core.app_logic import redownload_tag_model, stop_child_processes
 from crustel.core.config_manager import CONFIG_DIR, LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
-from crustel.ui.qt_support import ThemedComboBox, Tasks, button, label, row
+from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.tutorial import Tutorial
 from crustel.ui.ui_panes import ViewerPane
@@ -109,6 +109,9 @@ class SettingsDialog(QDialog):
         hint = label(t("settings.tag_model_hint"), muted=True)
         hint.setWordWrap(True)
         form.addRow(hint)
+        self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
+        self.auto_analyze.setChecked(settings.auto_analyze)
+        form.addRow(self.auto_analyze)
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
 
@@ -119,10 +122,9 @@ class SettingsDialog(QDialog):
     def redownload(self):
         settings = self.values()
         target = Path(settings.db_path()).parent / "models"
-        if QMessageBox.question(
+        if YesNoDialog.ask(
             self, t("settings.redownload"),
             t("settings.download_prompt", model=settings.tag_model, folder=target),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         ) != QMessageBox.Yes:
             return
         self.downloading = True
@@ -149,6 +151,7 @@ class SettingsDialog(QDialog):
 
     def values(self):
         return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
+                       auto_analyze=self.auto_analyze.isChecked(),
                        db_name=self.db.text(), tag_model=self.model.currentText()).normalized()
 
 
@@ -170,6 +173,9 @@ class SingleWindowLauncher(QMainWindow):
         self.viewer = ViewerPane(self.tasks, self.classifier)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
+        self.analysis_prompt = None
+        self.viewer.images_loaded.connect(self.check_new_images)
+        self.tutorial.finished.connect(self.check_new_images)
         self.viewer.similar.connect(self.picker.search)
         self.picker.openResults.connect(
             lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
@@ -478,6 +484,8 @@ class SingleWindowLauncher(QMainWindow):
         dialog.deleteLater()
 
     def reload(self):
+        if self.analysis_prompt is not None:
+            self.analysis_prompt.reject()
         self.update_info()
         self.classifier.settings = self.picker.settings = self.settings
         self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
@@ -485,9 +493,41 @@ class SingleWindowLauncher(QMainWindow):
         self.picker.reset_searches()
         self.picker.grid.images.icons.clear()
         self.classifier.refresh_categories()
-        self.reload_tags()
+        self.reload_tags(check_new=True)
 
-    def reload_tags(self):
+    def check_new_images(self):
+        if (self.pending_index is None
+                or not self.viewer.all_image_files or self.tutorial.isVisible()):
+            return
+        index, self.pending_index = self.pending_index, None
+        if not self.classifier.run_btn.isEnabled():
+            return
+        count = sum(path.absolute() not in index for path in self.viewer.all_image_files)
+        if not count:
+            return
+        if self.settings.auto_analyze:
+            self.classifier.start()
+            return
+
+        prompt = YesNoDialog(self, t("classifier.title"), t("classifier.new_images", count=count))
+        auto = QCheckBox(t("settings.auto_analyze"))
+        prompt.setCheckBox(auto)
+        self.analysis_prompt = prompt
+
+        def answered(result):
+            self.analysis_prompt = None
+            prompt.deleteLater()
+            if result == QMessageBox.Yes and self.classifier.run_btn.isEnabled():
+                if auto.isChecked():
+                    self.settings.auto_analyze = True
+                    save_settings(self.settings)
+                self.classifier.start()
+
+        prompt.finished.connect(answered)
+        prompt.open()
+
+    def reload_tags(self, *, check_new=False):
+        self.pending_index = None
         self.tag_generation += 1
         generation = self.tag_generation
         self.viewer.set_tag_index({})
@@ -496,6 +536,9 @@ class SingleWindowLauncher(QMainWindow):
         def loaded(index):
             if generation == self.tag_generation:
                 self.viewer.set_tag_index(index)
+                if check_new:
+                    self.pending_index = index
+                    self.check_new_images()
 
         def failed(exc):
             if generation == self.tag_generation:
@@ -504,6 +547,9 @@ class SingleWindowLauncher(QMainWindow):
 
         if db.is_file():
             self.tasks.run(lambda: load_image_tags(db), loaded, failed)
+        elif check_new:
+            self.pending_index = {}
+            self.check_new_images()
 
     def about(self):
         version = t("about.version_commit", version=APP_VERSION, commit=_get_commit_id())
@@ -556,9 +602,8 @@ def confirm_cache_cleanup():
 
     settings = load_settings()
     set_language(settings.lang)
-    if QMessageBox.question(
+    if YesNoDialog.ask(
         None, "Crustel", t("uninstall.cache", path=settings.cache_path().absolute()),
-        QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
     ) == QMessageBox.Yes:
         if not clear_cache(settings):
             QMessageBox.warning(None, "Crustel", t("uninstall.failed"))

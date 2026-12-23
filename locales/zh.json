@@ -1,4 +1,8 @@
 {
+  "common.yes": "是",
+  "common.no": "否",
+  "classifier.new_images": "发现 {count} 张尚未分析的图片。现在分析吗？",
+  "settings.auto_analyze": "下次自动分析新图片",
   "uninstall.cache": "要删除缓存的分析结果和已下载的模型吗？\n原图和收藏记录将保留。\n\n{path}",
   "uninstall.failed": "部分缓存文件无法删除。",
   "viewer.ctx_same_world": "显示同一世界的图片",
