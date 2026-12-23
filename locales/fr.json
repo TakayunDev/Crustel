@@ -149,6 +149,7 @@
   "common.restore": "Restaurer",
   "common.dock": "Rattacher",
   "classifier.categories": "Catégories",
+  "viewer.world_search": "Rechercher par nom de monde",
   "viewer.tag_keyword": "Mot-clé du tag",
   "viewer.tag_search": "Rechercher un tag",
   "menu.tutorial": "Tutoriel",

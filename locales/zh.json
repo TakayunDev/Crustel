@@ -149,6 +149,7 @@
   "common.restore": "还原",
   "common.dock": "放回主窗口",
   "classifier.categories": "分类",
+  "viewer.world_search": "按世界名称搜索",
   "viewer.tag_keyword": "输入标签关键词",
   "viewer.tag_search": "搜索标签",
   "menu.tutorial": "教程",

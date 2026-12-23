@@ -1624,6 +1624,30 @@ class QtGuiTests(TestCase):
         self.assertTrue(view.shelves["awards"].isChecked())
         self.assertFalse(view.shelves["favorites"].isChecked())
 
+    def test_world_name_filter(self):
+        view = self.viewer
+        library = view.collection
+        self.wait_for(lambda: library.ready)
+        first, second, third = self.files
+        world = next(iter(library.worlds))
+        library.worlds = {world: [first, second], "other": [third]}
+        library.info[first] = (library.info[first][0], world, "Moon Garden")
+        library.info[third] = (library.info[third][0], "other", "星空 Café")
+        view.show_shelf("worlds")
+        self.assertFalse(view.world_input.isHidden())
+        view.world_input.setText("  空 caF  ")
+        self.assertEqual(view.image_files, [third])
+        self.assertEqual(view.crumb_count.text(), "1")
+        view.open_at(0)
+        self.assertTrue(view.world_input.isHidden())
+        view.navigate_back()
+        self.assertEqual(view.image_files, [third])
+        view.world_input.setText("no matches")
+        self.assertFalse(view.cards)
+        self.assertEqual(view.status.text(), t("common.no_result"))
+        view.world_input.clear()
+        self.assertEqual(len(view.cards), 2)
+
     def test_world_cards_favorites_and_history(self):
         view = self.viewer
         self.wait_for(lambda: view.collection.ready)

@@ -149,6 +149,10 @@ class ViewerPane(QGroupBox):
         self.tag_feedback = label(muted=True)
         self.tag_input.textChanged.connect(self.tag_feedback.clear)
         self.crumb = label(heading=True)
+        self.world_input = QLineEdit()
+        self.world_input.setClearButtonEnabled(True)
+        self.world_input.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.world_input.textChanged.connect(self.filter_worlds)
         self.crumb_count = label(muted=True)
         self.crumb_count.setObjectName("crumbCount")
         self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -267,7 +271,7 @@ class ViewerPane(QGroupBox):
         sidebar.addStretch()
         body.addLayout(sidebar)
         content = QVBoxLayout()
-        content.addWidget(row(self.crumb, self.crumb_count))
+        content.addWidget(row(self.crumb, self.world_input, self.crumb_count))
         content.addWidget(self.notice)
         content.addWidget(self.details)
         content.addWidget(self.stack, 1)
@@ -315,6 +319,8 @@ class ViewerPane(QGroupBox):
         self.favorite_btn.setToolTip(t("memory.favorites"))
         self.favorite_btn.setAccessibleName(t("memory.favorites"))
         self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
+        self.world_input.setPlaceholderText(t("viewer.world_search"))
+        self.world_input.setAccessibleName(t("viewer.world_search"))
         self.tag_button.setText(t("viewer.tag_search"))
         self.tag_feedback.clear()
         self.category_title.setText(t("viewer.category"))
@@ -346,6 +352,7 @@ class ViewerPane(QGroupBox):
         self.groups = {}
         self.all_image_files = []
         self.apply(("grid", None, [], -1, {}, ()))
+        self.world_input.clear()
         self.combo.clear()
         self.status.setText(t("viewer.collecting"))
 
@@ -546,10 +553,22 @@ class ViewerPane(QGroupBox):
             if card.world:
                 open_world(None, card.world)
 
-    def render(self):
+    def filter_worlds(self):
+        if self.mode == "worlds":
+            self.current_idx = 0
+            self.render(filter_only=True)
+
+    def render(self, *, filter_only=False):
         folders = self.mode in CARD_MODES
+        self.world_input.setVisible(self.mode == "worlds")
         if folders:
-            self.cards = self.shelf_cards()
+            if self.mode == "worlds":
+                if not filter_only:
+                    self._world_cards = self.shelf_cards()
+                query = self.world_input.text().strip().casefold()
+                self.cards = [card for card in self._world_cards if query in card.title.casefold()]
+            else:
+                self.cards = self.shelf_cards()
             self.image_files = [card.paths[0] if card.paths else None for card in self.cards]
             self.current_idx = min(max(0, self.current_idx), len(self.cards)-1)
         for key, btn in self.navigation.items():
@@ -636,7 +655,10 @@ class ViewerPane(QGroupBox):
         self.world_btn.setVisible(bool(card and card.world))
         if number < 0:
             if self.mode == "worlds":
-                text = t("memory.empty" if self.collection.ready else "viewer.collecting")
+                if self._world_cards:
+                    text = t("common.no_result")
+                else:
+                    text = t("memory.empty" if self.collection.ready else "viewer.collecting")
             elif self.mode == "favorites":
                 text = t("memory.star_hint")
             else:

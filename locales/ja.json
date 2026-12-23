@@ -149,6 +149,7 @@
   "common.restore": "元のサイズに戻す",
   "common.dock": "元に戻す",
   "classifier.categories": "カテゴリ一覧",
+  "viewer.world_search": "ワールド名で検索",
   "viewer.tag_keyword": "キーワードでタグを検索",
   "viewer.tag_search": "タグ検索",
   "menu.tutorial": "チュートリアル",

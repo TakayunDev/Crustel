@@ -149,6 +149,7 @@
   "common.restore": "Restore",
   "common.dock": "Dock",
   "classifier.categories": "Categories",
+  "viewer.world_search": "Search by world name",
   "viewer.tag_keyword": "Enter a tag keyword",
   "viewer.tag_search": "Search tags",
   "menu.tutorial": "Tutorial",

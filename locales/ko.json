@@ -149,6 +149,7 @@
   "common.restore": "복원",
   "common.dock": "다시 연결",
   "classifier.categories": "카테고리",
+  "viewer.world_search": "월드 이름으로 검색",
   "viewer.tag_keyword": "태그 키워드 입력",
   "viewer.tag_search": "태그 검색",
   "menu.tutorial": "튜토리얼",
