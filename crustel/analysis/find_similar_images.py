@@ -12,6 +12,7 @@ import time
 import numpy as np
 from PIL import Image
 import torch
+from crustel.analysis import resource_limits as limits
 
 CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
 VISUAL_CACHE_FILE = Path(r"D:\Pictures\vrchat_visual_features.npz")
@@ -187,8 +188,8 @@ def load_or_build_visual_db(
             batch_imgs: list[np.ndarray] = []
             read_in_batch = 0
 
-            with ThreadPoolExecutor(max_workers=IO_WORKERS) as ex:
-                for idx, arr in ex.map(_read_resized_rgb, missing_tasks, chunksize=64):
+            with ThreadPoolExecutor(max_workers=limits.worker_count(IO_WORKERS)) as ex:
+                for idx, arr in ex.map(_read_resized_rgb, missing_tasks, buffersize=IO_WORKERS):
                     read_in_batch += 1
                     if arr is not None:
                         batch_indices.append(idx)
@@ -216,7 +217,8 @@ def load_or_build_visual_db(
                 break
             b_indices, b_imgs, consumed_count = item
             if b_imgs:
-                feats_gpu = _extract_batch_gpu(b_imgs, device).cpu().numpy()
+                with limits.gpu_budget(device):
+                    feats_gpu = _extract_batch_gpu(b_imgs, device).cpu().numpy()
                 for b_i, f_vec in zip(b_indices, feats_gpu):
                     vis_matrix[b_i] = f_vec
                     valid_mask[b_i] = True
@@ -268,6 +270,20 @@ def find_query_indices(query: str, files: list[Path]) -> list[int]:
     ]
 
 
+def _similarities(features, query_idx, device):
+    if not limits.limited_gpu(device):
+        matrix = torch.from_numpy(features).to(device=device, dtype=torch.float32)
+        return matrix @ matrix[query_idx]
+    scores = torch.empty(len(features), dtype=torch.float32)
+    step = limits.batch_size(4096, device)
+    query = torch.from_numpy(features[query_idx]).to(device=device, dtype=torch.float32)
+    for start in range(0, len(features), step):
+        with limits.gpu_budget(device):
+            chunk = torch.from_numpy(features[start:start + step]).to(device=device, dtype=torch.float32)
+            scores[start:start + step] = (chunk @ query).cpu()
+    return scores
+
+
 @torch.inference_mode()
 def search_hybrid(
     query_idx: int,
@@ -281,8 +297,7 @@ def search_hybrid(
     min_sim: float = 0.0,
 ) -> list[tuple[float, float, float, Path]]:
     """Describe the purpose of this function."""
-    t_mat = torch.from_numpy(norm_tag_feats).to(device=device, dtype=torch.float32)
-    tag_sims_t = t_mat @ t_mat[query_idx]
+    tag_sims_t = _similarities(norm_tag_feats, query_idx, device)
 
     use_vis = (
         norm_vis_feats is not None
@@ -292,9 +307,8 @@ def search_hybrid(
     )
 
     if use_vis:
-        v_mat = torch.from_numpy(norm_vis_feats).to(device=device, dtype=torch.float32)
-        vis_sims_t = v_mat @ v_mat[query_idx]
-        valid_t = torch.from_numpy(vis_valid_mask).to(device=device)
+        vis_sims_t = _similarities(norm_vis_feats, query_idx, device)
+        valid_t = torch.from_numpy(vis_valid_mask).to(device=tag_sims_t.device)
         combined_t = torch.where(
             valid_t,
             alpha * tag_sims_t + (1.0 - alpha) * vis_sims_t,
@@ -465,7 +479,7 @@ def main() -> None:
     print(f"使用デバイス: {device}")
 
     alpha = max(0.0, min(1.0, args.alpha))
-    batch_size = max(1, args.batch_size)
+    batch_size = limits.batch_size(max(1, args.batch_size), device)
 
     files, norm_tag_feats = load_tag_db(args.db)
     print(f"タグDBロード完了: {len(files)} 枚分（{args.db}）")

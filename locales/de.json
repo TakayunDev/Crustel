@@ -1,4 +1,7 @@
 {
+  "settings.cpu_limit": "CPU-Limit (logische Prozessoren)",
+  "settings.gpu_limit": "GPU-Zielauslastung",
+  "settings.limits_hint": "Gilt ab der nächsten Analyse oder Ähnlichkeitssuche. GPU: 0 % aus, 100 % unbegrenzt. Trotz kleinerer Verarbeitungsschritte kann die Auslastung kurzzeitig höher sein.",
   "common.yes": "Ja",
   "common.no": "Nein",
   "classifier.new_images": "Noch nicht analysierte Bilder: {count}. Jetzt analysieren?",

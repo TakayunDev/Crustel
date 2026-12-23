@@ -21,6 +21,7 @@ from torchvision import io as vision_io
 from tqdm import tqdm
 
 from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS
+from crustel.analysis import resource_limits as limits
 
 # ==========================================
 # 設定（--input / --output / --db は実行時に必ず指定）
@@ -855,20 +856,25 @@ def load_batch(decoded, transform, count) -> tuple[list[Path], torch.Tensor | No
     for res in islice(decoded, count):
         if res is not None:
             valid_paths.append(res[0])
-            tensors.append(transform.finish(res[1]) if isinstance(transform, CudaPreprocess) else res[1])
+            if isinstance(transform, CudaPreprocess):
+                with limits.gpu_budget(transform.device):
+                    tensors.append(transform.finish(res[1]))
+            else:
+                tensors.append(res[1])
     if not tensors:
         return [], None
     return valid_paths, torch.stack(tensors)
 
 
-def iter_batches(files, transform, *, prefetch):
+def iter_batches(files, transform, *, prefetch, size=None):
     """Prepare at most one extra batch while CUDA runs inference."""
-    workers = GPU_DECODE_WORKERS if prefetch else MAX_WORKERS
-    counts = (min(BATCH_SIZE, len(files) - i) for i in range(0, len(files), BATCH_SIZE))
+    size = size or BATCH_SIZE
+    workers = limits.worker_count(GPU_DECODE_WORKERS if prefetch else MAX_WORKERS)
+    counts = (min(size, len(files) - i) for i in range(0, len(files), size))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         # Keep decoding across batch boundaries without buffering the whole library.
         decoded = pool.map(lambda p: preprocess_image_wd(p, transform), files, buffersize=workers)
-        if not prefetch or len(files) <= BATCH_SIZE:
+        if not prefetch or len(files) <= size:
             for count in counts:
                 yield count, load_batch(decoded, transform, count)
             return
@@ -900,18 +906,19 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
     use_amp = device.type == "cuda"
 
     with tqdm(total=len(files), desc=f"{repo_id} タグ特徴抽出", unit="枚") as pbar:
-        for count, (valid_paths, batch_tensor) in iter_batches(files, transform, prefetch=use_amp):
+        batches = iter_batches(files, transform, prefetch=use_amp and not limits.limited_gpu(device),
+                               size=limits.batch_size(BATCH_SIZE, device))
+        for count, (valid_paths, batch_tensor) in batches:
             if batch_tensor is None:
                 pbar.update(count)
                 continue
 
-            batch_tensor = batch_tensor.to(device, non_blocking=True)
-
-            with torch.amp.autocast("cuda", enabled=use_amp):
-                logits = model(batch_tensor)
-                probs = torch.sigmoid(logits)
-
-            gen_probs = probs[:, general_indices].float().cpu().numpy()
+            with limits.gpu_budget(device):
+                batch_tensor = batch_tensor.to(device, non_blocking=True)
+                with torch.amp.autocast("cuda", enabled=use_amp):
+                    logits = model(batch_tensor)
+                    probs = torch.sigmoid(logits)
+                gen_probs = probs[:, general_indices].float().cpu().numpy()
             all_valid_files.extend(valid_paths)
             all_probs.append(gen_probs.astype(np.float16))
             pbar.update(count)

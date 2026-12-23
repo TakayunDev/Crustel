@@ -1,4 +1,7 @@
 {
+  "settings.cpu_limit": "CPU 제한(논리 프로세서 수)",
+  "settings.gpu_limit": "GPU 목표 사용률",
+  "settings.limits_hint": "다음 분석 및 유사 이미지 검색부터 적용됩니다. GPU는 0%에서 꺼지고 100%에서는 제한이 없습니다. 작업을 나눠도 순간적으로 목표치를 초과할 수 있습니다.",
   "common.yes": "예",
   "common.no": "아니요",
   "classifier.new_images": "분석하지 않은 이미지가 {count}장 있습니다. 지금 분석할까요?",

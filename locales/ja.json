@@ -1,4 +1,7 @@
 {
+  "settings.cpu_limit": "CPUの上限（論理プロセッサ数）",
+  "settings.gpu_limit": "GPUの稼働率の目安",
+  "settings.limits_hint": "次の解析・類似検索から適用します。GPUは0%でオフ、100%で制限なし。処理を小分けにして負荷を抑えますが、瞬間的に設定値を超えることがあります。",
   "common.yes": "はい",
   "common.no": "いいえ",
   "classifier.new_images": "未解析の画像が {count} 枚見つかりました。今すぐ解析しますか？",

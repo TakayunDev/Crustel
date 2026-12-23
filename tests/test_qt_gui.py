@@ -59,6 +59,35 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_resource_limits_saved_without_restarting_analysis(self):
+        from crustel.core.config_manager import load_settings, save_settings
+        from crustel.core.app_logic import _build_child_env
+
+        config = self.root / "limits.json"
+        dialog = SettingsDialog(self.win, self.settings, self.win)
+        self.assertEqual(dialog.cpu_limit.value(), 50)
+        self.assertEqual(dialog.gpu_limit.value(), 50)
+        with patch("os.process_cpu_count", return_value=24):
+            dialog.cpu_limit.setValue(25)
+            self.assertEqual(dialog.cpu_count.text(), "6 / 24")
+        dialog.gpu_limit.setValue(75)
+        with (patch("crustel.ui.launcher.SettingsDialog", return_value=dialog),
+              patch.object(dialog, "exec", return_value=SettingsDialog.DialogCode.Accepted),
+              patch("crustel.ui.launcher.save_settings", side_effect=lambda s: save_settings(s, config)),
+              patch.object(self.win, "reload") as reload):
+            self.win.edit_settings()
+            reload.assert_not_called()
+        saved = load_settings(config)
+        self.assertEqual((saved.cpu_percent, saved.gpu_limit), (25, 75))
+        for pane in (self.win.classifier, self.win.picker):
+            with patch("os.process_cpu_count", return_value=8):
+                env = _build_child_env(pane.settings)
+            self.assertEqual(env["CRUSTEL_CPU_LIMIT"], "2")
+            self.assertEqual(env["OMP_NUM_THREADS"], "2")
+            self.assertEqual(env["CRUSTEL_GPU_LIMIT"], "75")
+        saved.gpu_limit = 0
+        self.assertEqual(_build_child_env(saved)["CUDA_VISIBLE_DEVICES"], "-1")
+
     def test_new_images_prompt_and_auto_analysis(self):
         from crustel.core.config_manager import load_settings, save_settings
         config = self.root / "settings.json"
@@ -927,7 +956,7 @@ class QtGuiTests(TestCase):
 
     def test_main_cancel_does_not_resume_similarity_search(self):
         pane = self.win.classifier
-        def wait_for_stop(*args, cancel_event):
+        def wait_for_stop(*args, cancel_event, settings):
             if not cancel_event.wait(3):
                 raise TimeoutError("Cancellation was not requested")
         with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=wait_for_stop):

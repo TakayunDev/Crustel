@@ -502,7 +502,7 @@ class ClassifierPane(WorkerPane):
         db = settings.db_path()
         self.cancel_event = Event()
         work = partial(run_classify_process, Path(settings.img_dir), db, False,
-                       self.line.emit, settings.tag_model, cancel_event=self.cancel_event)
+                       self.line.emit, settings.tag_model, cancel_event=self.cancel_event, settings=settings)
         if no_cache:
             work = partial(work, no_cache=True)
 
@@ -797,7 +797,7 @@ class PickerPane(WorkerPane):
 
         pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
-                       str(pool_size), Path(settings.img_dir), report)
+                       str(pool_size), Path(settings.img_dir), report, settings=settings)
 
         def done(result):
             items, code, errors = result

@@ -1,4 +1,7 @@
 {
+  "settings.cpu_limit": "Limite CPU (processeurs logiques)",
+  "settings.gpu_limit": "Activité GPU cible",
+  "settings.limits_hint": "Dès la prochaine analyse ou recherche par similarité. GPU : 0 % désactivé, 100 % sans limite. Les petits lots réduisent les pics, mais la cible peut être dépassée brièvement.",
   "common.yes": "Oui",
   "common.no": "Non",
   "classifier.new_images": "Images à analyser : {count}. Lancer l’analyse maintenant ?",

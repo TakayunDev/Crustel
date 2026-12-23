@@ -13,7 +13,7 @@ from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
-    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSplitter,
+    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -21,7 +21,7 @@ from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
-from crustel.core.config_manager import CONFIG_DIR, LauncherSettings, load_settings, save_settings, TAG_MODELS, THEMES
+from crustel.core.config_manager import CONFIG_DIR, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
@@ -112,8 +112,29 @@ class SettingsDialog(QDialog):
         self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
         self.auto_analyze.setChecked(settings.auto_analyze)
         form.addRow(self.auto_analyze)
+        self.cpu_limit = QSpinBox()
+        self.cpu_limit.setRange(1, 100)
+        self.cpu_limit.setSingleStep(5)
+        self.cpu_limit.setSuffix(" %")
+        self.cpu_limit.setValue(settings.cpu_percent)
+        self.cpu_count = label("", muted=True)
+        self.cpu_limit.valueChanged.connect(self.update_cpu_count)
+        self.update_cpu_count(settings.cpu_percent)
+        self.gpu_limit = QSpinBox()
+        self.gpu_limit.setRange(0, 100)
+        self.gpu_limit.setSingleStep(5)
+        self.gpu_limit.setSuffix(" %")
+        self.gpu_limit.setValue(settings.gpu_limit)
+        form.addRow(t("settings.cpu_limit"), row(self.cpu_limit, self.cpu_count))
+        form.addRow(t("settings.gpu_limit"), self.gpu_limit)
+        limits_hint = label(t("settings.limits_hint"), muted=True)
+        limits_hint.setWordWrap(True)
+        form.addRow(limits_hint)
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+
+    def update_cpu_count(self, percent):
+        self.cpu_count.setText(f"{cpu_slots(percent)} / {cpu_capacity()}")
 
     def reject(self):
         if not self.downloading:
@@ -152,6 +173,7 @@ class SettingsDialog(QDialog):
     def values(self):
         return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
                        auto_analyze=self.auto_analyze.isChecked(),
+                       cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
                        db_name=self.db.text(), tag_model=self.model.currentText()).normalized()
 
 
@@ -476,10 +498,15 @@ class SingleWindowLauncher(QMainWindow):
         if dialog.exec() == QDialog.Accepted:
             updated = dialog.values()
             if updated != self.settings:
-                self.settings = updated
-                self.classifier.result_key = None
+                if replace(self.settings, cpu_percent=updated.cpu_percent, gpu_limit=updated.gpu_limit) == updated:
+                    # Keep results from a running worker valid when only limits change.
+                    self.settings.cpu_percent = updated.cpu_percent
+                    self.settings.gpu_limit = updated.gpu_limit
+                else:
+                    self.settings = updated
+                    self.classifier.result_key = None
+                    self.reload()
                 save_settings(updated)
-                self.reload()
             self.tutorial.settings_saved()
         dialog.deleteLater()
 

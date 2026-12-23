@@ -41,6 +41,8 @@ def main(args: list[str] | None = None) -> None:
         raise SystemExit("Expected a worker module name.")
 
     worker_module = worker_args[0]
+    from .resource_limits import restrict_cpu
+    restrict_cpu()
     sys.argv = [f"{worker_module}.py", *worker_args[1:]]
 
     if worker_module == "cluster_2tier":

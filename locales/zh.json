@@ -1,4 +1,7 @@
 {
+  "settings.cpu_limit": "CPU 上限（逻辑处理器数）",
+  "settings.gpu_limit": "GPU 目标使用率",
+  "settings.limits_hint": "从下一次分析或相似图片搜索开始生效。GPU 为 0% 时关闭，100% 时不限制。分批处理可降低峰值，但瞬时使用率仍可能超过目标值。",
   "common.yes": "是",
   "common.no": "否",
   "classifier.new_images": "发现 {count} 张尚未分析的图片。现在分析吗？",

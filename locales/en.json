@@ -1,4 +1,7 @@
 {
+  "settings.cpu_limit": "CPU limit (logical processors)",
+  "settings.gpu_limit": "Target GPU duty cycle",
+  "settings.limits_hint": "Applies to the next analysis or similarity search. GPU: 0% off, 100% unlimited. Smaller batches reduce bursts, but usage can briefly exceed the target.",
   "common.yes": "Yes",
   "common.no": "No",
   "classifier.new_images": "Images not yet analyzed: {count}. Analyze them now?",

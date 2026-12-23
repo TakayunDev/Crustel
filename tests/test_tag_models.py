@@ -14,6 +14,44 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_cpu_percentage_migration_and_scaling(self):
+        from crustel.core.app_logic import _build_child_env
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "limits.json"
+            with patch("os.process_cpu_count", return_value=24):
+                for count, percent in [(0, 100), (4, 17), (12, 50)]:
+                    path.write_text(json.dumps({"cpu_limit": count}))
+                    settings = load_settings(path)
+                    self.assertEqual(settings.cpu_percent, percent)
+                    self.assertEqual(_build_child_env(settings)["CRUSTEL_CPU_LIMIT"], str(count))
+                save_settings(settings, path)
+            for capacity, expected in [(1, 1), (8, 4), (16, 8), (24, 12)]:
+                with patch("os.process_cpu_count", return_value=capacity):
+                    self.assertEqual(_build_child_env(load_settings(path))["CRUSTEL_CPU_LIMIT"], str(expected))
+
+    def test_resource_limits_shorten_gpu_bursts_and_leave_cpu_unpaced(self):
+        from crustel.analysis import resource_limits as limits
+        gpu = classifier.torch.device("cuda")
+        cpu = classifier.torch.device("cpu")
+        with patch.multiple(limits, CPU_LIMIT=3, GPU_LIMIT=50):
+            self.assertEqual(limits.worker_count(24), 3)
+            self.assertEqual(limits.worker_count(2), 2)
+            self.assertEqual(limits.batch_size(64, gpu), 1)
+            self.assertEqual(limits.batch_size(64, cpu), 64)
+            with (patch.object(classifier.torch.cuda, "synchronize") as sync,
+                  patch.object(limits.time, "perf_counter", side_effect=[1.0, 1.125]),
+                  patch.object(limits.time, "sleep") as sleep):
+                with limits.gpu_budget(cpu):
+                    pass
+                sleep.assert_not_called()
+                with limits.gpu_budget(gpu):
+                    pass
+                sync.assert_called_once_with(gpu)
+                sleep.assert_called_once_with(.125)
+        with patch.multiple(limits, CPU_LIMIT=0, GPU_LIMIT=100):
+            self.assertEqual(limits.batch_size(64, gpu), 64)
+            self.assertEqual(limits.worker_count(24), 24)
+
     def test_tensor_preprocessing_matches_pillow(self):
         import torch
         from PIL import Image
