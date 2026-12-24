@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+import io
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest import TestCase
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+from crustel.analysis import find_similar_images as search
+from crustel.core.app_logic import SimilaritySession, run_similar_search_process
+
+
+class SimilarityTests(TestCase):
+    def test_worker_reuse_reload_cancel_and_restart(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            files = [root / f"写真 {i}.png" for i in range(3)]
+            for path in files:
+                path.touch()
+            db = root / "tags.npz"
+            vis = root / "visual_features.npz"
+            session = SimilaritySession()
+            cancel = Event()
+            lines = []
+
+            def save(path, key, rows):
+                tmp = root / "new.npz"
+                np.savez(tmp, files=list(map(str, files)), **{key: rows})
+                tmp.replace(path)
+
+            def query(alpha="1", report=None):
+                lines.clear()
+                result = run_similar_search_process(
+                    str(files[0]), str(db), alpha, "1", root,
+                    report or (lambda line, *_: lines.append(line)), session=session, cancel_event=cancel)
+                return None if result is None else result[0][0][1]
+
+            try:
+                rows = np.array([[1, 0], [1, 0], [0, 1]], dtype=np.float32)
+                save(db, "X", rows)
+                self.assertEqual(query(), files[1])
+                proc = session.proc
+                self.assertEqual(query(), files[1])
+                self.assertIs(session.proc, proc)
+                self.assertFalse(any(str(db) in line for line in lines))
+                save(db, "X", rows[[0, 2, 1]])
+                self.assertEqual(query(), files[2])
+                visual = np.pad(rows, ((0, 0), (0, search.VISUAL_DIM - 2)))
+                save(vis, "V", visual)
+                self.assertEqual(query("0"), files[1])
+                save(vis, "V", visual[[0, 2, 1]])
+                self.assertEqual(query("0"), files[2])
+                files[2].unlink()
+                self.assertEqual(query("0"), files[1])
+                self.assertIs(session.proc, proc)
+                self.assertIsNone(query(report=lambda *_: cancel.set()))
+                self.assertIsNotNone(proc.poll())
+                cancel.clear()
+                self.assertEqual(query(), files[1])
+                self.assertIsNot(session.proc, proc)
+            finally:
+                session.close()
+
+    def test_scores_and_missing_visual_fallback(self):
+        files = list(map(Path, "abcd"))
+        tags = np.array([[1, 0], [0, 1], [.8, .6], [.6, .8]], dtype=np.float32)
+        visual = np.array([[1, 0], [1, 0], [0, 1], [0, 0]], dtype=np.float32)
+        mask = np.array([True, True, True, False])
+        results = search.search_hybrid(0, tags, visual, mask, files, alpha=.25)
+        self.assertEqual([r[-1] for r in results], [files[1], files[3], files[2]])
+        np.testing.assert_allclose([r[0] for r in results], [.75, .6, .2])
+        mask[0] = False
+        results = search.search_hybrid(0, tags, visual, mask, files, top_k=1)
+        self.assertEqual(results[0][-1], files[2])
+
+    def test_cached_search_and_tag_only_skip_torch(self):
+        with TemporaryDirectory() as folder, patch.dict("os.environ", CRUSTEL_LIVE_TAGS=""):
+            root = Path(folder)
+            files = [str(root / name) for name in ("a.png", "b.png")]
+            for name in files:
+                Image.new("RGB", (64, 64), "blue").save(name)
+            db, vis = root / "tags.npz", root / "visual.npz"
+            np.savez(db, files=files, X=np.eye(2, dtype=np.float16))
+            args = ["search", files[0], "--db", str(db), "--vis-db", str(vis)]
+            with patch.dict("sys.modules", torch=None), patch("sys.argv", args + ["--alpha", "1"]), redirect_stdout(io.StringIO()):
+                search.main()
+                self.assertFalse(vis.exists())
+            with patch("sys.argv", args), redirect_stdout(io.StringIO()):
+                search.main()
+            self.assertTrue(vis.exists())
+            with patch.dict("sys.modules", torch=None), patch("sys.argv", args), redirect_stdout(io.StringIO()) as output:
+                search.main()
+            self.assertIn(files[1], output.getvalue())
+            self.assertIn("[0.3500", output.getvalue())

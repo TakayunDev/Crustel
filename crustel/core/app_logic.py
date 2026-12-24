@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+from queue import Empty, Queue
 import re
 import signal
 import subprocess
@@ -227,6 +229,89 @@ def _wait_for_worker(proc: subprocess.Popen, cancel_event: threading.Event | Non
     return proc.wait()
 
 
+class SimilaritySession:
+    """One serialized stream of searches for a picker, with an idle worker between requests."""
+
+    def __init__(self):
+        self.proc = None
+        self.key = None
+        self.lock = threading.Lock()
+
+    def close(self):
+        with self.lock:
+            self._close()
+
+    def _close(self):
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                _terminate_process_tree(proc)
+            proc.wait(timeout=5)
+        finally:
+            _unregister_process(proc)
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+
+    @staticmethod
+    def _read(stream, lines):
+        try:
+            with stream:
+                for line in stream:
+                    if line.strip():
+                        lines.put(line.strip())
+        finally:
+            lines.put(None)
+
+    def _start(self, db, env):
+        cmd = _get_worker_command("find_similar_images", "--serve", "--db", str(db),
+                                  "--vis-db", str(db.with_name("visual_features.npz")))
+        self.proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1, env=env,
+            creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
+            start_new_session=sys.platform != "win32",
+        )
+        _register_process(self.proc)
+        self.lines = Queue()
+        threading.Thread(target=self._read, args=(self.proc.stdout, self.lines), daemon=True).start()
+
+    def request(self, db, env, args, report, cancel):
+        runtime = None
+        if getattr(sys, "frozen", False):
+            from crustel.core.runtime import MANIFEST, Runtimes
+            if MANIFEST.exists():
+                runtime = Runtimes().selected()
+        key = (db, runtime, tuple((k, v) for k, v in env.items() if k.startswith("CRUSTEL_")))
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None or key != self.key:
+                self._close()
+                self._start(db, env)
+                self.key = key
+            try:
+                self.proc.stdin.write(json.dumps(args) + "\n")
+                self.proc.stdin.flush()
+                while True:
+                    if cancel is not None and cancel.is_set():
+                        self._close()
+                        return False
+                    try:
+                        line = self.lines.get(timeout=0.05)
+                    except Empty:
+                        continue
+                    if line is None:
+                        raise RuntimeError(f"Search worker exited ({self.proc.wait()})")
+                    if line == "CRUSTEL_SEARCH_DONE":
+                        return True
+                    report(line)
+            except Exception:
+                self._close()
+                raise
+
+
 def run_similar_search_process(
     query: str,
     db_path: str,
@@ -237,37 +322,12 @@ def run_similar_search_process(
     *,
     settings: LauncherSettings | None = None,
     live=None,
+    session: SimilaritySession | None = None,
     cancel_event: threading.Event | None = None,
 ) -> tuple[list[tuple[str, Path]], int, str] | None:
     """Return ranked matches and diagnostics, or None if cancelled."""
     if cancel_event is not None and cancel_event.is_set():
         return None
-    cmd = _get_worker_command(
-        "find_similar_images",
-        query,
-        "--db",
-        db_path,
-        "--vis-db",
-        str(Path(db_path).with_name("visual_features.npz")),
-        "--alpha",
-        alpha,
-        "--top",
-        top,
-    )
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-        env=_build_child_env(settings, live),
-        creationflags=_CREATE_NO_WINDOW | _PROCESS_GROUP_FLAGS,
-        start_new_session=sys.platform != "win32",
-    )
-    _register_process(proc)
-
     name_index: dict[str, Path] | None = None
 
     def resolve_candidate(raw_path: str) -> Path:
@@ -293,59 +353,25 @@ def run_similar_search_process(
         return p
 
     parsed: list[tuple[str, Path]] = []
-    stderr_lines: list[str] = []
-    step_count = 0
-    lock = threading.Lock()
+    step = 0
 
-    def handle_stdout_line(s: str) -> None:
-        """Describe the purpose of this function."""
-        nonlocal step_count
-        with lock:
-            step_count += 1
-            cur_step = step_count
-            cur_parsed_count = len(parsed)
-
-        # Only ranked results contain a score block. Log lines also mention image paths.
-        match = re.match(r"^\s*\d+\.\s+\[[^\]]+\]:?\s+(.+)$", s)
+    def report(line):
+        nonlocal step
+        step += 1
+        match = re.match(r"^\d+\.\s+\[[^\]]+\]:?\s+(.+)$", line)
         if match and Path(match[1]).suffix.lower() in IMAGE_EXTS:
-            resolved = resolve_candidate(match[1])
-            with lock:
-                parsed.append((s, resolved))
-                cur_parsed_count = len(parsed)
+            parsed.append((line, resolve_candidate(match[1])))
+        on_line(line, step, len(parsed))
 
-        on_line(s, cur_step, cur_parsed_count)
-
-    def handle_stderr_line(s: str) -> None:
-        """Describe the purpose of this function."""
-        nonlocal step_count
-        with lock:
-            step_count += 1
-            cur_step = step_count
-            cur_parsed_count = len(parsed)
-        on_line(s, cur_step, cur_parsed_count)
-
-    t_out = threading.Thread(
-        target=_drain_stream_lines,
-        args=(proc.stdout, handle_stdout_line, []),
-        daemon=True,
-    )
-    t_err = threading.Thread(
-        target=_drain_stream_lines,
-        args=(proc.stderr, handle_stderr_line, stderr_lines),
-        daemon=True,
-    )
-    t_out.start()
-    t_err.start()
-
+    worker = session or SimilaritySession()
     try:
-        returncode = _wait_for_worker(proc, cancel_event)
+        if not worker.request(Path(db_path), _build_child_env(settings, live),
+                              [query, float(alpha), int(top)], report, cancel_event):
+            return None
+        return parsed, 0, ""
     finally:
-        _unregister_process(proc)
-        t_out.join(timeout=2.0)
-        t_err.join(timeout=2.0)
-    if returncode is None or (cancel_event is not None and cancel_event.is_set()):
-        return None
-    return parsed, returncode, "\n".join(stderr_lines)
+        if session is None:
+            worker.close()
 
 
 def redownload_tag_model(repo_id: str, cache_dir: Path) -> None:

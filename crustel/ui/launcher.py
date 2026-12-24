@@ -759,6 +759,8 @@ class SingleWindowLauncher(QMainWindow):
             if pane.isWindow():
                 self.toggle_panel(pane)
         self.tasks.stop()
+        if self.picker.run_btn.isEnabled():
+            self.picker.search_session.close()
         stop_child_processes()
         super().closeEvent(event)
 

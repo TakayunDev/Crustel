@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (
 )
 
 from crustel.core.app_logic import (
-    estimate_progress_from_line, remaining_seconds_from_line, run_classify_process, run_similar_search_process,
+    SimilaritySession, estimate_progress_from_line, remaining_seconds_from_line,
+    run_classify_process, run_similar_search_process,
 )
 from crustel.core.i18n_manager import t
 from crustel.core.live_tags import LiveTags, READY
@@ -615,6 +616,7 @@ class PickerPane(WorkerPane):
         super().__init__(tasks)
         self.viewer = viewer
         self.classifier = classifier
+        self.search_session = SimilaritySession()
         self.current = None
         self.history = []
         self.generation = 0
@@ -923,7 +925,7 @@ class PickerPane(WorkerPane):
         pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
                        str(pool_size), Path(settings.img_dir), report, settings=settings, live=live,
-                       cancel_event=self.cancel_event)
+                       cancel_event=self.cancel_event, session=self.search_session)
 
         def done(result):
             if settings is not self.settings or generation != self.generation:
