@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Signal, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Signal, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
@@ -59,6 +59,92 @@ class YesNoDialog(QMessageBox):
         result = dialog.exec()
         dialog.deleteLater()
         return result
+
+
+class IconButton(QPushButton):
+    """Small palette-aware controls for image browsing and similarity search."""
+
+    def __init__(self, symbol, callback=None):
+        super().__init__()
+        self.symbol = symbol
+        self.setFixedSize(30, 30)
+        self.setStyleSheet("padding: 0;")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAutoDefault(False)
+        if callback:
+            self.clicked.connect(lambda: callback())
+
+    def describe(self, key):
+        self.setToolTip(t(key))
+        self.setAccessibleName(t(key))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.translate(15, 15)
+            p.setPen(QPen(self.palette().buttonText().color(), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            if self.symbol == "search":
+                p.drawEllipse(-8, -8, 12, 12)
+                p.drawLine(3, 3, 8, 8)
+            elif self.symbol == "calendar":
+                p.drawRoundedRect(-8, -7, 16, 15, 2, 2)
+                p.drawLine(-8, -2, 8, -2)
+                for x in (-4, 4):
+                    p.drawLine(x, -9, x, -5)
+                for x in (-4, 0, 4):
+                    p.drawPoint(x, 3)
+            elif self.symbol == "grid":
+                for x in (-8, 2):
+                    for y in (-8, 2):
+                        p.drawRoundedRect(x, y, 6, 6, 1, 1)
+            elif self.symbol == "info":
+                p.drawEllipse(-8, -8, 16, 16)
+                p.drawPoint(0, -4)
+                p.drawLine(0, -1, 0, 4)
+            elif self.symbol == "folder":
+                p.drawPolygon([QPoint(x, y) for x, y in
+                               [(-9, -7), (-3, -7), (0, -4), (9, -4), (9, 7), (-9, 7)]])
+                p.drawLine(-9, -1, 9, -1)
+            elif self.symbol == "settings":
+                p.drawEllipse(-6, -6, 12, 12)
+                p.drawEllipse(-2, -2, 4, 4)
+                for _ in range(8):
+                    p.drawLine(0, -6, 0, -8)
+                    p.rotate(45)
+            elif self.symbol == "view":
+                p.drawRoundedRect(-9, -7, 18, 14, 2, 2)
+                p.drawEllipse(3, -4, 2, 2)
+                p.drawPolyline([QPoint(-8, 5), QPoint(-2, -1), QPoint(5, 6)])
+            elif self.symbol == "copy":
+                p.drawRoundedRect(-4, -4, 11, 13, 2, 2)
+                p.drawPolyline([QPoint(-7, 4), QPoint(-8, 4), QPoint(-8, -8), QPoint(3, -8), QPoint(3, -7)])
+            elif self.symbol == "stack":
+                p.drawPolygon([QPoint(0, -8), QPoint(9, -4), QPoint(0, 0), QPoint(-9, -4)])
+                for y in (0, 4):
+                    p.drawPolyline([QPoint(-9, y), QPoint(0, y+4), QPoint(9, y)])
+            elif self.symbol == "log":
+                for y in (-5, 0, 5):
+                    p.drawPoint(-7, y)
+                    p.drawLine(-3, y, 7, y)
+            elif self.symbol in ("back", "forward"):
+                if self.symbol == "forward":
+                    p.rotate(180)
+                p.drawPolyline([QPoint(3, -6), QPoint(-3, 0), QPoint(3, 6)])
+
+
+def show_popup(popup, anchor, *, align_left=False):
+    """Align a floating panel with its button, keeping it on the same screen."""
+    popup.adjustSize()
+    origin = anchor.mapToGlobal(QPoint(0, 0))
+    screen = anchor.screen().availableGeometry()
+    x = origin.x() if align_left else origin.x() + anchor.width() - popup.width()
+    x = min(x, screen.right() - popup.width() + 1)
+    y = origin.y() + anchor.height() + 4
+    if y + popup.height() > screen.bottom() + 1:
+        y = origin.y() - popup.height() - 4
+    popup.move(max(screen.left(), x), max(screen.top(), y))
+    popup.show()
 
 
 class ThemedComboBox(QComboBox):

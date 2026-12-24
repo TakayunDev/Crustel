@@ -30,7 +30,7 @@ from crustel.ui.image_grid import ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import IconButton, show_popup, ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -154,63 +154,6 @@ class TaskProgressBar(QProgressBar):
             painter.drawRoundedRect(self.rect(), 2.5, 2.5)
 
 
-class PickerButton(QPushButton):
-    """Small palette-aware controls for the similarity pane."""
-
-    def __init__(self, symbol, callback=None):
-        super().__init__()
-        self.symbol = symbol
-        self.setFixedSize(30, 30)
-        self.setStyleSheet("padding: 0;")
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAutoDefault(False)
-        if callback:
-            self.clicked.connect(lambda: callback())
-
-    def describe(self, key):
-        self.setToolTip(t(key))
-        self.setAccessibleName(t(key))
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
-            p.translate(15, 15)
-            p.setPen(QPen(self.palette().buttonText().color(), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            if self.symbol == "search":
-                p.drawEllipse(-8, -8, 12, 12)
-                p.drawLine(3, 3, 8, 8)
-            elif self.symbol == "folder":
-                p.drawPolygon([QPoint(x, y) for x, y in
-                               [(-9, -7), (-3, -7), (0, -4), (9, -4), (9, 7), (-9, 7)]])
-                p.drawLine(-9, -1, 9, -1)
-            elif self.symbol == "settings":
-                p.drawEllipse(-6, -6, 12, 12)
-                p.drawEllipse(-2, -2, 4, 4)
-                for _ in range(8):
-                    p.drawLine(0, -6, 0, -8)
-                    p.rotate(45)
-            elif self.symbol == "view":
-                p.drawRoundedRect(-9, -7, 18, 14, 2, 2)
-                p.drawEllipse(3, -4, 2, 2)
-                p.drawPolyline([QPoint(-8, 5), QPoint(-2, -1), QPoint(5, 6)])
-            elif self.symbol == "copy":
-                p.drawRoundedRect(-4, -4, 11, 13, 2, 2)
-                p.drawPolyline([QPoint(-7, 4), QPoint(-8, 4), QPoint(-8, -8), QPoint(3, -8), QPoint(3, -7)])
-            elif self.symbol == "stack":
-                p.drawPolygon([QPoint(0, -8), QPoint(9, -4), QPoint(0, 0), QPoint(-9, -4)])
-                for y in (0, 4):
-                    p.drawPolyline([QPoint(-9, y), QPoint(0, y+4), QPoint(9, y)])
-            elif self.symbol == "log":
-                for y in (-5, 0, 5):
-                    p.drawPoint(-7, y)
-                    p.drawLine(-3, y, 7, y)
-            elif self.symbol in ("back", "forward"):
-                if self.symbol == "forward":
-                    p.rotate(180)
-                p.drawPolyline([QPoint(3, -6), QPoint(-3, 0), QPoint(3, 6)])
-
-
 class WorkerPane(QGroupBox):
     toggle_window = Signal()
     line = Signal(str, int)
@@ -232,7 +175,7 @@ class WorkerPane(QGroupBox):
         self.min_btn = CaptionButton(self, "minimize", self.showMinimized)
         self.max_btn = CaptionButton(self, "maximize", self.toggle_maximized)
         self.close_btn = CaptionButton(self, "close", self.close)
-        self.run_btn = PickerButton("search", self.start) if icon_controls else button("", self.start)
+        self.run_btn = IconButton("search", self.start) if icon_controls else button("", self.start)
         self.run_btn.setProperty("primary", True)
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
@@ -245,7 +188,7 @@ class WorkerPane(QGroupBox):
         self.log.hide()
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.log_btn = PickerButton("log") if icon_controls else LogButton(compact=True)
+        self.log_btn = IconButton("log") if icon_controls else LogButton(compact=True)
         self.log_btn.setCheckable(True)
         self.log_btn.toggled.connect(self.log.setVisible)
         self.progress = TaskProgressBar()
@@ -710,17 +653,17 @@ class PickerPane(WorkerPane):
         for box in (self.preset_box, self.mode_box):
             box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.mode_box.currentIndexChanged.connect(self.update_mode_help)
-        self.back_btn = PickerButton("back", self.back)
-        self.forward_btn = PickerButton("forward", lambda: self.restore_search(self.history_strip.currentRow()+1))
+        self.back_btn = IconButton("back", self.back)
+        self.forward_btn = IconButton("forward", lambda: self.restore_search(self.history_strip.currentRow()+1))
         self.chain_count = label(muted=True)
-        self.stack_btn = PickerButton("stack")
+        self.stack_btn = IconButton("stack")
         self.stack_btn.setCheckable(True)
         self.stack_btn.toggled.connect(self.stack_history)
         self.state_changed.connect(self.refresh_actions)
         self.items = []
         self.query = QLineEdit()
         self.query.returnPressed.connect(self.start)
-        self.browse = PickerButton("folder", self.pick)
+        self.browse = IconButton("folder", self.pick)
         self.weight = QSlider(Qt.Horizontal)
         self.weight.setRange(0, 100)
         self.weight.setMinimumWidth(90)
@@ -750,9 +693,9 @@ class PickerPane(WorkerPane):
         self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
         self.grid.menuRequested.connect(self.context)
-        self.view_btn = PickerButton("view", lambda: self.open(self.grid.currentIndex().row(), False))
-        self.copy_btn = PickerButton("copy", self.copy_selected)
-        self.settings_btn = PickerButton("settings", self.show_search_settings)
+        self.view_btn = IconButton("view", lambda: self.open(self.grid.currentIndex().row(), False))
+        self.copy_btn = IconButton("copy", self.copy_selected)
+        self.settings_btn = IconButton("settings", self.show_search_settings)
         self.settings_popup = QFrame(self, Qt.Popup)
         self.settings_popup.setFrameShape(QFrame.StyledPanel)
         popup = QVBoxLayout(self.settings_popup)
@@ -775,16 +718,7 @@ class PickerPane(WorkerPane):
         self.log_btn.describe("tutorial.analysis.hide_log" if self.log_btn.isChecked() else "tutorial.analysis.show_log")
 
     def show_search_settings(self):
-        popup = self.settings_popup
-        popup.adjustSize()
-        anchor = self.settings_btn.mapToGlobal(QPoint(0, 0))
-        screen = self.settings_btn.screen().availableGeometry()
-        x = anchor.x() + self.settings_btn.width() - popup.width()
-        y = anchor.y() + self.settings_btn.height() + 4
-        if y + popup.height() > screen.bottom() + 1:
-            y = anchor.y() - popup.height() - 4
-        popup.move(max(screen.left(), x), max(screen.top(), y))
-        popup.show()
+        show_popup(self.settings_popup, self.settings_btn)
         self.weight.setFocus()
 
     def refresh_language(self):

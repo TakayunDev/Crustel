@@ -1177,6 +1177,32 @@ class QtGuiTests(TestCase):
         self.app.processEvents()
         self.assertTrue(view.tag_more.isHidden())
 
+    def test_compact_viewer_toolbar_and_metadata_popup(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.setFixedWidth(480)
+        self.app.processEvents()
+        controls = [view.back_btn, view.next_btn, view.combo, view.tag_input,
+                    view.tag_button, view.date_btn, view.toggle]
+        for left, right in zip(controls, controls[1:]):
+            self.assertLess(left.geometry().right(), right.geometry().left())
+            self.assertEqual(left.geometry().center().y(), right.geometry().center().y())
+        self.assertGreater(view.tag_input.width(), 80)
+        self.assertEqual(view.tag_button.accessibleName(), t("viewer.tag_search"))
+        self.assertEqual(view.toggle.symbol, "view")
+        before = view.grid.geometry()
+        view.meta_btn.click()
+        self.wait_for(lambda: view.callbacks)
+        self.assertTrue(view.metadata_popup.isVisible())
+        self.assertEqual(view.metadata_popup.windowType(), Qt.Popup)
+        self.assertEqual(view.grid.geometry(), before)
+        view.metadata_popup.hide()
+        view.toggle.click()
+        self.assertEqual(view.toggle.symbol, "grid")
+        self.assertEqual(view.mode, "single")
+        view.toggle.click()
+        self.assertEqual(view.mode, "grid")
+
     def test_viewer_tags_history_metadata_and_single_image(self):
         view = self.viewer
         self.wait_for(lambda: len(view.grid.images.icons) == 3)
