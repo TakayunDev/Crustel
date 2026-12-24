@@ -127,8 +127,17 @@ class RuntimeTests(TestCase):
         self.manager.data["gpu"] = []
         self.manager.install("cpu", lambda _: None)
 
+        labels = []
+
         def click():
             dialog = app.activeModalWidget()
+            from PySide6.QtCore import Qt
+            from PySide6.QtTest import QTest
+            cpu, gpu = dialog.findChildren(runtime_setup.RuntimeCard)
+            labels.extend([dialog.windowIcon().isNull(), cpu.state.text(), gpu.state.text()])
+            QTest.mouseClick(gpu, Qt.LeftButton, pos=gpu.rect().center())
+            labels.extend([gpu.isChecked(), dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).text()])
+            cpu.click()
             dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
 
         timer = QTimer()
@@ -142,4 +151,8 @@ class RuntimeTests(TestCase):
             self.assertTrue(runtime_setup.configure())
             probe.assert_called_once()
         timer.stop()
+        self.assertFalse(labels[0])
+        self.assertEqual(labels[3:], [True, runtime_setup.t("runtime.install")])
+        self.assertIn(runtime_setup.t("runtime.installed"), labels[1])
+        self.assertIn(runtime_setup.t("runtime.missing"), labels[2])
         self.assertEqual(self.manager.selected(), "cpu")
