@@ -1606,6 +1606,42 @@ class QtGuiTests(TestCase):
         self.assertIn(t("match.flow.pool", n=300), picker.mode_help.toolTip())
         self.assertIn(t("match.flow.results", n=100), picker.mode_help.toolTip())
 
+    def test_one_click_search_preset_and_history_strip(self):
+        picker = self.win.picker
+
+        def click_lens(grid):
+            rect = grid.visualRect(grid.images.index(0))
+            pos = grid.search_rect(rect).center()
+            viewport = grid.viewport()
+            self.app.sendEvent(viewport, QMouseEvent(
+                QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=pos)
+            self.wait_for(lambda: picker.matches.reference is not None)
+
+        results = [([("[90%]", p)], 0, "") for p in self.files[1:] + self.files[:1]]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", side_effect=results) as run:
+            click_lens(self.viewer.grid)
+            self.assertEqual(picker.current.source, self.files[0])
+            click_lens(picker.grid)
+            self.assertEqual(picker.current.trail, tuple(self.files[:2]))
+            self.assertFalse(self.viewer.collection.favorites)
+            self.assertFalse(self.viewer.collection.explored)
+            self.assertTrue(picker.history_strip.isVisible())
+            picker.preset_box.setCurrentIndex(1)
+            picker.preset_box.activated.emit(1)
+            self.wait_for(lambda: len(picker.history) == 3)
+            self.assertEqual(run.call_args.kwargs["preset"], "color")
+            self.assertEqual(picker.current.weight, 10)
+            strip = picker.history_strip
+            rect = strip.visualRect(strip.model().index(0, 0))
+            QTest.mouseClick(strip.viewport(), Qt.LeftButton, pos=rect.center())
+            self.assertIs(picker.current, picker.history[0])
+            self.assertEqual(picker.weight.value(), 65)
+            picker.forward_btn.click()
+            picker.forward_btn.click()
+            self.assertEqual(picker.preset_box.currentIndex(), 1)
+            self.assertEqual(run.call_count, 3)
+
     def test_similarity_chain_preview_and_favorites(self):
         picker = self.win.picker
         self.wait_for(lambda: self.viewer.collection.ready)
@@ -1789,6 +1825,11 @@ class QtGuiTests(TestCase):
                 available = grid.viewport().width()
                 columns = available // grid.gridSize().width()
                 last = grid.visualRect(grid.images.index(columns - 1))
+                heart = picker.matches.heart(last)
+                lens = grid.search_rect(last)
+                self.assertEqual(heart.center().x(), lens.center().x())
+                self.assertGreater(lens.top(), heart.bottom())
+                self.assertTrue(last.contains(lens))
                 self.assertEqual(last.top(), grid.visualRect(grid.images.index(0)).top())
                 self.assertLessEqual(available - last.right() - 1, columns)
 

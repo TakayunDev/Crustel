@@ -17,6 +17,23 @@ from crustel.core.app_logic import SimilaritySession, run_similar_search_process
 
 
 class SimilarityTests(TestCase):
+    def test_preset_ranking_uses_feature_groups(self):
+        files = list(map(Path, "abc"))
+        features = np.zeros((3, search.VISUAL_DIM), dtype=np.float32)
+        features[0, [0, 24]] = 1
+        features[1, [0, 25]] = 1
+        features[2, [1, 24]] = 1
+        features = search.l2_normalize_np(features)
+        before = features.copy()
+        for preset, expected in (("color", files[1]), ("composition", files[2])):
+            results = search.search_hybrid(0, features, features, np.ones(3, bool), files,
+                                           alpha=0, preset=preset)
+            self.assertEqual(results[0][-1], expected)
+        for columns, expected in (([0, 1], files[1]), ([24, 25], files[2])):
+            results = search.search_hybrid(0, features, None, None, files, tag_columns=columns)
+            self.assertEqual(results[0][-1], expected)
+        np.testing.assert_array_equal(features, before)
+
     def test_worker_reuse_reload_cancel_and_restart(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

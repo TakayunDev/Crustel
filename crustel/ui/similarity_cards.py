@@ -8,7 +8,7 @@ from pathlib import Path
 from random import shuffle
 import re
 
-from PySide6.QtCore import QEvent, QRect, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QLinearGradient
 from PySide6.QtWidgets import QStyledItemDelegate, QStyle, QLabel, QVBoxLayout
 
@@ -36,6 +36,7 @@ class Search:
     mode: str
     items: list
     trail: tuple
+    preset: str = "balanced"
 
 
 def difference(info, a, b):
@@ -145,7 +146,8 @@ class MatchDelegate(QStyledItemDelegate):
                     self.pane.heart_result(index.row())
                     return True
             elif kind == QEvent.MouseMove and not event.buttons():
-                number = self.pane.grid.indexAt(event.position().toPoint()).row()
+                pos = event.position().toPoint()
+                number = -1 if self.pane.grid.search_index(pos).isValid() else self.pane.grid.indexAt(pos).row()
                 if number != self.number:
                     self.dismiss()
                     if number >= 0:
@@ -194,9 +196,8 @@ class MatchDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):
         return self.pane.grid.gridSize()
 
-    @staticmethod
-    def heart(rect):
-        return QRect(rect.right()-28, rect.top()+7, 22, 22)
+    def heart(self, rect):
+        return self.pane.grid.action_rect(rect)
 
     def paint(self, p, option, index):
         model = index.model()
@@ -227,22 +228,30 @@ class MatchDelegate(QStyledItemDelegate):
         p.fillRect(r, gradient)
         font = option.font
         font.setBold(True)
-        font.setPixelSize(12)
+        font.setPixelSize(10 if r.width() < 86 else 12)
         p.setFont(font)
         p.setPen(Qt.white)
         p.drawText(r.adjusted(6, 0, -5, -4), Qt.AlignBottom | Qt.AlignLeft, f"{value:.2f}%")
         heart = self.heart(option.rect)
         hearted = "photo:"+str(path) in self.pane.viewer.collection.favorites
+        p.save()
+        p.translate(heart.topLeft())
+        p.scale(heart.width() / 23, heart.height() / 23)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(10, 20, 35, 170))
-        p.drawEllipse(heart)
-        font.setPixelSize(14)
-        p.setFont(font)
-        p.setPen(QColor("#ff6888") if hearted else Qt.white)
-        p.drawText(heart, Qt.AlignCenter, "♥" if hearted else "♡")
-        p.setPen(Qt.white)
+        p.setBrush(QColor(10, 20, 35, 210))
+        p.drawEllipse(0, 0, 23, 23)
+        shape = QPainterPath()
+        shape.moveTo(11.5, 18)
+        shape.cubicTo(0, 10, 7, 2, 11.5, 8)
+        shape.cubicTo(16, 2, 23, 10, 11.5, 18)
+        color = QColor("#ff6888") if hearted else QColor(Qt.white)
+        p.setPen(QPen(color, 1.6))
+        p.setBrush(color if hearted else Qt.NoBrush)
+        p.drawPath(shape)
+        p.restore()
         self.pane.grid.draw_marker(p, r, path in self.pane.viewer.collection.explored)
         p.restore()
+        self.pane.grid.draw_search(p, option)
 
 
 def preview_image(path):

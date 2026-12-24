@@ -300,6 +300,26 @@ def find_query_indices(query: str, files: list[Path]) -> list[int]:
     ]
 
 
+FOCUS_TAGS = {
+    "outfit": set("dress uniform shirt skirt jacket coat swimsuit bikini kimono yukata hoodie "
+                  "pants shorts gloves boots shoes socks hat ribbon tie armor stockings outfit "
+                  "costume sweater bow apron sleeves pantsu thighhighs bodysuit".split()),
+    "mood": set("sky night sunset sunrise dawn dusk light lighting sunlight moon dark shadow "
+                "clouds rain snow fog fireworks beach ocean water forest flowers winter summer "
+                "spring autumn indoors outdoors neon gradient monochrome stars city".split()),
+}
+
+
+def focused_scores(matrix, query, base, columns):
+    """Boost selected dimensions in both unit vectors without copying the entire index."""
+    subset = matrix[:, columns]
+    focus = subset[query]
+    if not focus.any():
+        return base
+    norms = np.sqrt(1 + 12 * np.einsum("ij,ij->i", subset, subset))
+    return (base + 12 * (subset @ focus)) / (norms * norms[query])
+
+
 def search_hybrid(
     query_idx: int,
     norm_tag_feats: np.ndarray,
@@ -310,14 +330,22 @@ def search_hybrid(
     top_k: int = 20,
     min_sim: float = 0.0,
     check_files: bool = False,
+    preset="balanced",
+    tag_columns=(),
 ) -> list[tuple[float, float, float, Path]]:
     """Describe the purpose of this function."""
     # The normalized matrices already reside in host memory. A single query
     # only needs matrix-vector products, not a model or a GPU transfer.
     tag_sims = norm_tag_feats @ norm_tag_feats[query_idx]
+    if tag_columns:
+        tag_sims = focused_scores(norm_tag_feats, query_idx, tag_sims, tag_columns)
     if (norm_vis_feats is not None and vis_valid_mask is not None
             and vis_valid_mask[query_idx] and alpha < 1.0):
         vis_sims = norm_vis_feats @ norm_vis_feats[query_idx]
+        if preset in ("color", "composition"):
+            # The visual archive stores RGB histograms, luminance layout, then edges.
+            columns = slice(0, 24) if preset == "color" else slice(24, VISUAL_DIM)
+            vis_sims = focused_scores(norm_vis_feats, query_idx, vis_sims, columns)
         combined = np.where(vis_valid_mask, alpha * tag_sims + (1.0 - alpha) * vis_sims, tag_sims)
     else:
         vis_sims = np.zeros_like(tag_sims)
@@ -371,6 +399,8 @@ def run_once(
     min_sim: float,
     out_dir: Path | None,
     check_files: bool = False,
+    preset="balanced",
+    tag_columns=(),
 ) -> None:
     """Describe the purpose of this function."""
     matched = find_query_indices(query, files)
@@ -400,6 +430,8 @@ def run_once(
         top_k=top_k,
         min_sim=min_sim,
         check_files=check_files,
+        preset=preset,
+        tag_columns=tag_columns,
     )
     if not results:
         print(t("common.no_result"))
@@ -432,28 +464,33 @@ class SearchIndex:
         self.visual_version = None
         self.tags = self.visual = self.mask = None
 
-    def search(self, query, alpha, top):
+    def search(self, query, alpha, top, preset="balanced"):
         live = os.environ.get("CRUSTEL_LIVE_TAGS")
         batches = tuple(sorted(Path(live).glob("*.npz"))) if live else ()
         version = (_stamp(self.db), batches)
         if version != self.version:
             self.tags = self.visual = self.mask = None
             self.files, self.tags = load_tag_db(self.db)
+            self.focus = {}
             self.version = version
             print(f"{t('worker.cached')}: {len(self.files)} ({self.db})")
         if alpha < 1 and (self.visual is None or self.visual_version != _stamp(self.visual_db)):
             self.visual = self.mask = None
             self.visual, self.mask = load_or_build_visual_db(self.files, self.visual_db, device=None)
             self.visual_version = _stamp(self.visual_db)
+        if preset in FOCUS_TAGS and preset not in self.focus:
+            with np.load(batches[0] if batches else self.db, allow_pickle=False) as data:
+                names = data["tag_names"].tolist() if "tag_names" in data else []
+            self.focus[preset] = [i for i, name in enumerate(names)
+                                  if not FOCUS_TAGS[preset].isdisjoint(name.split("_"))]
         run_once(query, self.files, self.tags, self.visual, self.mask, alpha, top, 0.0, None,
-                 check_files=True)
+                 check_files=True, preset=preset, tag_columns=self.focus.get(preset, ()))
 
 
 def serve(db, visual_db):
     index = SearchIndex(db, visual_db)
     for request in sys.stdin:
-        query, alpha, top = json.loads(request)
-        index.search(query, alpha, top)
+        index.search(*json.loads(request))
         print("CRUSTEL_SEARCH_DONE", flush=True)
 
 

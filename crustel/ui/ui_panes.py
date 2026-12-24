@@ -284,6 +284,8 @@ class ViewerPane(QGroupBox):
         self.details.hide()
         self.stack = QStackedWidget()
         self.grid = ImageGrid(tasks, size=136, icon_height=77)
+        self.grid.quick_search = True
+        self.grid.searchRequested.connect(self.similar.emit)
         self.returning_to_photo = False
         self.single_scroll = None
         self.reveal_timer = QTimer(self)

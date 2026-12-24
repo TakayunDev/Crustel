@@ -32,8 +32,10 @@ If you just want to browse, you can skip classification for now.
 ## Find similar images
 
 1. Click **Run Classifier**. Connect to the internet for the first run so Crustel can download what it needs.
-2. Once classification finishes, right-click an image and choose **Find Similar Images**.
-3. Double-click a match to see it at a larger size.
+2. Hover over a thumbnail and click the magnifying glass at the top right. Click the same icon on a match to search from that image.
+3. Double-click a match to see it at a larger size. Use the history thumbnails or arrows to revisit results and their settings.
+
+Open **Balanced** to choose a preset. Color emphasizes color distribution, Composition emphasizes brightness patterns and edges, Outfit emphasizes clothing tags, and Mood emphasizes lighting, weather and scenery tags. Choosing a preset adjusts the tag weight and reruns the current search. You can combine presets with the existing filters.
 
 The first search may take a while as Crustel checks the colors and shapes in your images.
 

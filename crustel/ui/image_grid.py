@@ -159,6 +159,7 @@ class ThumbnailDelegate(QStyledItemDelegate):
         elif self.parent().explored is not None:
             self.parent().draw_marker(painter, option.rect.adjusted(5, 5, -5, 0),
                                       path in self.parent().explored)
+        self.parent().draw_search(painter, option)
 
 
 class PreviewDelegate(QStyledItemDelegate):
@@ -305,6 +306,7 @@ class _ImageKeys:
 
 
 class ImageGrid(_ImageKeys, QListView):
+    searchRequested = Signal(object)
     zoomStarted = Signal()
     deleteRequested = Signal()
     zoomChanged = Signal(int, bool, bool)
@@ -324,6 +326,8 @@ class ImageGrid(_ImageKeys, QListView):
     def __init__(self, tasks, size=144, multiple=False, icon_height=None):
         super().__init__()
         self.explored = None
+        self.quick_search = False
+        self.reserve_heart = False
         self.reward = QLabel(self.viewport())
         self.reward.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.reward.setStyleSheet("background:#172945; color:#ffdc84; border-radius:8px; padding:4px; font-size:11px;")
@@ -569,6 +573,48 @@ class ImageGrid(_ImageKeys, QListView):
     def scrollContentsBy(self, dx, dy):
         super().scrollContentsBy(dx, dy)
         self.images.cancel_outside(self)
+
+    def action_rect(self, rect):
+        size = min(23, (rect.height() - 17) // 2) if self.reserve_heart else 23
+        return QRect(rect.right() - size - 6, rect.top() + 7, size, size)
+
+    def search_rect(self, rect):
+        area = self.action_rect(rect)
+        if self.reserve_heart:
+            area.translate(0, area.height() + 3)
+        return area
+
+    def draw_search(self, painter, option):
+        if not self.quick_search or not option.state & QStyle.State_MouseOver:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        area = self.search_rect(option.rect)
+        painter.translate(area.topLeft())
+        painter.scale(area.width() / 23, area.height() / 23)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(10, 20, 35, 210))
+        painter.drawEllipse(0, 0, 23, 23)
+        painter.setPen(QPen(Qt.white, 2, Qt.SolidLine, Qt.RoundCap))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(5, 5, 10, 10)
+        painter.drawLine(14, 14, 18, 18)
+        painter.restore()
+
+    def search_index(self, pos):
+        if self.quick_search and self.images.cards is None:
+            index = self.indexAt(pos)
+            if index.isValid() and self.search_rect(self.visualRect(index)).contains(pos):
+                return index
+        return QModelIndex()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            index = self.search_index(event.position().toPoint())
+            if index.isValid():
+                self.searchRequested.emit(self.images.items[index.row()][1])
+                return
+        super().mousePressEvent(event)
 
     def _menu(self, pos):
         index = self.indexAt(pos)

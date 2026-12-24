@@ -323,6 +323,7 @@ def run_similar_search_process(
     settings: LauncherSettings | None = None,
     live=None,
     session: SimilaritySession | None = None,
+    preset: str = "balanced",
     cancel_event: threading.Event | None = None,
 ) -> tuple[list[tuple[str, Path]], int, str] | None:
     """Return ranked matches and diagnostics, or None if cancelled."""
@@ -366,7 +367,7 @@ def run_similar_search_process(
     worker = session or SimilaritySession()
     try:
         if not worker.request(Path(db_path), _build_child_env(settings, live),
-                              [query, float(alpha), int(top)], report, cancel_event):
+                              [query, float(alpha), int(top), preset], report, cancel_event):
             return None
         return parsed, 0, ""
     finally:
