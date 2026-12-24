@@ -906,22 +906,21 @@ class ViewerPane(QGroupBox):
             self.grid.setFocus()
 
     def context(self, number, pos):
-        if self.mode in CARD_MODES:
+        if self.mode in CARD_MODES and not self.is_photo_card(number):
             menu = QMenu(self)
             menu.addAction(t("viewer.ctx_open_folder"), lambda: self.open_at(number))
-            if self.is_photo_card(number):
-                path = self.image_files[number]
-                menu.addSeparator()
-                menu.addAction(t("viewer.trash") + "\tDel", lambda: self.trash_image(path, self))
             menu.exec(pos)
             menu.deleteLater()
         elif number >= 0:
             path = self.image_files[number]
             fixed = self.collection.state.get("covers", {}).get(str(path.parent)) == str(path)
             extra = self.image_navigation_actions(path)
+            cover = None
             if fixed or "photo:"+str(path) in self.collection.favorites:
-                extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
-            image_menu(self, pos, path, self.similar.emit, extra, trash=self.trash_image)
+                cover = (t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path))
+            image_menu(self, pos, path, self.similar.emit, extra, trash=self.trash_image,
+                       open_viewer=(lambda: self.open_at(number)) if self.is_photo_card(number) else None,
+                       file_action=cover)
 
     def is_photo_card(self, number):
         return (self.mode == "favorites" and 0 <= number < len(self.cards)

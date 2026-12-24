@@ -735,11 +735,10 @@ class PickerPane(WorkerPane):
         self.mode_help.setAccessibleDescription(self.mode_box.currentData(Qt.AccessibleDescriptionRole))
 
     def context(self, number, pos):
-        extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
-                 (t("picker.copy_selected"), self.copy_selected)]
         path = self.items[number][1]
-        extra.extend(self.viewer.image_navigation_actions(path))
-        image_menu(self, pos, path, self.search, extra, trash=self.viewer.trash_image)
+        image_menu(self, pos, path, self.search, self.viewer.image_navigation_actions(path),
+                   open_viewer=lambda: self.open(number, True),
+                   file_action=(t("picker.copy_selected"), self.copy_selected), trash=self.viewer.trash_image)
 
     def trash_current(self):
         index = self.grid.currentIndex()

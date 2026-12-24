@@ -285,6 +285,37 @@ class QtGuiTests(TestCase):
         with np.load(self.settings.db_path()) as data:
             self.assertNotIn(str(path), data["files"].tolist())
 
+    def test_image_menu_copy_and_default_app(self):
+        from PySide6.QtWidgets import QMenu
+
+        def select(menu, pos):
+            entries = {a.text(): a for a in menu.actions()}
+            entries[t("viewer.copy_image")].trigger()
+            opening = entries[t("common.open")].menu()
+            actions = {a.text(): a for a in opening.actions()}
+            self.assertIn(t("common.open_location"), actions)
+            actions[t("viewer.open_default")].trigger()
+            self.assertIn(t("viewer.related"), entries)
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        picker = self.win.picker
+        picker.items = [("[95%]", self.files[2])]
+        class TestMenu(QMenu):
+            exec = select
+
+        with (patch("crustel.ui.qt_support.QMenu", TestMenu),
+              patch("crustel.ui.qt_support.QGuiApplication") as app,
+              patch("crustel.ui.qt_support.QDesktopServices.openUrl", return_value=True) as launch):
+            copied = app.clipboard.return_value.setImage
+            for pane, index in ((self.viewer, 2), (picker, 0)):
+                pane.context(index, None)
+                self.wait_for(lambda: copied.called)
+                image = copied.call_args.args[0]
+                self.assertEqual((image.width(), image.height()), (240, 120))
+                self.assertEqual(Path(launch.call_args.args[0].toLocalFile()), self.files[2])
+                copied.reset_mock()
+                launch.reset_mock()
+
     def test_context_trash_uses_clicked_image_and_handles_failure(self):
         from PySide6.QtWidgets import QMenu
 

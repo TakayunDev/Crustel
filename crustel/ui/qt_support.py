@@ -6,12 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Signal, Qt
-from PySide6.QtGui import QKeySequence, QPainter
+from PySide6.QtCore import QEvent, QObject, QSize, Signal, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
 from crustel.core.i18n_manager import t
+from crustel.ui.image_grid import decode
 
 
 class YesNoDialog(QMessageBox):
@@ -225,14 +226,29 @@ def invoke(parent, callback):
         QMessageBox.warning(parent, t("common.error"), str(exc))
 
 
-def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None):
+def open_default(path):
+    if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.absolute()))):
+        raise OSError(t("viewer.open_failed", path=path))
+
+
+def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None,
+               open_viewer=None, file_action=None):
     menu = QMenu(parent)
-    for title, callback in extra:
-        menu.addAction(title, callback)
+    menu.addAction(t("viewer.copy_image"), lambda: parent.tasks.run(
+        partial(decode, path), QGuiApplication.clipboard().setImage))
     menu.addAction(t("viewer.ctx_find_similar"), lambda: similar(path))
-    menu.addSeparator()
+    opening = menu.addMenu(t("common.open"))
+    if open_viewer:
+        opening.addAction(t("picker.open_in_viewer"), open_viewer)
+    opening.addAction(t("viewer.open_default"), lambda: invoke(parent, partial(open_default, path)))
     for title, callback in image_actions.menu_items(path):
-        menu.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
+        opening.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
+    if extra:
+        related = menu.addMenu(t("viewer.related"))
+        for title, callback in extra:
+            related.addAction(title, callback)
+    if file_action:
+        menu.addAction(*file_action)
     if trash is not None:
         menu.addSeparator()
         menu.addAction(t("viewer.trash") + "\tDel", lambda: trash(path, parent))

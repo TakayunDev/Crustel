@@ -43,8 +43,10 @@ Click the calendar icon beside tag search and choose a day to see its photos. Do
 
 - **Filter by tag** — Click a tag above the image. Hold Ctrl and click another tag to find images that match both.
 - **Check when a photo was taken** — Select an image and click **Metadata** to see the date and camera name if recorded.
-- **Visit a VRChat world page** — Right-click a screenshot and choose **Open VRChat world page**. This option appears when the screenshot contains world information.
-- **Find images from the same world** — Right-click an image with VRChat world information and choose **Show Images from the Same World**. Results include images in other subfolders.
+- **Copy image** — Right-click to copy the full-resolution image to the clipboard.
+- **Open in default app** — Right-click and select **Open → Open in default app**.
+- **Visit a VRChat world page** — Right-click a screenshot and choose **Open → Open VRChat world page**. This option appears when the screenshot contains world information.
+- **Find images from the same world** — Right-click an image with VRChat world information and choose **Related images → Show Images from the Same World**. Results include images in other subfolders.
 
 ## Common controls
 
