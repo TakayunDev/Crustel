@@ -155,6 +155,34 @@ class QtGuiTests(TestCase):
         self.assertEqual(picker.items, [("[91%]", self.files[2])])
         self.assertNotIn(self.files[1], self.viewer.image_files)
 
+    def test_multiple_image_folders(self):
+        from crustel.core.config_manager import load_settings, save_settings
+
+        dialog = SettingsDialog(self.win, self.settings)
+        config = self.root / "folders.json"
+        for name in ("A", "B"):
+            folder = self.root / name
+            folder.mkdir()
+            Image.new("RGB", (12, 12)).save(folder / "same.png")
+        self.assertFalse(dialog.remove_btn.isEnabled())
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory",
+                   return_value=str(self.root / "A")):
+            dialog.change_folder()
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory",
+                   return_value=str(self.root / "B")):
+            dialog.add_folder()
+            dialog.add_folder()
+        save_settings(dialog.values(), config)
+        roots = load_settings(config).image_roots
+        self.assertEqual(roots, (self.root / "A", self.root / "B"))
+        self.viewer.reload(roots, self.root)
+        self.wait_for(lambda: self.viewer.collection.ready and len(self.viewer.groups) == 2)
+        self.assertEqual(self.viewer.all_image_files, [p / "same.png" for p in roots])
+        dialog.folders.setCurrentRow(0)
+        dialog.remove_btn.click()
+        self.assertEqual(dialog.values().image_roots, roots[1:])
+        self.assertFalse(dialog.remove_btn.isEnabled())
+
     def test_root_folder_translates_without_rescanning(self):
         from crustel.core.i18n_manager import SUPPORTED_LANGS
 

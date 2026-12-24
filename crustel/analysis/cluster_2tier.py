@@ -703,6 +703,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="画像をWDタグ特徴量で2階層クラスタリングし、結果をDBに保存します。"
     )
+    parser.add_argument("--extra-input", action="append", type=Path, default=[])
     parser.add_argument(
         "--input",
         dest="image_dir",
@@ -1129,6 +1130,7 @@ def main(
     use_cache: bool = True,
     dry_run: bool = False,
     tag_model: str = DEFAULT_TAG_MODEL,
+    extra_input: tuple[Path, ...] = (),
 ):
     """Describe the purpose of this function."""
     image_dir = require_path(image_dir, "--input (画像ディレクトリ)")
@@ -1139,7 +1141,8 @@ def main(
         print("[DRY-RUN] DBの保存・更新は行いません。", flush=True)
 
     device = get_device(tag_model)
-    current_files = scan_image_files(image_dir)
+    roots = (image_dir, *extra_input)
+    current_files = sorted({p for root in roots for p in scan_image_files(root)})
     if not current_files:
         print(t("worker.empty"), flush=True)
         return
@@ -1266,6 +1269,7 @@ def cli():
     args = parse_args()
     main(
         image_dir=args.image_dir,
+        extra_input=tuple(args.extra_input),
         out_dir=args.out_dir,
         cache_file=args.cache_file,
         tag_model=args.tag_model,

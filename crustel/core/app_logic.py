@@ -88,9 +88,26 @@ def _get_worker_command(worker_module: str, *args: str) -> list[str]:
 
 
 def scan_images_and_groups(
-    root_dir: Path,
+    root_dir: Path | tuple[Path, ...],
 ) -> tuple[list[Path], dict[Path, str], list[tuple[str, list[Path]]]]:
     """Describe the purpose of this function."""
+    if isinstance(root_dir, tuple):
+        if len(root_dir) == 1:
+            return scan_images_and_groups(root_dir[0])
+        labels = {}
+        combined = []
+        for index, root in enumerate(root_dir, 1):
+            _, _, groups = scan_images_and_groups(root)
+            for folder, paths in groups:
+                unique = [path for path in paths if path not in labels]
+                if unique:
+                    title = f"{index}. {root.name or root.anchor}"
+                    if folder != ".":
+                        title += "/" + folder
+                    labels.update(dict.fromkeys(unique, title))
+                    combined.append((title, unique))
+        return sorted(labels), labels, combined
+
     files: list[Path] = []
     for directory, _, names in os.walk(root_dir):
         base = Path(directory)
@@ -230,7 +247,7 @@ def run_similar_search_process(
         nonlocal name_index
         cleaned = raw_path.strip().strip('"').strip("'").strip()
         p = Path(cleaned)
-        if p.exists():
+        if p.exists() or (p.is_absolute() and settings and settings.extra_img_dirs):
             return p
         alt = root_img_dir / cleaned
         if alt.exists():
@@ -343,6 +360,9 @@ def run_classify_process(
         "--tag-model",
         tag_model,
     )
+    if settings:
+        for folder in settings.extra_img_dirs:
+            cmd.extend(["--extra-input", folder])
     if dry_run:
         cmd.append("--dry-run")
     if no_cache:

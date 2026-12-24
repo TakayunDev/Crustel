@@ -340,7 +340,8 @@ class ViewerPane(QGroupBox):
     def reload(self, root, cache):
         self.scan_id += 1
         scan_id = self.scan_id
-        self.root = Path(root)
+        roots = root if isinstance(root, tuple) else (Path(root),)
+        self.root = roots[0]
         self.collection = Collection(cache)
         self.grid.explored = self.collection.explored
         self.scan_count = 0
@@ -389,11 +390,12 @@ class ViewerPane(QGroupBox):
 
                 progress = partial(self.indexing.emit, scan_id)
                 self.tasks.run(partial(scan_library, files, cache, stop, progress), indexed, failed)
-            if not self.root.is_dir():
-                self.status.setText(t("common.folder_not_found", path=self.root))
+            missing = [str(path) for path in roots if not path.is_dir()]
+            if missing:
+                self.status.setText(t("common.folder_not_found", path=", ".join(missing)))
             self.images_loaded.emit()
 
-        self.tasks.run(partial(scan_images_and_groups, self.root), loaded)
+        self.tasks.run(partial(scan_images_and_groups, roots), loaded)
 
     def show_index_progress(self, scan_id, count):
         if scan_id != self.scan_id or self.collection.ready:

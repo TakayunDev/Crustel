@@ -498,7 +498,7 @@ class ClassifierPane(WorkerPane):
         settings = self.settings
         answer = YesNoDialog.ask(
             self, t("classifier.rebuild"),
-            t("classifier.rebuild_prompt", folder=settings.img_dir, model=settings.tag_model),
+            t("classifier.rebuild_prompt", folder="\n".join(map(str, settings.image_roots)), model=settings.tag_model),
         )
         if answer == QMessageBox.Yes and settings is self.settings:
             self.start(no_cache=True)

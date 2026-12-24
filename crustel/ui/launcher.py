@@ -12,7 +12,7 @@ from dataclasses import replace
 from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
     QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSplitter,
     QVBoxLayout, QWidget,
 )
@@ -95,12 +95,27 @@ class SettingsDialog(QDialog):
         form = QFormLayout(self)
         form.setContentsMargins(20, 20, 20, 20)
         form.setVerticalSpacing(12)
-        self.images = QLineEdit(settings.img_dir)
+        self.folders = QListWidget()
+        self.folders.setAccessibleName(t("settings.img_dir"))
+        self.folders.addItems([str(path) for path in settings.image_roots])
+        self.folders.setCurrentRow(0)
+        self.folders.itemDoubleClicked.connect(lambda item: self.change_folder())
+        actions = QWidget()
+        buttons = QVBoxLayout(actions)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        self.change_btn = button(t("common.browse"), self.change_folder)
+        self.remove_btn = button(t("settings.remove_folder"), self.remove_folder)
+        buttons.addWidget(self.change_btn)
+        buttons.addWidget(button(t("settings.add_folder"), self.add_folder))
+        buttons.addWidget(self.remove_btn)
+        self.folders.setFixedHeight(actions.sizeHint().height())
+        self.folders.currentRowChanged.connect(self.update_folder_buttons)
+        self.update_folder_buttons()
+        form.addRow(t("settings.img_dir"), row(self.folders, actions))
         self.cache = QLineEdit(settings.cache_dir)
         self.db = QLineEdit(settings.db_name)
-        for key, entry in [("img_dir", self.images), ("cache_dir", self.cache)]:
-            browse = button(t("common.browse"), lambda field=entry: self.browse(field))
-            form.addRow(t("settings." + key), row(entry, browse))
+        form.addRow(t("settings.cache_dir"), row(
+            self.cache, button(t("common.browse"), lambda: self.browse(self.cache))))
         form.addRow(t("settings.db_name"), self.db)
         self.model = ThemedComboBox()
         for model in TAG_MODELS:
@@ -175,13 +190,46 @@ class SettingsDialog(QDialog):
             lambda: redownload_tag_model(settings.tag_model, target), finish, finish
         )
 
+    def update_folder_buttons(self):
+        selected = self.folders.currentRow() >= 0
+        self.change_btn.setEnabled(selected)
+        self.remove_btn.setEnabled(selected and self.folders.count() > 1)
+
+    def change_folder(self):
+        self.choose_folder(self.folders.currentItem())
+
+    def add_folder(self):
+        self.choose_folder(None)
+
+    def choose_folder(self, item):
+        current = self.folders.currentItem()
+        path = QFileDialog.getExistingDirectory(
+            self, t("common.select"), current.text() if current else "")
+        if not path:
+            return
+        for i in range(self.folders.count()):
+            if Path(self.folders.item(i).text()) == Path(path):
+                self.folders.setCurrentRow(i)
+                return
+        if item is None:
+            self.folders.addItem(path)
+            self.folders.setCurrentRow(self.folders.count() - 1)
+        else:
+            item.setText(path)
+
+    def remove_folder(self):
+        if self.folders.count() > 1:
+            self.folders.takeItem(self.folders.currentRow())
+            self.update_folder_buttons()
+
     def browse(self, entry):
         path = QFileDialog.getExistingDirectory(self, t("common.select"), entry.text())
         if path:
             entry.setText(path)
 
     def values(self):
-        return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
+        return replace(self.settings, img_dir=self.folders.item(0).text(), cache_dir=self.cache.text(),
+                       extra_img_dirs=tuple(self.folders.item(i).text() for i in range(1, self.folders.count())),
                        auto_analyze=self.auto_analyze.isChecked(),
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
@@ -502,10 +550,13 @@ class SingleWindowLauncher(QMainWindow):
         room.deleteLater()
 
     def update_info(self):
-        summary = t("top.summary", img_dir=self.settings.img_dir,
+        images = self.settings.img_dir
+        if self.settings.extra_img_dirs:
+            images += f" (+{len(self.settings.extra_img_dirs)})"
+        summary = t("top.summary", img_dir=images,
                     cache_dir=self.settings.cache_path(), db_name=Path(self.settings.db_path()).name)
         self.info.setText(summary)
-        self.info.setToolTip(summary)
+        self.info.setToolTip("\n".join((summary, *self.settings.extra_img_dirs)))
 
     def edit_settings(self):
         owner = self.tutorial if self.tutorial.isVisible() else self
@@ -530,7 +581,7 @@ class SingleWindowLauncher(QMainWindow):
             self.analysis_prompt.reject()
         self.update_info()
         self.classifier.settings = self.picker.settings = self.settings
-        self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
+        self.viewer.reload(self.settings.image_roots, self.settings.cache_path())
         self.refresh_level()
         self.picker.reset_searches()
         self.picker.grid.images.icons.clear()
