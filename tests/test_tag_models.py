@@ -210,6 +210,35 @@ class TagModelTests(TestCase):
 
     @patch("crustel.analysis.cluster_2tier.get_device", return_value="cpu")
     @patch("crustel.analysis.cluster_2tier.extract_wd_features")
+    def test_offline_root_survives_incremental_analysis_and_empty_scan(self, extract, _device):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "photos.npz"
+            online, offline = root / "local", root / "drive"
+            online.mkdir()
+            old, new, remote = online / "old.png", online / "new.png", offline / "old.png"
+            new.touch()
+            classifier.save_cache(db, [old, remote], np.array([[.2], [.8]], dtype=np.float16),
+                                  ["sky"], ["a", "b"], ["c", "d"], ["x", "y"])
+            extract.return_value = ([new], np.array([[.5]], dtype=np.float16), ["sky"])
+            classifier.main(offline, db, extra_input=(online,))
+            self.assertEqual(extract.call_args.args[0], [new])
+            self.assertEqual(set(classifier._load_features(db)[0]), {new, remote})
+            new.unlink()
+            classifier.main(offline, db, extra_input=(online,))
+            paths, matrix, tags = classifier._load_features(db)
+            self.assertEqual(paths, [remote])
+            self.assertAlmostEqual(float(matrix[0, 0]), .8, places=3)
+            offline.mkdir()
+            remote.touch()
+            classifier.main(offline, db, extra_input=(online,))
+            extract.assert_called_once()
+            remote.unlink()
+            classifier.main(offline, db, extra_input=(online,))
+            self.assertEqual(classifier._load_features(db)[1].shape, (0, 1))
+
+    @patch("crustel.analysis.cluster_2tier.get_device", return_value="cpu")
+    @patch("crustel.analysis.cluster_2tier.extract_wd_features")
     def test_model_for_new_incremental_and_cached_analysis(self, extract, _device):
         with TemporaryDirectory() as folder:
             root = Path(folder)

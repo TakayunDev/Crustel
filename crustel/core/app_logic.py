@@ -88,9 +88,26 @@ def _get_worker_command(worker_module: str, *args: str) -> list[str]:
 
 
 def scan_images_and_groups(
-    root_dir: Path,
+    root_dir: Path | tuple[Path, ...],
 ) -> tuple[list[Path], dict[Path, str], list[tuple[str, list[Path]]]]:
     """Describe the purpose of this function."""
+    if isinstance(root_dir, tuple):
+        if len(root_dir) == 1:
+            return scan_images_and_groups(root_dir[0])
+        labels = {}
+        combined = []
+        for index, root in enumerate(root_dir, 1):
+            _, _, groups = scan_images_and_groups(root)
+            for folder, paths in groups:
+                unique = [path for path in paths if path not in labels]
+                if unique:
+                    title = f"{index}. {root.name or root.anchor}"
+                    if folder != ".":
+                        title += "/" + folder
+                    labels.update(dict.fromkeys(unique, title))
+                    combined.append((title, unique))
+        return sorted(labels), labels, combined
+
     files: list[Path] = []
     for directory, _, names in os.walk(root_dir):
         base = Path(directory)
@@ -114,6 +131,22 @@ def scan_images_and_groups(
     sorted_dirs = sorted(grouped.keys(), key=lambda s: s.lower())
     groups = [(d, grouped[d]) for d in sorted_dirs]
     return files, rel_folders, groups
+
+
+def remaining_seconds_from_line(line: str) -> int | None:
+    """Read tqdm and similarity progress. Zero clears an unknown or finished ETA."""
+    match = re.search(r"%\s*\|.*\[\d+(?::\d{2}){1,2}<([^,\]]+)", line)
+    if not match:
+        match = re.search(r"%\s*\([\d,]+/[\d,]+\)\s*\|[^|]+\|.*?([\d:?-]+)\s*$", line)
+    if not match:
+        return None
+    duration = match[1].strip()
+    if not re.fullmatch(r"(?:\d+:)?\d{2}:[0-5]\d", duration):
+        return 0
+    seconds = 0
+    for part in duration.split(":"):
+        seconds = seconds * 60 + int(part)
+    return seconds
 
 
 def estimate_progress_from_line(
@@ -185,6 +218,15 @@ def _drain_stream_lines(
             pass
 
 
+def _wait_for_worker(proc: subprocess.Popen, cancel_event: threading.Event | None) -> int | None:
+    while cancel_event is not None and proc.poll() is None:
+        if cancel_event.wait(0.1) and proc.poll() is None:
+            _terminate_process_tree(proc)
+            proc.wait(timeout=5)
+            return None
+    return proc.wait()
+
+
 def run_similar_search_process(
     query: str,
     db_path: str,
@@ -195,8 +237,11 @@ def run_similar_search_process(
     *,
     settings: LauncherSettings | None = None,
     live=None,
-) -> tuple[list[tuple[str, Path]], int, str]:
-    """Describe the purpose of this function."""
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[tuple[str, Path]], int, str] | None:
+    """Return ranked matches and diagnostics, or None if cancelled."""
+    if cancel_event is not None and cancel_event.is_set():
+        return None
     cmd = _get_worker_command(
         "find_similar_images",
         query,
@@ -230,7 +275,7 @@ def run_similar_search_process(
         nonlocal name_index
         cleaned = raw_path.strip().strip('"').strip("'").strip()
         p = Path(cleaned)
-        if p.exists():
+        if p.exists() or (p.is_absolute() and settings and settings.extra_img_dirs):
             return p
         alt = root_img_dir / cleaned
         if alt.exists():
@@ -293,11 +338,13 @@ def run_similar_search_process(
     t_err.start()
 
     try:
-        returncode = proc.wait()
+        returncode = _wait_for_worker(proc, cancel_event)
     finally:
         _unregister_process(proc)
         t_out.join(timeout=2.0)
         t_err.join(timeout=2.0)
+    if returncode is None or (cancel_event is not None and cancel_event.is_set()):
+        return None
     return parsed, returncode, "\n".join(stderr_lines)
 
 
@@ -343,6 +390,9 @@ def run_classify_process(
         "--tag-model",
         tag_model,
     )
+    if settings:
+        for folder in settings.extra_img_dirs:
+            cmd.extend(["--extra-input", folder])
     if dry_run:
         cmd.append("--dry-run")
     if no_cache:
@@ -406,12 +456,9 @@ def run_classify_process(
     t_err.start()
 
     try:
-        while cancel_event is not None and proc.poll() is None:
-            if cancel_event.wait(0.1) and proc.poll() is None:
-                _terminate_process_tree(proc)
-                proc.wait(timeout=5)
-                return None
-        returncode = proc.wait()
+        returncode = _wait_for_worker(proc, cancel_event)
+        if returncode is None:
+            return None
     finally:
         _unregister_process(proc)
         t_out.join(timeout=2.0)

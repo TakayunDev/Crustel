@@ -57,7 +57,9 @@ uv run --locked python crustel_launcher_gui.py
 GPU 版は CPU 版とは別の環境 `.venv-gpu` を使います。
 
 ```powershell
-make setup-gpu
+$env:UV_PROJECT_ENVIRONMENT = ".venv-gpu"
+uv sync --locked --no-group cpu --extra gpu
+Remove-Item Env:UV_PROJECT_ENVIRONMENT
 .\.venv-gpu\Scripts\python.exe crustel_launcher_gui.py
 ```
 
@@ -122,10 +124,10 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 
 | コマンド | 生成物 |
 | --- | --- |
-| `make build` | CPU 版のアプリを `dist/Crustel/` に生成 |
-| `make installer` | 既存の `dist/Crustel/` からインストーラーを `Output/` に生成 |
-| `make build-gpu` | GPU 版のアプリを `dist-gpu/Crustel/` に生成 |
-| `make installer-gpu` | GPU 版をビルドし、分割インストーラーを生成 |
+| `make build` | 共通アプリを `dist/` に生成 |
+| `make installer` | 共通版をビルドし、インストーラーを `Output/` に生成 |
+
+ビルド時に `uv.lock` から Windows 用 wheel の URL と SHA-256 を抽出します。初回起動時に選択した環境のライブラリを PyTorch 公式と PyPI から直接取得します。`python scripts/package_windows.py` は CPU 版を検証します。GPU 版も検証するには環境変数 `CRUSTEL_TEST_GPU=1` を設定します。
 
 インストーラーには Inno Setup 7 が必要です。場所を指定する場合は `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"` を使います。
 

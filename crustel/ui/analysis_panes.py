@@ -7,10 +7,12 @@ from html import escape
 from pathlib import Path
 import shutil
 from threading import Event
+from time import monotonic
+from math import ceil
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QSize, QVariantAnimation, Signal, Qt
+from PySide6.QtCore import QEvent, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QSlider, QFileDialog, QGroupBox,
@@ -18,7 +20,9 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QVBoxLayout,
 )
 
-from crustel.core.app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
+from crustel.core.app_logic import (
+    estimate_progress_from_line, remaining_seconds_from_line, run_classify_process, run_similar_search_process,
+)
 from crustel.core.i18n_manager import t
 from crustel.core.live_tags import LiveTags, READY
 from crustel.ui.image_grid import ImageGrid
@@ -152,6 +156,7 @@ class TaskProgressBar(QProgressBar):
 class WorkerPane(QGroupBox):
     toggle_window = Signal()
     line = Signal(str, int)
+    remaining_changed = Signal(str)
     state_changed = Signal()
 
     def __init__(self, tasks):
@@ -170,6 +175,9 @@ class WorkerPane(QGroupBox):
         self.max_btn = CaptionButton(self, "maximize", self.toggle_maximized)
         self.close_btn = CaptionButton(self, "close", self.close)
         self.run_btn = button("", self.start, primary=True)
+        self.cancel_event = Event()
+        self.stop_btn = stop_button(self.cancel)
+        self.state_changed.connect(self.refresh_stop)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(1200)
@@ -181,6 +189,12 @@ class WorkerPane(QGroupBox):
         self.log_btn = LogButton(compact=True)
         self.log_btn.toggled.connect(self.log.setVisible)
         self.progress = TaskProgressBar()
+        self.remaining = label(muted=True)
+        self.remaining.hide()
+        self.eta_deadline = 0
+        self.eta_timer = QTimer(self)
+        self.eta_timer.setInterval(1000)
+        self.eta_timer.timeout.connect(self.refresh_remaining)
         self.line.connect(self.on_line, Qt.QueuedConnection)
 
     def showEvent(self, event):
@@ -321,14 +335,50 @@ class WorkerPane(QGroupBox):
         else:
             super().closeEvent(event)
 
+    def refresh_stop(self):
+        stopping = self.cancel_event.is_set()
+        if stopping or self.run_btn.isEnabled():
+            self.eta_deadline = 0
+        self.refresh_remaining()
+        self.stop_btn.setVisible(not self.run_btn.isEnabled())
+        self.stop_btn.setEnabled(not stopping)
+        self.stop_btn.setText(t("classifier.stopping") if stopping else "■  " + t("classifier.stop"))
+
+    def cancel(self):
+        if not self.run_btn.isEnabled() and not self.cancel_event.is_set():
+            self.cancel_event.set()
+            self.state_changed.emit()
+
     def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
-        self.layout_box.addWidget(row(self.status, *actions))
+        self.layout_box.addWidget(row(self.status, self.remaining, *actions))
         self.layout_box.addWidget(self.log_btn)
         self.layout_box.addWidget(self.log)
 
+    def refresh_remaining(self):
+        seconds = ceil(self.eta_deadline - monotonic())
+        text = ""
+        if seconds > 0:
+            hours, rest = divmod(seconds, 3600)
+            minutes, seconds = divmod(rest, 60)
+            prefix = f"{hours}:" if hours else ""
+            text = f"{t('worker.remaining')} {prefix}{minutes:02d}:{seconds:02d}"
+            if not self.eta_timer.isActive():
+                self.eta_timer.start()
+        else:
+            self.eta_timer.stop()
+        if text != self.remaining.text():
+            self.remaining.setText(text)
+            self.remaining.setVisible(bool(text))
+            self.remaining_changed.emit(text)
+
     def on_line(self, text, step):
         self.log.appendPlainText(text)
+        if not self.run_btn.isEnabled() and not self.cancel_event.is_set():
+            seconds = remaining_seconds_from_line(text)
+            if seconds is not None:
+                self.eta_deadline = monotonic() + seconds
+                self.refresh_remaining()
         self.status.setText(text)
         self.status.setToolTip(text)
         self.progress.setValue(int(estimate_progress_from_line(text, step, self.progress.value())))
@@ -373,13 +423,10 @@ class ClassifierPane(WorkerPane):
 
     def __init__(self, tasks):
         super().__init__(tasks)
-        self.cancel_event = Event()
         self.live = None
         self.tags_ready.connect(self.merge_batch)
         self.state_changed.connect(self.finish_preview)
-        self.stop_btn = stop_button(self.cancel)
         self.rebuild_btn = button("", self.confirm_rebuild)
-        self.state_changed.connect(self.refresh_stop)
         self.categories = ImageGrid(tasks, size=256)
         self.categories.use_preview_list()
         self.categories.setMinimumHeight(104)
@@ -484,21 +531,13 @@ class ClassifierPane(WorkerPane):
 
     def refresh_stop(self):
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
-        stopping = self.cancel_event.is_set()
-        self.stop_btn.setVisible(not self.run_btn.isEnabled())
-        self.stop_btn.setEnabled(not stopping)
-        self.stop_btn.setText(t("classifier.stopping") if stopping else "■  " + t("classifier.stop"))
-
-    def cancel(self):
-        if not self.run_btn.isEnabled() and not self.cancel_event.is_set():
-            self.cancel_event.set()
-            self.state_changed.emit()
+        super().refresh_stop()
 
     def confirm_rebuild(self):
         settings = self.settings
         answer = YesNoDialog.ask(
             self, t("classifier.rebuild"),
-            t("classifier.rebuild_prompt", folder=settings.img_dir, model=settings.tag_model),
+            t("classifier.rebuild_prompt", folder="\n".join(map(str, settings.image_roots)), model=settings.tag_model),
         )
         if answer == QMessageBox.Yes and settings is self.settings:
             self.start(no_cache=True)
@@ -521,7 +560,7 @@ class ClassifierPane(WorkerPane):
         db = settings.db_path()
         self.cancel_event = Event()
         try:
-            live = self.live = LiveTags(settings)
+            live = self.live = LiveTags(settings, rebuild=no_cache)
         except OSError:
             # A missing temporary directory must not prevent normal classification.
             live = self.live = None
@@ -636,7 +675,7 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(self.grid, 1)
         self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
         self.zoom_controls = ThumbnailZoom(self.grid)
-        self.add_progress(self.zoom_controls)
+        self.add_progress(self.stop_btn, self.zoom_controls)
         self.refresh_language()
 
     def refresh_language(self):
@@ -652,6 +691,7 @@ class PickerPane(WorkerPane):
         self.query.setPlaceholderText(t("picker.query_label"))
         self.browse.setToolTip(t("common.browse"))
         self.run_btn.setText(t("picker.run"))
+        self.refresh_stop()
         self.weight_label.setText(t("picker.alpha_label"))
         self.weight.setAccessibleName(t("picker.alpha_label"))
         self.limit_label.setText(t("picker.top_label"))
@@ -880,14 +920,22 @@ class PickerPane(WorkerPane):
                 source = Path(text.removeprefix(query_prefix)).absolute()
             self.line.emit(text, step)
 
+        self.cancel_event = Event()
         pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
-                       str(pool_size), Path(settings.img_dir), report, settings=settings, live=live)
+                       str(pool_size), Path(settings.img_dir), report, settings=settings, live=live,
+                       cancel_event=self.cancel_event)
 
         def done(result):
-            items, code, errors = result
             if settings is not self.settings or generation != self.generation:
                 return
+            if result is None or self.cancel_event.is_set():
+                self.result_key = "picker.stopped"
+                self.progress.setValue(0)
+                self.status.setText(t(self.result_key))
+                self.log.appendPlainText(t(self.result_key))
+                return
+            items, code, errors = result
             if code:
                 self.failed(errors or t("picker.exit_code", code=code))
                 return

@@ -59,6 +59,98 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_collection_relative_paths_and_legacy_save(self):
+        import json
+        from crustel.collection.memory_collection import Collection
+        from crustel.collection.transfer import unpack_state
+
+        cache = self.root / "legacy"
+        cache.mkdir()
+        roots = [self.root, self.root / "album"]
+        photos = [str(p / "旅行" / "a.png") for p in roots]
+        file = cache / "collection-state.json"
+        file.write_text(json.dumps({"viewed": photos, "favorites": ["daily", "award:start"],
+                                    "hunt": {"pairs": [{"source": photos[0], "photo": photos[1]}]}}))
+        old = Collection(cache, roots)
+        self.assertEqual(old.seen, set(photos))
+        self.assertTrue(old.save())
+        data = json.loads(file.read_text(encoding="utf8"))
+        self.assertEqual(set(data["viewed"]), {"@0/旅行/a.png", "@1/旅行/a.png"})
+        self.assertEqual(Collection(cache, roots).seen, set(photos))
+        new = [self.root / "new", self.root / "other"]
+        moved = unpack_state(data, new)
+        self.assertEqual(moved["hunt"]["pairs"][0]["photo"], str(new[1] / "旅行" / "a.png"))
+        self.assertEqual(set(moved["favorites"]), {"daily", "award:start"})
+        for bad in ("@2/a.png", "@0/../outside.png", "@0/C:/bad", "@1//share", photos[0]):
+            with self.assertRaises(ValueError):
+                unpack_state({"viewed": [bad]}, new)
+
+    def test_collection_transfer_and_recovery(self):
+        from crustel.collection.discoveries import discover
+        from crustel.collection.memory_collection import Collection
+        from crustel.collection.transfer import export_collection, read_collection
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        current = self.viewer.collection
+        current.favorites.add("photo:" + str(self.files[2]))
+        self.assertTrue(current.save())
+        source = self.root / "旧PC"
+        photo = source / self.files[0].name
+        old = Collection(source)
+        previous = source.parent / "previous"
+        old.seen.add(str(previous / "extra.png"))
+        old.favorites.update([str(source), "photo:" + str(photo)])
+        old.seen.add(str(photo))
+        old.state["covers"] = {str(source): str(photo)}
+        discover(old, None, photo, None, {})
+        transfer = self.root / "transfer.json"
+        export_collection(transfer, old, [source])
+        self.assertNotIn(self.root.name, transfer.read_text(encoding="utf8"))
+        self.assertEqual(set(read_collection(transfer)[1]["viewed"]), {"@0/0.png", "@1/extra.png"})
+        destination = self.root / "moved"
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory", return_value=str(destination)), \
+                patch("crustel.ui.launcher.QFileDialog.getOpenFileName", return_value=(str(transfer), "")), \
+                patch("crustel.ui.launcher.YesNoDialog.exec", side_effect=[QMessageBox.No, QMessageBox.Yes]), \
+                patch.object(QMessageBox, "information"), patch.object(QMessageBox, "warning") as warning:
+            self.win.actions_by_key["transfer.import"].trigger()
+            self.assertIs(self.viewer.collection, current)
+            self.assertFalse(list(self.root.glob("Crustel-backup-*.json")))
+            self.win.import_records()
+            warning.assert_not_called()
+        restored = self.viewer.collection
+        self.assertEqual(restored.explored, {self.files[0]})
+        self.assertEqual(restored.seen, {str(self.files[0]), str(destination / "extra.png")})
+        self.assertEqual(restored.favorites, {str(self.root), "photo:" + str(self.files[0])})
+        self.assertEqual(restored.state["covers"][str(self.root)], str(self.files[0]))
+        self.assertEqual(restored.state["hunt"]["unlocked"]["first"]["photo"], str(self.files[0]))
+        self.assertEqual(restored.state["hunt"]["xp"], old.state["hunt"]["xp"])
+        backup, = self.root.glob("Crustel-backup-*.json")
+        self.assertEqual(read_collection(backup)[1]["favorites"], ["photo:@0/2.png"])
+        with patch("crustel.ui.launcher.QFileDialog.getOpenFileName", return_value=(str(backup), "")), \
+                patch("crustel.ui.launcher.YesNoDialog.exec", return_value=QMessageBox.Yes), \
+                patch.object(QMessageBox, "information"), patch.object(QMessageBox, "warning") as warning:
+            self.win.import_records()
+            warning.assert_not_called()
+        self.assertEqual(self.viewer.collection.favorites, current.favorites)
+
+    def test_collection_transfer_rejects_invalid_records(self):
+        import json
+        self.wait_for(lambda: self.viewer.collection.ready)
+        transfer = self.root / "transfer.json"
+        library = self.viewer.collection
+        before = library.file.read_bytes()
+        with patch("crustel.ui.launcher.QFileDialog.getSaveFileName", return_value=(str(transfer), "")), \
+                patch.object(QMessageBox, "information"):
+            self.win.actions_by_key["transfer.export"].trigger()
+        data = json.loads(transfer.read_text(encoding="utf8"))
+        data["state"]["hunt"] = {"xp": "broken"}
+        transfer.write_text(json.dumps(data), encoding="utf8")
+        with patch("crustel.ui.launcher.QFileDialog.getOpenFileName", return_value=(str(transfer), "")), \
+                patch.object(QMessageBox, "warning") as warning:
+            self.win.import_records()
+            warning.assert_called_once()
+        self.assertEqual(library.file.read_bytes(), before)
+
     def test_yes_no_shortcuts_in_all_languages(self):
         from crustel.core.i18n_manager import SUPPORTED_LANGS
 
@@ -101,6 +193,19 @@ class QtGuiTests(TestCase):
             file.assert_not_called()
         self.assertTrue(self.files[1].is_file())
 
+    def test_reload_prunes_deleted_rows_without_running_analysis(self):
+        visual = self.root / "visual_features.npz"
+        np.savez(visual, files=list(map(str, self.files)), V=np.eye(3))
+        self.files[1].unlink()
+        previous = self.win.cleanup_job
+        self.win.reload()
+        self.wait_for(lambda: self.win.cleanup_job is not previous and self.win.cleanup_job.done())
+        self.win.cleanup_job.result()
+        for db, key in [(self.settings.db_path(), "X"), (visual, "V")]:
+            with np.load(db) as data:
+                self.assertEqual(data["files"].tolist(), [str(self.files[0]), str(self.files[2])])
+                self.assertEqual(len(data[key]), 2)
+
     def test_delete_single_photo_and_navigate_back(self):
         view = self.viewer
         path = self.files[1]
@@ -118,6 +223,10 @@ class QtGuiTests(TestCase):
         self.assertNotIn(path, view.all_image_files)
         self.wait_for(lambda: self.files[2] in self.win.classifier.locations)
         self.assertNotIn(path, self.win.classifier.locations)
+        self.wait_for(lambda: self.win.cleanup_job.done())
+        self.win.cleanup_job.result()
+        with np.load(self.settings.db_path()) as data:
+            self.assertNotIn(str(path), data["files"].tolist())
 
     def test_context_trash_uses_clicked_image_and_handles_failure(self):
         from PySide6.QtWidgets import QMenu
@@ -154,6 +263,34 @@ class QtGuiTests(TestCase):
             file.assert_called_once_with(str(self.files[1]))
         self.assertEqual(picker.items, [("[91%]", self.files[2])])
         self.assertNotIn(self.files[1], self.viewer.image_files)
+
+    def test_multiple_image_folders(self):
+        from crustel.core.config_manager import load_settings, save_settings
+
+        dialog = SettingsDialog(self.win, self.settings)
+        config = self.root / "folders.json"
+        for name in ("A", "B"):
+            folder = self.root / name
+            folder.mkdir()
+            Image.new("RGB", (12, 12)).save(folder / "same.png")
+        self.assertFalse(dialog.remove_btn.isEnabled())
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory",
+                   return_value=str(self.root / "A")):
+            dialog.change_folder()
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory",
+                   return_value=str(self.root / "B")):
+            dialog.add_folder()
+            dialog.add_folder()
+        save_settings(dialog.values(), config)
+        roots = load_settings(config).image_roots
+        self.assertEqual(roots, (self.root / "A", self.root / "B"))
+        self.viewer.reload(roots, self.root)
+        self.wait_for(lambda: self.viewer.collection.ready and len(self.viewer.groups) == 2)
+        self.assertEqual(self.viewer.all_image_files, [p / "same.png" for p in roots])
+        dialog.folders.setCurrentRow(0)
+        dialog.remove_btn.click()
+        self.assertEqual(dialog.values().image_roots, roots[1:])
+        self.assertFalse(dialog.remove_btn.isEnabled())
 
     def test_root_folder_translates_without_rescanning(self):
         from crustel.core.i18n_manager import SUPPORTED_LANGS
@@ -1148,11 +1285,63 @@ class QtGuiTests(TestCase):
             self.assertEqual(run.call_count, 2)
             self.assertFalse(run.call_args.kwargs.get("no_cache", False))
 
+    def test_progress_log_remaining_time(self):
+        from crustel.core.app_logic import remaining_seconds_from_line
+
+        self.assertIsNone(remaining_seconds_from_line("1. [98%] test.png"))
+        self.assertEqual(remaining_seconds_from_line("  0%|  | 0/20 [00:00<?, ?枚/s]"), 0)
+        self.assertEqual(remaining_seconds_from_line(
+            "Features: [==>] 50.0% (500/1,000) | Elapsed 00:47 | Remaining 00:47"), 47)
+        pane = self.win.classifier
+        pane.run_btn.setEnabled(False)
+        pane.state_changed.emit()
+        pane.on_line("タグ抽出: 10%|█ | 2/20 [06:40<1:00:02, 200.1s/枚]", 3)
+        expected = t("worker.remaining") + " 1:00:02"
+        self.assertEqual(pane.remaining.text(), expected)
+        self.assertEqual(self.viewer.analysis_remaining.text(), expected)
+        pane.eta_deadline -= 3
+        pane.refresh_remaining()
+        self.assertTrue(pane.remaining.text().endswith("59:59"))
+        pane.cancel()
+        self.assertTrue(pane.remaining.isHidden())
+        self.assertTrue(self.viewer.analysis_remaining.isHidden())
+        self.assertFalse(pane.eta_timer.isActive())
+        pane.run_btn.setEnabled(True)
+        pane.state_changed.emit()
+
+    def test_rebuild_progress_ignores_saved_tags(self):
+        pane, view = self.win.classifier, self.viewer
+        view.show_shelf("folders")
+        self.assertEqual(view.cards[0].value, 3)
+
+        def analyze(*args, cancel_event, **kwargs):
+            cancel_event.wait(5)
+
+        with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=analyze):
+            pane.start(no_cache=True)
+            try:
+                self.assertIn(t("memory.analyzed", n=0, total=3), view.analysis_count.text())
+                self.assertEqual(view.cards[0].value, 0)
+                self.assertEqual(len(view._tag_index), 3)
+                batch = {self.files[0]: {"cloud": .9}}
+                pane.merge_batch(pane.live, batch)
+                pane.merge_batch(pane.live, batch)
+                self.wait_for(lambda: view.cards[0].value == 1)
+                self.assertIn(t("memory.analyzed", n=1, total=3), view.analysis_count.text())
+            finally:
+                pane.cancel()
+                self.wait_for(pane.run_btn.isEnabled)
+            self.assertTrue(view.analysis_count.isHidden())
+            self.assertEqual(view.cards[0].value, 3)
+            self.wait_for(lambda: "cloud" not in view.tag_names.stringList())
+
     def test_search_during_first_analysis(self):
         from crustel.core.live_tags import READY, publish
 
         self.settings.db_name = "first.npz"
         self.viewer.set_tag_index({})
+        self.viewer.show_shelf("folders")
+        self.assertEqual(self.viewer.cards[0].value, 0)
         pane, picker = self.win.classifier, self.win.picker
         guide = self.win.tutorial
         guide.setAttribute(Qt.WA_DontShowOnScreen)
@@ -1172,6 +1361,11 @@ class QtGuiTests(TestCase):
                 guide.background.click()
                 self.assertFalse(guide.isVisible())
                 self.wait_for(lambda: "cloud" in self.viewer.tag_names.stringList())
+                self.wait_for(lambda: self.viewer.cards[0].value == 2)
+                count = t("memory.analyzed", n=2, total=3)
+                self.assertFalse(self.viewer.analysis_count.isHidden())
+                self.assertEqual(self.viewer.analysis_count.text(), count)
+                self.assertIn(count, self.viewer.status.text())
                 self.viewer.search_tag("cloud")
                 self.assertEqual(self.viewer.image_files, self.files[:2])
                 self.assertFalse(pane.run_btn.isEnabled())
@@ -1187,6 +1381,7 @@ class QtGuiTests(TestCase):
                 pane.cancel()
                 self.wait_for(pane.run_btn.isEnabled)
             self.assertIsNone(pane.live)
+            self.assertTrue(self.viewer.analysis_count.isHidden())
             self.assertFalse(self.viewer._tag_index)
 
     def test_main_cancel_does_not_resume_similarity_search(self):
@@ -1577,6 +1772,29 @@ class QtGuiTests(TestCase):
         view.toggle_cover(self.files[2])
         view.show_folders()
         self.assertEqual(view.cards[0].paths[0], self.files[0])
+
+    def test_picker_cancel_and_restart(self):
+        picker = self.win.picker
+
+        def wait_for_stop(*args, cancel_event, **kwargs):
+            self.assertTrue(cancel_event.wait(5))
+            return None
+
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", side_effect=wait_for_stop):
+            picker.search(self.files[0])
+            self.assertFalse(picker.stop_btn.isHidden())
+            picker.stop_btn.click()
+            self.assertFalse(picker.stop_btn.isEnabled())
+            self.wait_for(lambda: picker.run_btn.isEnabled())
+        self.assertTrue(picker.stop_btn.isHidden())
+        self.assertEqual(picker.status.text(), t("picker.stopped"))
+        self.assertEqual(picker.progress.value(), 0)
+        self.assertFalse(picker.history)
+        items = [("[95%]", self.files[1])]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", return_value=(items, 0, "")):
+            picker.search(self.files[0])
+            self.wait_for(lambda: picker.items)
+        self.assertEqual(picker.items, items)
 
     def test_picker_copy_and_open(self):
         picker = self.win.picker

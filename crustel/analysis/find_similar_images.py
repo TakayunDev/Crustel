@@ -161,9 +161,9 @@ def load_or_build_visual_db(
 
     if not rebuild and visual_cache_path.exists():
         try:
-            vdata = np.load(visual_cache_path, allow_pickle=False)
-            c_files = vdata["files"].tolist()
-            c_feats = vdata["V"].astype(np.float32)
+            with np.load(visual_cache_path, allow_pickle=False) as vdata:
+                c_files = vdata["files"].tolist()
+                c_feats = vdata["V"].astype(np.float32)
             for s, vec in zip(c_files, c_feats):
                 cached_map[str(s)] = vec
         except Exception:
@@ -178,7 +178,7 @@ def load_or_build_visual_db(
         if vec is not None and vec.shape[0] == VISUAL_DIM and np.linalg.norm(vec) > 0:
             vis_matrix[i] = vec
             valid_mask[i] = True
-        else:
+        elif p.is_file():
             missing_tasks.append((i, str(p)))
 
     if missing_tasks:
@@ -503,6 +503,18 @@ def main() -> None:
             batch_size=batch_size,
             rebuild=args.rebuild_visual,
         )
+
+    # Offline rows stay cached but must not take a place in the top results.
+    available = [i for i, path in enumerate(files) if path.is_file()]
+    if not available:
+        print(t("worker.empty"), flush=True)
+        return
+    if len(available) != len(files):
+        files = [files[i] for i in available]
+        norm_tag_feats = norm_tag_feats[available]
+        if norm_vis_feats is not None:
+            norm_vis_feats = norm_vis_feats[available]
+            vis_valid_mask = vis_valid_mask[available]
 
     if args.query:
         run_once(

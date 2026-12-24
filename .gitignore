@@ -5,9 +5,6 @@
 /.venv/
 /.venv-gpu/
 /.cache/huggingface/
-/dist-gpu/
-/build-gpu/
-/Output/CrustelSetup-*-gpu-*.bin
 *.egg-info/
 /dist
 /config/crustel_launcher_settings.json

@@ -131,6 +131,12 @@ class LauncherSettings:
     auto_analyze: bool = False
     cpu_percent: int = 50
     gpu_limit: int = 50
+    extra_img_dirs: tuple[str, ...] = ()
+
+    @property
+    def image_roots(self) -> tuple[Path, ...]:
+        return tuple(dict.fromkeys(Path(s.strip()) for s in (self.img_dir, *self.extra_img_dirs)
+                                   if s.strip()))
 
     @classmethod
     def defaults(cls) -> LauncherSettings:
@@ -147,6 +153,8 @@ class LauncherSettings:
         d = self.defaults()
         return LauncherSettings(
             img_dir=self.img_dir.strip() or d.img_dir,
+            extra_img_dirs=tuple(str(p) for p in self.image_roots
+                                 if p != Path(self.img_dir.strip() or d.img_dir)),
             cache_dir=self.cache_dir.strip() or d.cache_dir,
             db_name=normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name),
             lang=normalize_lang_code(self.lang),
@@ -159,11 +167,12 @@ class LauncherSettings:
             gpu_limit=min(100, max(0, self.gpu_limit)) if type(self.gpu_limit) is int else 50,
         )
 
-    def to_dict(self) -> dict[str, str | bool | int]:
+    def to_dict(self) -> dict[str, str | bool | int | list[str]]:
         """Describe the purpose of this function."""
         n = self.normalized()
         return {
             "img_dir": n.img_dir,
+            "extra_img_dirs": list(n.extra_img_dirs),
             "cache_dir": n.cache_dir,
             "db_name": n.db_name,
             "lang": n.lang,
@@ -212,6 +221,10 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
         img_dir = data.get("img_dir")
         if isinstance(img_dir, str) and img_dir.strip():
             d.img_dir = img_dir.strip()
+
+        extra = data.get("extra_img_dirs")
+        if isinstance(extra, list):
+            d.extra_img_dirs = tuple(s for s in extra if isinstance(s, str))
 
         cache_dir = data.get("cache_dir")
         common_parent = data.get("common_parent_dir")

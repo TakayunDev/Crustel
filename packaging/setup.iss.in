@@ -33,14 +33,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 ; Remove the following line to run in administrative install mode (install for all users).
 PrivilegesRequired=lowest
-#ifdef GPU
-OutputBaseFilename=CrustelSetup-{#MyAppVersion}-gpu
-DiskSpanning=yes
-DiskSliceSize=1900000000
-Compression=zip/1
-#else
 OutputBaseFilename=CrustelSetup-{#MyAppVersion}
-#endif
 SolidCompression=yes
 WizardStyle=modern
 
@@ -48,10 +41,19 @@ WizardStyle=modern
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "chinesetraditional"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
-Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+
+[CustomMessages]
+english.AppLanguage=en
+chinesesimplified.AppLanguage=zh
+chinesetraditional.AppLanguage=zh-hant
+german.AppLanguage=de
+french.AppLanguage=fr
+japanese.AppLanguage=ja
+korean.AppLanguage=ko
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -59,9 +61,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "<dist_dir>\Crustel\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "<dist_dir>\Crustel\tag_models.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "<dist_dir>\Crustel\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "<dist_dir>\Crustel\_internal\*"; DestDir: "{app}\_internal"; Excludes: "crustel_launcher_settings.json"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "<dist_dir>\Crustel\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files.
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\runtimes"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -71,6 +76,19 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#DoubleAmp(MyAppName)}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  SettingsPath: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  SettingsPath := ExpandConstant('{app}\_internal\crustel_launcher_settings.json');
+  if not FileExists(SettingsPath) then
+    if not SaveStringToFile(SettingsPath, '{"lang":"' + CustomMessage('AppLanguage') + '"}', False) then
+      Log('Could not initialize Crustel language settings');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppExe: String;

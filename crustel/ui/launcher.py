@@ -3,6 +3,7 @@
 
 """Main window and desktop application setup."""
 import json
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -12,18 +13,22 @@ from dataclasses import replace
 from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
     QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSplitter,
     QVBoxLayout, QWidget,
 )
 
+from crustel.core.runtime import MANIFEST, Runtimes, recommended
+from crustel.ui.runtime_setup import configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
+from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
+from crustel.core.library_cache import prune_library
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.tutorial import Tutorial
@@ -93,12 +98,27 @@ class SettingsDialog(QDialog):
         form = QFormLayout(self)
         form.setContentsMargins(20, 20, 20, 20)
         form.setVerticalSpacing(12)
-        self.images = QLineEdit(settings.img_dir)
+        self.folders = QListWidget()
+        self.folders.setAccessibleName(t("settings.img_dir"))
+        self.folders.addItems([str(path) for path in settings.image_roots])
+        self.folders.setCurrentRow(0)
+        self.folders.itemDoubleClicked.connect(lambda item: self.change_folder())
+        actions = QWidget()
+        buttons = QVBoxLayout(actions)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        self.change_btn = button(t("common.browse"), self.change_folder)
+        self.remove_btn = button(t("settings.remove_folder"), self.remove_folder)
+        buttons.addWidget(self.change_btn)
+        buttons.addWidget(button(t("settings.add_folder"), self.add_folder))
+        buttons.addWidget(self.remove_btn)
+        self.folders.setFixedHeight(actions.sizeHint().height())
+        self.folders.currentRowChanged.connect(self.update_folder_buttons)
+        self.update_folder_buttons()
+        form.addRow(t("settings.img_dir"), row(self.folders, actions))
         self.cache = QLineEdit(settings.cache_dir)
         self.db = QLineEdit(settings.db_name)
-        for key, entry in [("img_dir", self.images), ("cache_dir", self.cache)]:
-            browse = button(t("common.browse"), lambda field=entry: self.browse(field))
-            form.addRow(t("settings." + key), row(entry, browse))
+        form.addRow(t("settings.cache_dir"), row(
+            self.cache, button(t("common.browse"), lambda: self.browse(self.cache))))
         form.addRow(t("settings.db_name"), self.db)
         self.model = ThemedComboBox()
         for model in TAG_MODELS:
@@ -113,6 +133,8 @@ class SettingsDialog(QDialog):
         self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
         self.auto_analyze.setChecked(settings.auto_analyze)
         form.addRow(self.auto_analyze)
+        if getattr(sys, "frozen", False) and MANIFEST.is_file():
+            form.addRow(button(t("runtime.title"), lambda: configure(self)))
         self.cpu_limit, self.cpu_percent = self.limit_slider("settings.cpu_limit", 1, settings.cpu_percent)
         self.gpu_limit, self.gpu_percent = self.limit_slider("settings.gpu_limit", 0, settings.gpu_limit)
         self.cpu_count = label("", muted=True)
@@ -171,13 +193,46 @@ class SettingsDialog(QDialog):
             lambda: redownload_tag_model(settings.tag_model, target), finish, finish
         )
 
+    def update_folder_buttons(self):
+        selected = self.folders.currentRow() >= 0
+        self.change_btn.setEnabled(selected)
+        self.remove_btn.setEnabled(selected and self.folders.count() > 1)
+
+    def change_folder(self):
+        self.choose_folder(self.folders.currentItem())
+
+    def add_folder(self):
+        self.choose_folder(None)
+
+    def choose_folder(self, item):
+        current = self.folders.currentItem()
+        path = QFileDialog.getExistingDirectory(
+            self, t("common.select"), current.text() if current else "")
+        if not path:
+            return
+        for i in range(self.folders.count()):
+            if Path(self.folders.item(i).text()) == Path(path):
+                self.folders.setCurrentRow(i)
+                return
+        if item is None:
+            self.folders.addItem(path)
+            self.folders.setCurrentRow(self.folders.count() - 1)
+        else:
+            item.setText(path)
+
+    def remove_folder(self):
+        if self.folders.count() > 1:
+            self.folders.takeItem(self.folders.currentRow())
+            self.update_folder_buttons()
+
     def browse(self, entry):
         path = QFileDialog.getExistingDirectory(self, t("common.select"), entry.text())
         if path:
             entry.setText(path)
 
     def values(self):
-        return replace(self.settings, img_dir=self.images.text(), cache_dir=self.cache.text(),
+        return replace(self.settings, img_dir=self.folders.item(0).text(), cache_dir=self.cache.text(),
+                       extra_img_dirs=tuple(self.folders.item(i).text() for i in range(1, self.folders.count())),
                        auto_analyze=self.auto_analyze.isChecked(),
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
@@ -202,6 +257,9 @@ class SingleWindowLauncher(QMainWindow):
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.analysis_prompt = None
+        self.viewer.images_loaded.connect(self.clean_library)
+        self.viewer.imageTrashed.connect(self.clean_library)
+        self.classifier.classified.connect(self.clean_library)
         self.viewer.images_loaded.connect(self.check_new_images)
         self.tutorial.finished.connect(self.check_new_images)
         self.viewer.similar.connect(self.picker.search)
@@ -377,17 +435,73 @@ class SingleWindowLauncher(QMainWindow):
         self.actions_by_key = {}
         for menu, key, callback, shortcut in (
             (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
+            (self.file_menu, "runtime.title", lambda: configure(self), ""),
             (self.file_menu, "common.reload_images", self.reload, "F5"),
+            (self.file_menu, "transfer.export", self.export_records, ""),
+            (self.file_menu, "transfer.import", self.import_records, ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
             (self.help_menu, "menu.about", self.about, ""),
         ):
+            if key == "runtime.title" and not (getattr(sys, "frozen", False) and MANIFEST.exists()):
+                continue
             action = menu.addAction("")
             action.triggered.connect(lambda checked=False, fn=callback: fn())
             if shortcut:
                 action.setShortcut(shortcut)
             self.actions_by_key[key] = action
+
+    def export_records(self):
+        title = t("transfer.export")
+        name, _ = QFileDialog.getSaveFileName(self, title, "Crustel-collection.json", "JSON (*.json)")
+        if not name:
+            return
+        try:
+            export_collection(Path(name), self.viewer.collection, self.settings.image_roots)
+        except (OSError, ValueError, TypeError) as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        QMessageBox.information(self, title, t("common.done") + "\n" + name)
+
+    def import_records(self):
+        title = t("transfer.import")
+        name, _ = QFileDialog.getOpenFileName(self, title, "", "JSON (*.json)")
+        if not name:
+            return
+        library = self.viewer.collection
+        try:
+            roots, state, configured = read_collection(Path(name))
+            targets = [p.absolute() for p in self.settings.image_roots]
+            if configured != len(targets):
+                QMessageBox.warning(self, title, t("transfer.roots", n=configured))
+                return
+            for folder in roots[configured:]:
+                target = QFileDialog.getExistingDirectory(self, f"{title}  ·  {folder}")
+                if not target:
+                    return
+                targets.append(Path(target))
+            unpack_state(state, targets)  # Validate all relative paths before replacing any data.
+            state["path_roots"] = list(map(str, targets))
+            folders = "\n".join(f"{i}. {src}  →  {dst}" for i, (src, dst) in enumerate(zip(roots, targets), 1))
+            backup = library.file.with_name(f"Crustel-backup-{datetime.now():%Y%m%d-%H%M%S-%f}.json")
+            prompt = YesNoDialog(self, title, t("transfer.confirm", folders=folders, backup=backup))
+            prompt.setTextFormat(Qt.PlainText)
+            confirmed = prompt.exec() == QMessageBox.Yes
+            prompt.deleteLater()
+            if not confirmed:
+                return
+            library.file.parent.mkdir(parents=True, exist_ok=True)
+            export_collection(backup, library, self.settings.image_roots)
+            write_json(library.file, state)
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            QMessageBox.warning(self, title, t("transfer.invalid"))
+            return
+        except OSError as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        self.reload()
+        QMessageBox.information(self, title, t("common.done") + "\n" + str(backup))
 
     def eventFilter(self, obj, event):
         if obj is self.preview_menu and event.type() in (QEvent.Leave, QEvent.Hide):
@@ -495,10 +609,13 @@ class SingleWindowLauncher(QMainWindow):
         room.deleteLater()
 
     def update_info(self):
-        summary = t("top.summary", img_dir=self.settings.img_dir,
+        images = self.settings.img_dir
+        if self.settings.extra_img_dirs:
+            images += f" (+{len(self.settings.extra_img_dirs)})"
+        summary = t("top.summary", img_dir=images,
                     cache_dir=self.settings.cache_path(), db_name=Path(self.settings.db_path()).name)
         self.info.setText(summary)
-        self.info.setToolTip(summary)
+        self.info.setToolTip("\n".join((summary, *self.settings.extra_img_dirs)))
 
     def edit_settings(self):
         owner = self.tutorial if self.tutorial.isVisible() else self
@@ -523,12 +640,20 @@ class SingleWindowLauncher(QMainWindow):
             self.analysis_prompt.reject()
         self.update_info()
         self.classifier.settings = self.picker.settings = self.settings
-        self.viewer.reload(self.settings.img_dir, self.settings.cache_path())
+        self.viewer.reload(self.settings.image_roots, self.settings.cache_path())
         self.refresh_level()
         self.picker.reset_searches()
         self.picker.grid.images.icons.clear()
         self.classifier.refresh_categories()
         self.reload_tags(check_new=True)
+
+    def clean_library(self):
+        db = Path(self.settings.db_path())
+        roots = self.settings.image_roots
+        files = self.viewer.all_image_files
+        self.cleanup_job = self.tasks.run(
+            lambda: prune_library(db, roots, files), lambda _: None,
+            lambda error: self.classifier.log.appendPlainText(str(error)))
 
     def check_new_images(self):
         if (self.pending_index is None
@@ -667,6 +792,13 @@ def main():
             print(json.dumps({"PySide6": PySide6.__file__, "shiboken6": shiboken6.__file__,
                               "Qt": qVersion(), "platform": app.platformName()}))
         return 0
+    if getattr(sys, "frozen", False) and MANIFEST.exists():
+        manager = Runtimes()
+        variant = manager.selected()
+        if not variant or not manager.ready(variant) or (variant == "gpu" and recommended() != "gpu"):
+            set_language(load_settings().lang)
+            if not configure():
+                return 0
     window = SingleWindowLauncher()
     app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)
     window.show()

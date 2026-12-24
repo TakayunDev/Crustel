@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 import os
+from time import monotonic
 import tempfile
 import zipfile
 import zlib
@@ -20,6 +21,7 @@ from torchvision import transforms
 from torchvision import io as vision_io
 from tqdm import tqdm
 
+from crustel.core.library_cache import confirmed_missing, prune_library
 from crustel.core.config_manager import CPU_LITE_MODEL, DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, model_repository
 from crustel.analysis import resource_limits as limits
 from crustel.core.live_tags import publish
@@ -703,6 +705,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="画像をWDタグ特徴量で2階層クラスタリングし、結果をDBに保存します。"
     )
+    parser.add_argument("--extra-input", action="append", type=Path, default=[])
     parser.add_argument(
         "--input",
         dest="image_dir",
@@ -915,6 +918,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
     use_amp = device.type == "cuda"
     live = os.environ.get("CRUSTEL_LIVE_TAGS")
     published = 0
+    last_publish = monotonic()
     pending = []
 
     with tqdm(total=len(files), desc=f"{repo_id} {t('worker.extract')}", unit=t("worker.unit")) as pbar:
@@ -935,7 +939,8 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
             all_probs.append(gen_probs.astype(np.float16))
             if live:
                 pending.append(all_probs[-1])
-                if len(all_valid_files) - published >= (64 if published else 2):
+                if (len(all_valid_files) - published >= (64 if published else 2)
+                        or monotonic() - last_publish >= 1.0):
                     try:
                         publish(live, published, all_valid_files[published:],
                                 np.concatenate(pending), general_tag_names)
@@ -943,6 +948,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
                         tqdm.write(str(error))
                         live = None
                     published = len(all_valid_files)
+                    last_publish = monotonic()
                     pending.clear()
             pbar.update(count)
 
@@ -1129,6 +1135,7 @@ def main(
     use_cache: bool = True,
     dry_run: bool = False,
     tag_model: str = DEFAULT_TAG_MODEL,
+    extra_input: tuple[Path, ...] = (),
 ):
     """Describe the purpose of this function."""
     image_dir = require_path(image_dir, "--input (画像ディレクトリ)")
@@ -1138,19 +1145,33 @@ def main(
     if dry_run:
         print("[DRY-RUN] DBの保存・更新は行いません。", flush=True)
 
-    device = get_device(tag_model)
-    current_files = scan_image_files(image_dir)
+    roots = (image_dir, *extra_input)
+    available = []
+    for root in roots:
+        if root.is_dir():
+            available.append(root)
+        else:
+            print(t("common.folder_not_found", path=root), flush=True)
+    if not available:
+        return
+    current_files = sorted({p for root in available for p in scan_image_files(root)})
     if not current_files:
+        if not dry_run:
+            prune_library(cache_file, roots, current_files)
         print(t("worker.empty"), flush=True)
         return
 
+    device = get_device(tag_model)
     recomputed_features = False
     cached = None
-    if use_cache and cache_file.exists():
+    offline = len(available) != len(roots)
+    if (use_cache or offline) and cache_file.exists():
         print(f"{t('worker.load')}: {cache_file}", flush=True)
         try:
             cached = _load_features(cache_file, tag_model)
         except (zipfile.BadZipFile, EOFError, ValueError, KeyError, zlib.error) as exc:
+            if offline:
+                raise
             print(f"{t('worker.retry')}: {exc}", flush=True)
 
     if cached is not None:
@@ -1165,9 +1186,16 @@ def main(
         current_set = set(current_files)
         cached_set = set(cached_files)
 
-        keep_indices = [i for i, p in enumerate(cached_files) if p in current_set]
+        # During a rebuild only retain rows which cannot be read right now.
+        keep_indices = []
+        for i, path in enumerate(cached_files):
+            if path in current_set:
+                if use_cache:
+                    keep_indices.append(i)
+            elif any(path.is_relative_to(root) for root in roots) and not confirmed_missing(path, roots):
+                keep_indices.append(i)
         removed_count = len(cached_files) - len(keep_indices)
-        new_files = [p for p in current_files if p not in cached_set]
+        new_files = [p for p in current_files if not use_cache or p not in cached_set]
 
         if removed_count == 0 and len(new_files) == 0:
             print(f"{t('worker.cached')}: {len(cached_files)}", flush=True)
@@ -1266,6 +1294,7 @@ def cli():
     args = parse_args()
     main(
         image_dir=args.image_dir,
+        extra_input=tuple(args.extra_input),
         out_dir=args.out_dir,
         cache_file=args.cache_file,
         tag_model=args.tag_model,

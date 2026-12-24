@@ -38,11 +38,6 @@ datas = [
     (str(build_commit_file), '.'),
 ]
 binaries = []
-# Recent Windows CUDA wheels install the runtime outside torch/lib.
-site_packages = Path(sys.prefix) / "Lib" / "site-packages"
-if (site_packages / "torch/lib/torch_cuda.dll").is_file():
-    for dll in (site_packages / "nvidia").rglob("*.dll"):
-        binaries.append((str(dll), "."))
 hiddenimports = [
     *collect_submodules('image_actions'),
     'crustel.core.config_manager',
@@ -82,13 +77,6 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
-# Dependency scanning may also place the same NVIDIA DLL in its wheel subfolder.
-# Keep one copy in the bundle's DLL search directory.
-runtime_dlls = {Path(src) for dest, src, _ in a.binaries if Path(dest).parent == Path(".")}
-a.binaries = [
-    entry for entry in a.binaries
-    if not (Path(entry[0]).parts[0] == "nvidia" and Path(entry[1]) in runtime_dlls)
-]
 if any(name.split('.')[0] in {'PySide6', 'shiboken6'} for name, _, _ in a.pure):
     raise RuntimeError("Qt bindings must not be embedded in the PYZ archive")
 from crustel.core.license_catalog import collect_licenses
@@ -97,6 +85,22 @@ sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
 catalog = Path(CONF["workpath"]) / "licenses.json"
 catalog.write_text(json.dumps(collect_licenses(sources), ensure_ascii=False), encoding="utf-8")
 a.datas.append((catalog.name, str(catalog), "DATA"))
+# Keep dependency discovery and hooks, but load PyTorch from the selected runtime.
+def shared(entry):
+    name = entry[0].replace("\\", "/").split("/")[0]
+    return (name.split(".")[0] not in {"torch", "torchvision", "torchgen", "functorch"}
+            and not name.startswith(("torch-", "torchvision-"))
+            and not any(part in {"torch", "torchvision", "torchvision.libs"}
+                        for part in Path(entry[1] or "").parts))
+
+from scripts.runtime_manifest import build_manifest
+
+manifest = build_manifest(project_dir / "uv.lock")
+(project_dir / "build/runtimes.json").write_text(json.dumps(manifest), encoding="utf-8")
+a.pure = list(filter(shared, a.pure))
+a.binaries = list(filter(shared, a.binaries))
+a.datas = list(filter(shared, a.datas))
+a.datas.append(("runtimes.json", str(project_dir / "build/runtimes.json"), "DATA"))
 pyz = PYZ(a.pure)
 
 exe = EXE(

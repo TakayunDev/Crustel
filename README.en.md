@@ -11,20 +11,13 @@ Crustel is a Windows app for organizing screenshots and photos. Start with a fav
 
 ## Get started
 
-Crustel runs on 64-bit Windows. If you’re unsure which download to choose, start with the **CPU version**.
+Crustel uses one installer for CPU and GPU on 64-bit Windows.
 
-1. Under **Assets** on the download page, choose the file ending in `-windows-x64-cpu.zip`.
-2. Right-click the ZIP file and choose **Extract All**.
-3. Open the extracted folder and double-click **Crustel.exe**. If you move the app later, move the entire folder with it.
+1. Run `CrustelSetup-…exe` from **Assets**. For portable use, extract `-windows-x64.zip` and open `Crustel.exe`.
+2. Choose CPU or NVIDIA GPU on first launch. GPU requires an NVIDIA driver supporting CUDA 13.2.
+3. Stay online while Crustel downloads the libraries. Choose the same option to resume an interrupted download. Crustel downloads directly from PyTorch and PyPI and verifies SHA-256 hashes.
 
-<details>
-<summary>Use an NVIDIA graphics card to analyze images</summary>
-
-The GPU version requires an NVIDIA driver compatible with CUDA 13.2.
-
-Under **Assets**, download `CrustelSetup-…-gpu.exe` and all matching `-gpu-*.bin` files for the same version. Save them in one folder and run the installer.
-
-</details>
+Use **File → Analysis libraries** to switch, repair, or remove an unused runtime. Changes apply to the next analysis.
 
 ## Open your images
 
@@ -61,6 +54,15 @@ The first search may take a while as Crustel checks the colors and shapes in you
 | Resize thumbnails | Click − or + beside the percentage, use Ctrl + mouse wheel, or press Ctrl + `+` / `-` |
 | View the previous or next image in single-image view | ← / → |
 | Return to the grid from single-image view | Esc |
+
+## Move achievements and favorites to another PC
+
+1. Choose **File → Export achievements and favorites…** and save the JSON file.
+2. Copy the JSON and images to the new PC. Keep filenames and subfolders intact. Configure the same number of image folders in the same order.
+3. Choose **File → Import achievements and favorites…** and check the folder mapping. Crustel pairs folders in the configured order. If records refer to folders removed from settings, select their new locations when prompted.
+
+Import replaces achievement history, trophies, XP, favorites, viewing and exploration history, and cover choices. To undo it, import the automatic backup shown in the confirmation dialog.
+The JSON stores folder names and relative image paths, so the drive and user name can change. Copy the images separately and run classification on the new PC as needed to rebuild the analysis database.
 
 ## Restore the default layout
 

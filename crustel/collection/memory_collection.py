@@ -16,6 +16,7 @@ from PySide6.QtCore import QIODevice, QSaveFile
 
 from crustel.core.i18n_manager import folder_title, t
 from crustel.collection.discoveries import HIDDEN, TROPHIES
+from crustel.collection.transfer import pack_state, unpack_state
 from image_actions.vrchat import WORLD_ID
 from crustel.core.image_metadata import _xmp_fields, _exif_fields
 
@@ -162,7 +163,8 @@ def scan_library(files, cache, stopped, progress):
 
 
 class Collection:
-    def __init__(self, cache):
+    def __init__(self, cache, roots=()):
+        self.roots = roots
         self.file = Path(cache) / "collection-state.json"
         self.info = {}
         self.ready = False
@@ -171,6 +173,8 @@ class Collection:
             self.state = json.loads(self.file.read_text(encoding="utf8"))
             if not isinstance(self.state, dict):
                 self.state = {}
+            elif "path_roots" in self.state:
+                self.state = unpack_state(self.state, tuple(map(Path, self.state["path_roots"])))
         except (ValueError, OSError):
             self.state = {}
         self.favorites = set(self.state.get("favorites", []))
@@ -186,7 +190,7 @@ class Collection:
     def save(self):
         self.state.update(favorites=sorted(self.favorites), viewed=sorted(self.seen))
         out = QSaveFile(str(self.file))
-        data = json.dumps(self.state, ensure_ascii=False).encode()
+        data = json.dumps(pack_state(self.state, self.roots), ensure_ascii=False).encode()
         return (out.open(QIODevice.WriteOnly) and out.write(data) == len(data) and out.commit())
 
     def ensure_info(self, *paths):
