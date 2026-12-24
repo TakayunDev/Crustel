@@ -55,6 +55,15 @@ The first search may take a while as Crustel checks the colors and shapes in you
 | View the previous or next image in single-image view | ← / → |
 | Return to the grid from single-image view | Esc |
 
+## Move achievements and favorites to another PC
+
+1. Choose **File → Export achievements and favorites…** and save the JSON file.
+2. Copy the JSON and images to the new PC. Keep filenames and subfolders intact. Configure the same number of image folders in the same order.
+3. Choose **File → Import achievements and favorites…** and check the folder mapping. Crustel pairs folders in the configured order. If records refer to folders removed from settings, select their new locations when prompted.
+
+Import replaces achievement history, trophies, XP, favorites, viewing and exploration history, and cover choices. To undo it, import the automatic backup shown in the confirmation dialog.
+The JSON stores folder names and relative image paths, so the drive and user name can change. Copy the images separately and run classification on the new PC as needed to rebuild the analysis database.
+
 ## Restore the default layout
 
 Crustel remembers window positions, sizes and panel proportions when you exit. Search and classification panels that you detached reopen in separate windows.

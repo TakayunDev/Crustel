@@ -356,7 +356,7 @@ class ViewerPane(QGroupBox):
         scan_id = self.scan_id
         roots = root if isinstance(root, tuple) else (Path(root),)
         self.root = roots[0]
-        self.collection = Collection(cache)
+        self.collection = Collection(cache, roots)
         self.grid.explored = self.collection.explored
         self.scan_count = 0
         self.cards = []

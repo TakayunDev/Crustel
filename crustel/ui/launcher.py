@@ -3,6 +3,7 @@
 
 """Main window and desktop application setup."""
 import json
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from crustel.core.runtime import MANIFEST, Runtimes, recommended
 from crustel.ui.runtime_setup import configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
+from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
@@ -435,6 +437,8 @@ class SingleWindowLauncher(QMainWindow):
             (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
             (self.file_menu, "runtime.title", lambda: configure(self), ""),
             (self.file_menu, "common.reload_images", self.reload, "F5"),
+            (self.file_menu, "transfer.export", self.export_records, ""),
+            (self.file_menu, "transfer.import", self.import_records, ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
@@ -447,6 +451,57 @@ class SingleWindowLauncher(QMainWindow):
             if shortcut:
                 action.setShortcut(shortcut)
             self.actions_by_key[key] = action
+
+    def export_records(self):
+        title = t("transfer.export")
+        name, _ = QFileDialog.getSaveFileName(self, title, "Crustel-collection.json", "JSON (*.json)")
+        if not name:
+            return
+        try:
+            export_collection(Path(name), self.viewer.collection, self.settings.image_roots)
+        except (OSError, ValueError, TypeError) as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        QMessageBox.information(self, title, t("common.done") + "\n" + name)
+
+    def import_records(self):
+        title = t("transfer.import")
+        name, _ = QFileDialog.getOpenFileName(self, title, "", "JSON (*.json)")
+        if not name:
+            return
+        library = self.viewer.collection
+        try:
+            roots, state, configured = read_collection(Path(name))
+            targets = [p.absolute() for p in self.settings.image_roots]
+            if configured != len(targets):
+                QMessageBox.warning(self, title, t("transfer.roots", n=configured))
+                return
+            for folder in roots[configured:]:
+                target = QFileDialog.getExistingDirectory(self, f"{title}  ·  {folder}")
+                if not target:
+                    return
+                targets.append(Path(target))
+            unpack_state(state, targets)  # Validate all relative paths before replacing any data.
+            state["path_roots"] = list(map(str, targets))
+            folders = "\n".join(f"{i}. {src}  →  {dst}" for i, (src, dst) in enumerate(zip(roots, targets), 1))
+            backup = library.file.with_name(f"Crustel-backup-{datetime.now():%Y%m%d-%H%M%S-%f}.json")
+            prompt = YesNoDialog(self, title, t("transfer.confirm", folders=folders, backup=backup))
+            prompt.setTextFormat(Qt.PlainText)
+            confirmed = prompt.exec() == QMessageBox.Yes
+            prompt.deleteLater()
+            if not confirmed:
+                return
+            library.file.parent.mkdir(parents=True, exist_ok=True)
+            export_collection(backup, library, self.settings.image_roots)
+            write_json(library.file, state)
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            QMessageBox.warning(self, title, t("transfer.invalid"))
+            return
+        except OSError as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        self.reload()
+        QMessageBox.information(self, title, t("common.done") + "\n" + str(backup))
 
     def eventFilter(self, obj, event):
         if obj is self.preview_menu and event.type() in (QEvent.Leave, QEvent.Hide):

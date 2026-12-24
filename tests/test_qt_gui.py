@@ -59,6 +59,98 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_collection_relative_paths_and_legacy_save(self):
+        import json
+        from crustel.collection.memory_collection import Collection
+        from crustel.collection.transfer import unpack_state
+
+        cache = self.root / "legacy"
+        cache.mkdir()
+        roots = [self.root, self.root / "album"]
+        photos = [str(p / "旅行" / "a.png") for p in roots]
+        file = cache / "collection-state.json"
+        file.write_text(json.dumps({"viewed": photos, "favorites": ["daily", "award:start"],
+                                    "hunt": {"pairs": [{"source": photos[0], "photo": photos[1]}]}}))
+        old = Collection(cache, roots)
+        self.assertEqual(old.seen, set(photos))
+        self.assertTrue(old.save())
+        data = json.loads(file.read_text(encoding="utf8"))
+        self.assertEqual(set(data["viewed"]), {"@0/旅行/a.png", "@1/旅行/a.png"})
+        self.assertEqual(Collection(cache, roots).seen, set(photos))
+        new = [self.root / "new", self.root / "other"]
+        moved = unpack_state(data, new)
+        self.assertEqual(moved["hunt"]["pairs"][0]["photo"], str(new[1] / "旅行" / "a.png"))
+        self.assertEqual(set(moved["favorites"]), {"daily", "award:start"})
+        for bad in ("@2/a.png", "@0/../outside.png", "@0/C:/bad", "@1//share", photos[0]):
+            with self.assertRaises(ValueError):
+                unpack_state({"viewed": [bad]}, new)
+
+    def test_collection_transfer_and_recovery(self):
+        from crustel.collection.discoveries import discover
+        from crustel.collection.memory_collection import Collection
+        from crustel.collection.transfer import export_collection, read_collection
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        current = self.viewer.collection
+        current.favorites.add("photo:" + str(self.files[2]))
+        self.assertTrue(current.save())
+        source = self.root / "旧PC"
+        photo = source / self.files[0].name
+        old = Collection(source)
+        previous = source.parent / "previous"
+        old.seen.add(str(previous / "extra.png"))
+        old.favorites.update([str(source), "photo:" + str(photo)])
+        old.seen.add(str(photo))
+        old.state["covers"] = {str(source): str(photo)}
+        discover(old, None, photo, None, {})
+        transfer = self.root / "transfer.json"
+        export_collection(transfer, old, [source])
+        self.assertNotIn(self.root.name, transfer.read_text(encoding="utf8"))
+        self.assertEqual(set(read_collection(transfer)[1]["viewed"]), {"@0/0.png", "@1/extra.png"})
+        destination = self.root / "moved"
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory", return_value=str(destination)), \
+                patch("crustel.ui.launcher.QFileDialog.getOpenFileName", return_value=(str(transfer), "")), \
+                patch("crustel.ui.launcher.YesNoDialog.exec", side_effect=[QMessageBox.No, QMessageBox.Yes]), \
+                patch.object(QMessageBox, "information"), patch.object(QMessageBox, "warning") as warning:
+            self.win.actions_by_key["transfer.import"].trigger()
+            self.assertIs(self.viewer.collection, current)
+            self.assertFalse(list(self.root.glob("Crustel-backup-*.json")))
+            self.win.import_records()
+            warning.assert_not_called()
+        restored = self.viewer.collection
+        self.assertEqual(restored.explored, {self.files[0]})
+        self.assertEqual(restored.seen, {str(self.files[0]), str(destination / "extra.png")})
+        self.assertEqual(restored.favorites, {str(self.root), "photo:" + str(self.files[0])})
+        self.assertEqual(restored.state["covers"][str(self.root)], str(self.files[0]))
+        self.assertEqual(restored.state["hunt"]["unlocked"]["first"]["photo"], str(self.files[0]))
+        self.assertEqual(restored.state["hunt"]["xp"], old.state["hunt"]["xp"])
+        backup, = self.root.glob("Crustel-backup-*.json")
+        self.assertEqual(read_collection(backup)[1]["favorites"], ["photo:@0/2.png"])
+        with patch("crustel.ui.launcher.QFileDialog.getOpenFileName", return_value=(str(backup), "")), \
+                patch("crustel.ui.launcher.YesNoDialog.exec", return_value=QMessageBox.Yes), \
+                patch.object(QMessageBox, "information"), patch.object(QMessageBox, "warning") as warning:
+            self.win.import_records()
+            warning.assert_not_called()
+        self.assertEqual(self.viewer.collection.favorites, current.favorites)
+
+    def test_collection_transfer_rejects_invalid_records(self):
+        import json
+        self.wait_for(lambda: self.viewer.collection.ready)
+        transfer = self.root / "transfer.json"
+        library = self.viewer.collection
+        before = library.file.read_bytes()
+        with patch("crustel.ui.launcher.QFileDialog.getSaveFileName", return_value=(str(transfer), "")), \
+                patch.object(QMessageBox, "information"):
+            self.win.actions_by_key["transfer.export"].trigger()
+        data = json.loads(transfer.read_text(encoding="utf8"))
+        data["state"]["hunt"] = {"xp": "broken"}
+        transfer.write_text(json.dumps(data), encoding="utf8")
+        with patch("crustel.ui.launcher.QFileDialog.getOpenFileName", return_value=(str(transfer), "")), \
+                patch.object(QMessageBox, "warning") as warning:
+            self.win.import_records()
+            warning.assert_called_once()
+        self.assertEqual(library.file.read_bytes(), before)
+
     def test_yes_no_shortcuts_in_all_languages(self):
         from crustel.core.i18n_manager import SUPPORTED_LANGS
 
