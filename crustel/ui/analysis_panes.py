@@ -15,7 +15,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QSlider, QFileDialog, QGroupBox, QListView, QStyledItemDelegate,
+    QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
@@ -154,13 +154,70 @@ class TaskProgressBar(QProgressBar):
             painter.drawRoundedRect(self.rect(), 2.5, 2.5)
 
 
+class PickerButton(QPushButton):
+    """Small palette-aware controls for the similarity pane."""
+
+    def __init__(self, symbol, callback=None):
+        super().__init__()
+        self.symbol = symbol
+        self.setFixedSize(30, 30)
+        self.setStyleSheet("padding: 0;")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAutoDefault(False)
+        if callback:
+            self.clicked.connect(lambda: callback())
+
+    def describe(self, key):
+        self.setToolTip(t(key))
+        self.setAccessibleName(t(key))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.translate(15, 15)
+            p.setPen(QPen(self.palette().buttonText().color(), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            if self.symbol == "search":
+                p.drawEllipse(-8, -8, 12, 12)
+                p.drawLine(3, 3, 8, 8)
+            elif self.symbol == "folder":
+                p.drawPolygon([QPoint(x, y) for x, y in
+                               [(-9, -7), (-3, -7), (0, -4), (9, -4), (9, 7), (-9, 7)]])
+                p.drawLine(-9, -1, 9, -1)
+            elif self.symbol == "settings":
+                p.drawEllipse(-6, -6, 12, 12)
+                p.drawEllipse(-2, -2, 4, 4)
+                for _ in range(8):
+                    p.drawLine(0, -6, 0, -8)
+                    p.rotate(45)
+            elif self.symbol == "view":
+                p.drawRoundedRect(-9, -7, 18, 14, 2, 2)
+                p.drawEllipse(3, -4, 2, 2)
+                p.drawPolyline([QPoint(-8, 5), QPoint(-2, -1), QPoint(5, 6)])
+            elif self.symbol == "copy":
+                p.drawRoundedRect(-4, -4, 11, 13, 2, 2)
+                p.drawPolyline([QPoint(-7, 4), QPoint(-8, 4), QPoint(-8, -8), QPoint(3, -8), QPoint(3, -7)])
+            elif self.symbol == "stack":
+                p.drawPolygon([QPoint(0, -8), QPoint(9, -4), QPoint(0, 0), QPoint(-9, -4)])
+                for y in (0, 4):
+                    p.drawPolyline([QPoint(-9, y), QPoint(0, y+4), QPoint(9, y)])
+            elif self.symbol == "log":
+                for y in (-5, 0, 5):
+                    p.drawPoint(-7, y)
+                    p.drawLine(-3, y, 7, y)
+            elif self.symbol in ("back", "forward"):
+                if self.symbol == "forward":
+                    p.rotate(180)
+                p.drawPolyline([QPoint(3, -6), QPoint(-3, 0), QPoint(3, 6)])
+
+
 class WorkerPane(QGroupBox):
     toggle_window = Signal()
     line = Signal(str, int)
     remaining_changed = Signal(str)
     state_changed = Signal()
 
-    def __init__(self, tasks):
+    def __init__(self, tasks, *, icon_controls=False):
         super().__init__()
         self.tasks = tasks
         self.result_key = None
@@ -175,7 +232,8 @@ class WorkerPane(QGroupBox):
         self.min_btn = CaptionButton(self, "minimize", self.showMinimized)
         self.max_btn = CaptionButton(self, "maximize", self.toggle_maximized)
         self.close_btn = CaptionButton(self, "close", self.close)
-        self.run_btn = button("", self.start, primary=True)
+        self.run_btn = PickerButton("search", self.start) if icon_controls else button("", self.start)
+        self.run_btn.setProperty("primary", True)
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
         self.state_changed.connect(self.refresh_stop)
@@ -187,7 +245,8 @@ class WorkerPane(QGroupBox):
         self.log.hide()
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.log_btn = LogButton(compact=True)
+        self.log_btn = PickerButton("log") if icon_controls else LogButton(compact=True)
+        self.log_btn.setCheckable(True)
         self.log_btn.toggled.connect(self.log.setVisible)
         self.progress = TaskProgressBar()
         self.remaining = label(muted=True)
@@ -625,25 +684,20 @@ class PickerPane(WorkerPane):
     openResults = Signal(object, int, bool)
 
     def __init__(self, tasks, classifier, viewer):
-        super().__init__(tasks)
+        super().__init__(tasks, icon_controls=True)
         self.viewer = viewer
         self.classifier = classifier
         self.search_session = SimilaritySession()
         self.current = None
         self.history = []
         self.generation = 0
-        self.history_box = ThemedComboBox()
-        self.history_box.setIconSize(QSize(54, 32))
-        self.history_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.history_box.activated.connect(self.restore_search)
-        self.history_strip = QListView()
-        self.history_strip.setModel(self.history_box.model())
+        self.history_strip = QListWidget()
         self.history_strip.setItemDelegate(HistoryThumbnail(self.history_strip))
-        self.history_strip.setFlow(QListView.LeftToRight)
+        self.history_strip.setFlow(QListWidget.LeftToRight)
         self.history_strip.setIconSize(QSize(54, 32))
         self.history_strip.setFixedHeight(58)
         self.history_strip.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.history_strip.setHorizontalScrollMode(QListView.ScrollPerPixel)
+        self.history_strip.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
         self.history_strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.history_strip.clicked.connect(lambda index: self.restore_search(index.row()))
         self.history_strip.activated.connect(lambda index: self.restore_search(index.row()))
@@ -652,21 +706,21 @@ class PickerPane(WorkerPane):
         self.preset_box.activated.connect(self.apply_preset)
         self.mode_box = ThemedComboBox()
         self.mode_box.addItems(MODES)
-        self.mode_help = label("?")
-        self.mode_help.setObjectName("helpIcon")
-        self.mode_help.setFixedSize(18, 18)
-        self.mode_help.setAlignment(Qt.AlignCenter)
-        self.mode_help.setCursor(Qt.WhatsThisCursor)
-        self.mode_help.setToolTipDuration(15000)
+        self.mode_box.setToolTipDuration(15000)
+        for box in (self.preset_box, self.mode_box):
+            box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.mode_box.currentIndexChanged.connect(self.update_mode_help)
-        self.back_btn = button("←", self.back)
-        self.forward_btn = button("→", lambda: self.restore_search(self.history_box.currentIndex()+1))
-        self.chain_btn = button("", self.chain)
+        self.back_btn = PickerButton("back", self.back)
+        self.forward_btn = PickerButton("forward", lambda: self.restore_search(self.history_strip.currentRow()+1))
+        self.chain_count = label(muted=True)
+        self.stack_btn = PickerButton("stack")
+        self.stack_btn.setCheckable(True)
+        self.stack_btn.toggled.connect(self.stack_history)
         self.state_changed.connect(self.refresh_actions)
         self.items = []
         self.query = QLineEdit()
         self.query.returnPressed.connect(self.start)
-        self.browse = button("…", self.pick)
+        self.browse = PickerButton("folder", self.pick)
         self.weight = QSlider(Qt.Horizontal)
         self.weight.setRange(0, 100)
         self.weight.setMinimumWidth(90)
@@ -696,47 +750,72 @@ class PickerPane(WorkerPane):
         self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
         self.grid.menuRequested.connect(self.context)
-        self.view_btn = button("", lambda: self.open(self.grid.currentIndex().row(), False))
-        self.copy_btn = button("", self.copy_selected)
+        self.view_btn = PickerButton("view", lambda: self.open(self.grid.currentIndex().row(), False))
+        self.copy_btn = PickerButton("copy", self.copy_selected)
+        self.settings_btn = PickerButton("settings", self.show_search_settings)
+        self.settings_popup = QFrame(self, Qt.Popup)
+        self.settings_popup.setFrameShape(QFrame.StyledPanel)
+        popup = QVBoxLayout(self.settings_popup)
+        popup.addWidget(row(self.weight_label, self.weight, self.weight_value))
+        popup.addWidget(row(self.limit_label, None, self.limit))
+        self.history_row = row(self.back_btn, self.history_strip, self.forward_btn, self.chain_count, self.stack_btn)
         self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
-        self.layout_box.addWidget(row(self.weight_label, self.weight, self.weight_value,
-                                       self.limit_label, self.limit))
-        self.layout_box.addWidget(row(self.mode_box, self.mode_help, self.chain_btn))
-        self.layout_box.addWidget(row(self.preset_box, self.back_btn, self.history_box, self.forward_btn))
-        self.layout_box.addWidget(self.history_strip)
+        self.layout_box.addWidget(row(self.preset_box, self.mode_box, self.settings_btn))
+        self.layout_box.addWidget(self.history_row)
         self.layout_box.addWidget(self.grid, 1)
-        self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
         self.zoom_controls = ThumbnailZoom(self.grid)
-        self.add_progress(self.stop_btn, self.zoom_controls)
+        self.layout_box.addWidget(self.progress)
+        self.layout_box.addWidget(row(self.status, self.remaining, self.stop_btn, self.view_btn,
+                                      self.copy_btn, self.log_btn, self.zoom_controls))
+        self.layout_box.addWidget(self.log)
+        self.log_btn.toggled.connect(self.describe_log)
         self.refresh_language()
+
+    def describe_log(self):
+        self.log_btn.describe("tutorial.analysis.hide_log" if self.log_btn.isChecked() else "tutorial.analysis.show_log")
+
+    def show_search_settings(self):
+        popup = self.settings_popup
+        popup.adjustSize()
+        anchor = self.settings_btn.mapToGlobal(QPoint(0, 0))
+        screen = self.settings_btn.screen().availableGeometry()
+        x = anchor.x() + self.settings_btn.width() - popup.width()
+        y = anchor.y() + self.settings_btn.height() + 4
+        if y + popup.height() > screen.bottom() + 1:
+            y = anchor.y() - popup.height() - 4
+        popup.move(max(screen.left(), x), max(screen.top(), y))
+        popup.show()
+        self.weight.setFocus()
 
     def refresh_language(self):
         self.setTitle(t("picker.title"))
         self.zoom_controls.refresh_language()
-        self.back_btn.setToolTip(t("common.back"))
-        self.history_box.setPlaceholderText(t("match.history"))
+        self.back_btn.describe("common.back")
+        self.settings_btn.describe("common.settings")
+        self.stack_btn.describe("match.stack")
         self.history_strip.setAccessibleName(t("match.history"))
-        self.forward_btn.setToolTip(t("common.forward"))
+        self.forward_btn.describe("common.forward")
         self.preset_box.setAccessibleName(t("match.preset"))
         self.preset_box.setToolTip(t("match.preset"))
         for i, key in enumerate(PRESETS):
             self.preset_box.setItemText(i, t("preset."+key))
         for i, entry in enumerate(self.history):
-            self.history_box.setItemData(i, self.history_tip(entry), Qt.ToolTipRole)
+            self.history_strip.item(i).setToolTip(self.history_tip(entry))
         for i, key in enumerate(MODES):
             self.mode_box.setItemText(i, t("match."+key))
         self.refresh_mode_flows()
         self.refresh_actions()
-        self.log_btn.refresh_language()
+        self.describe_log()
         self.query.setPlaceholderText(t("picker.query_label"))
-        self.browse.setToolTip(t("common.browse"))
-        self.run_btn.setText(t("picker.run"))
+        self.browse.describe("common.browse")
+        self.run_btn.describe("picker.run")
         self.refresh_stop()
         self.weight_label.setText(t("picker.alpha_label"))
         self.weight.setAccessibleName(t("picker.alpha_label"))
         self.limit_label.setText(t("picker.top_label"))
-        self.view_btn.setText(t("picker.view_all_left"))
-        self.copy_btn.setText(t("picker.copy_selected"))
+        self.limit.setAccessibleName(t("picker.top_label"))
+        self.view_btn.describe("picker.view_all_left")
+        self.copy_btn.describe("picker.copy_selected")
 
     def apply_preset(self, index):
         key = tuple(PRESETS)[index]
@@ -776,9 +855,9 @@ class PickerPane(WorkerPane):
         self.update_mode_help()
 
     def update_mode_help(self):
-        self.mode_help.setToolTip(self.mode_box.currentData(Qt.ToolTipRole))
-        self.mode_help.setAccessibleName(self.mode_box.currentText())
-        self.mode_help.setAccessibleDescription(self.mode_box.currentData(Qt.AccessibleDescriptionRole))
+        self.mode_box.setToolTip(self.mode_box.currentData(Qt.ToolTipRole))
+        self.mode_box.setAccessibleName(self.mode_box.currentText())
+        self.mode_box.setAccessibleDescription(self.mode_box.currentData(Qt.AccessibleDescriptionRole))
 
     def context(self, number, pos):
         path = self.items[number][1]
@@ -801,14 +880,14 @@ class PickerPane(WorkerPane):
             entry = self.history[i]
             if entry.source == path:
                 self.history.pop(i)
-                self.history_box.removeItem(i)
+                self.history_strip.takeItem(i)
                 continue
             entry.items = [item for item in entry.items if item[1] != path]
-            self.history_box.setItemText(i, self.search_summary(entry))
+            self.history_strip.item(i).setText(self.search_summary(entry))
         if self.current and self.current.source == path:
             self.present(None)
             self.status.clear()
-            self.history_box.setCurrentIndex(-1)
+            self.history_strip.setCurrentRow(-1)
         elif self.current:
             self.present(self.current)
             if self.items:
@@ -822,19 +901,23 @@ class PickerPane(WorkerPane):
 
     def refresh_actions(self):
         idle = self.run_btn.isEnabled()
-        self.back_btn.setEnabled(idle and self.history_box.currentIndex() > 0)
-        number = self.history_box.currentIndex()
+        number = self.history_strip.currentRow()
+        self.back_btn.setEnabled(idle and (number > 0 or (number < 0 and bool(self.history))))
         self.forward_btn.setEnabled(idle and 0 <= number < len(self.history)-1)
-        self.history_strip.setVisible(len(self.history) > 1)
+        self.history_row.setVisible(len(self.history) > 1 or (idle and bool(self.history) and not self.current))
         self.history_strip.setEnabled(idle)
-        self.history_strip.setCurrentIndex(self.history_box.model().index(number, 0))
         self.preset_box.setEnabled(idle)
-        self.history_box.setEnabled(idle and bool(self.history))
-        self.chain_btn.setEnabled(idle and bool(self.items))
+        self.settings_btn.setEnabled(idle)
+        self.view_btn.setVisible(idle)
+        self.copy_btn.setVisible(idle)
+        if not idle:
+            self.settings_popup.hide()
+        self.stack_btn.setEnabled(idle)
         for widget in (self.mode_box, self.weight, self.limit, self.query, self.browse):
             widget.setEnabled(idle)
         depth = len(self.current.trail)-1 if self.current else 0
-        self.chain_btn.setText(t("match.chain", n=depth))
+        self.chain_count.setVisible(depth > 0)
+        self.chain_count.setText(t("match.chain", n=depth))
 
     def update_exploration(self):
         self.grid.viewport().update()
@@ -874,21 +957,27 @@ class PickerPane(WorkerPane):
     def reset_searches(self):
         self.generation += 1
         self.history.clear()
-        self.history_box.clear()
+        self.history_strip.clear()
         self.present(None)
 
-    def chain(self):
-        row_index = self.grid.currentIndex().row()
-        if 0 <= row_index < len(self.items):
-            self.search(self.items[row_index][1])
+    def stack_history(self, stacked):
+        strip = self.history_strip
+        strip.setWrapping(stacked)
+        strip.setResizeMode(QListWidget.Adjust)
+        strip.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if stacked else Qt.ScrollBarAsNeeded)
+        strip.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if stacked else Qt.ScrollBarAlwaysOff)
+        strip.setFixedHeight(2 * 38 + 2 * strip.frameWidth() if stacked else 58)
+        strip.doItemsLayout()
+        strip.scrollTo(strip.currentIndex())
 
     def back(self):
-        self.restore_search(self.history_box.currentIndex()-1)
+        number = self.history_strip.currentRow()
+        self.restore_search((number if number >= 0 else len(self.history)) - 1)
 
     def restore_search(self, number):
         if not 0 <= number < len(self.history):
             return
-        self.history_box.setCurrentIndex(number)
+        self.history_strip.setCurrentRow(number)
         entry = self.history[number]
         self.query.setText(str(entry.source))
         self.weight.setValue(entry.weight)
@@ -926,7 +1015,7 @@ class PickerPane(WorkerPane):
             pixmap = QPixmap.fromImage(image)
             for i, item in enumerate(self.history):
                 if item.source == entry.source:
-                    self.history_box.setItemIcon(i, QIcon(pixmap))
+                    self.history_strip.item(i).setIcon(QIcon(pixmap))
             if self.current is entry:
                 self.matches.reference = pixmap
                 if self.matches.number >= 0:
@@ -970,7 +1059,7 @@ class PickerPane(WorkerPane):
         source = Path(query).absolute()
         generation = self.generation
         self.present(None)
-        self.history_box.setCurrentIndex(-1)
+        self.history_strip.setCurrentRow(-1)
 
         query_prefix = t("picker.query_label") + " "
 
@@ -1013,10 +1102,10 @@ class PickerPane(WorkerPane):
             self.history.append(entry)
             if len(self.history) > 30:
                 self.history.pop(0)
-                self.history_box.removeItem(0)
-            self.history_box.addItem(self.search_summary(entry))
-            self.history_box.setCurrentIndex(len(self.history)-1)
-            self.history_box.setItemData(len(self.history)-1, self.history_tip(entry), Qt.ToolTipRole)
+                self.history_strip.takeItem(0)
+            self.history_strip.addItem(self.search_summary(entry))
+            self.history_strip.setCurrentRow(len(self.history)-1)
+            self.history_strip.currentItem().setToolTip(self.history_tip(entry))
             self.present(entry)
 
         self.run(work, done, t("picker.searching_status"))

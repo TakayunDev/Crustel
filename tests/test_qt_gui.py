@@ -343,7 +343,7 @@ class QtGuiTests(TestCase):
         entry = Search(self.files[0], 65, 20, "precise",
                        [("[95%]", self.files[1]), ("[91%]", self.files[2])], ())
         picker.history.append(entry)
-        picker.history_box.addItem("test")
+        picker.history_strip.addItem("test")
         picker.present(entry)
         with (patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes),
               patch("crustel.ui.ui_panes.QFile") as file):
@@ -544,7 +544,7 @@ class QtGuiTests(TestCase):
         view.go("grid", paths)
         entry = Search(self.files[0], 65, 600, "precise", [("[90%]", p) for p in paths], ())
         picker.history.append(entry)
-        picker.history_box.addItem("test")
+        picker.history_strip.addItem("test")
         picker.present(entry)
         for grid in (view.grid, picker.grid):
             self.wait_for_grid_layout(grid)
@@ -1224,10 +1224,14 @@ class QtGuiTests(TestCase):
         self.assertEqual(guide.index, 1)
         guide.close()
 
-    def test_log_divider_spans_panel_and_toggles_at_both_edges(self):
+    def test_log_controls_toggle_at_both_edges(self):
         for pane in (self.win.classifier, self.win.picker):
             toggle = pane.log_btn
-            self.assertEqual(toggle.width(), pane.progress.width())
+            if pane is self.win.classifier:
+                self.assertEqual(toggle.width(), pane.progress.width())
+            else:
+                self.assertEqual(toggle.width(), 30)
+                self.assertTrue(toggle.accessibleName())
             point = toggle.rect().center()
             point.setX(4)
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
@@ -1597,14 +1601,14 @@ class QtGuiTests(TestCase):
         picker = self.win.picker
         for index, mode in enumerate(MODES):
             picker.mode_box.setCurrentIndex(index)
-            tip = picker.mode_help.toolTip()
+            tip = picker.mode_box.toolTip()
             self.assertEqual(tip, picker.mode_box.itemData(index, Qt.ToolTipRole))
             self.assertIn(t("match.flow." + mode), tip)
             self.assertIn("↓", tip)
         picker.mode_box.setCurrentIndex(MODES.index("random"))
         picker.limit.setValue(100)
-        self.assertIn(t("match.flow.pool", n=300), picker.mode_help.toolTip())
-        self.assertIn(t("match.flow.results", n=100), picker.mode_help.toolTip())
+        self.assertIn(t("match.flow.pool", n=300), picker.mode_box.toolTip())
+        self.assertIn(t("match.flow.results", n=100), picker.mode_box.toolTip())
 
     def test_one_click_search_preset_and_history_strip(self):
         picker = self.win.picker
@@ -1650,7 +1654,7 @@ class QtGuiTests(TestCase):
         with patch("crustel.ui.analysis_panes.run_similar_search_process", side_effect=[(one, 0, ""), (two, 0, "")]) as run:
             picker.search(self.files[0])
             self.wait_for(lambda: picker.matches.reference is not None)
-            self.assertIn("99.20%", picker.history_box.currentText())
+            self.assertIn("99.20%", picker.history_strip.currentItem().text())
             viewport = picker.grid.viewport()
             rect = picker.grid.visualRect(picker.grid.images.index(0))
             pos = rect.center()
@@ -1673,8 +1677,10 @@ class QtGuiTests(TestCase):
             self.assertEqual(len(self.viewer.collection.state["hunt"]["pairs"]), 1)
             self.viewer.show_shelf("favorites")
             self.assertEqual(self.viewer.cards[0].paths, self.files[1:2])
-            picker.chain_btn.click()
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=picker.grid.search_rect(rect).center())
             self.wait_for(lambda: len(picker.history) == 2)
+            self.assertEqual(picker.chain_count.text(), t("match.chain", n=1))
+            self.assertTrue(picker.chain_count.isVisible())
             self.assertEqual(picker.current.trail, tuple(self.files[:2]))
             picker.back_btn.click()
             self.assertEqual(picker.items, one)
@@ -1825,11 +1831,6 @@ class QtGuiTests(TestCase):
                 available = grid.viewport().width()
                 columns = available // grid.gridSize().width()
                 last = grid.visualRect(grid.images.index(columns - 1))
-                heart = picker.matches.heart(last)
-                lens = grid.search_rect(last)
-                self.assertEqual(heart.center().x(), lens.center().x())
-                self.assertGreater(lens.top(), heart.bottom())
-                self.assertTrue(last.contains(lens))
                 self.assertEqual(last.top(), grid.visualRect(grid.images.index(0)).top())
                 self.assertLessEqual(available - last.right() - 1, columns)
 
@@ -1867,6 +1868,11 @@ class QtGuiTests(TestCase):
                               (count == 23 or (level == 1 and count == 6)))
                 columns = grid.viewport().width() // grid.gridSize().width()
                 last = grid.visualRect(grid.images.index(columns - 1))
+                heart = picker.matches.heart(last)
+                lens = grid.search_rect(last)
+                self.assertEqual(heart.center().x(), lens.center().x())
+                self.assertGreater(lens.top(), heart.bottom())
+                self.assertTrue(last.contains(lens))
                 self.assertEqual(last.top(), grid.visualRect(grid.images.index(0)).top())
                 gap = grid.viewport().width() - last.right() - 1
                 self.assertLessEqual(gap, columns)
@@ -1901,6 +1907,53 @@ class QtGuiTests(TestCase):
         view.toggle_cover(self.files[2])
         view.show_folders()
         self.assertEqual(view.cards[0].paths[0], self.files[0])
+
+    def test_picker_stack_history_keeps_selection(self):
+        picker = self.win.picker
+        strip = picker.history_strip
+        with patch("crustel.ui.analysis_panes.run_similar_search_process",
+                   return_value=([("[90%]", self.files[2])], 0, "")) as run:
+            for i in range(12):
+                picker.search(self.files[i % 2])
+                self.wait_for(picker.run_btn.isEnabled)
+            original = picker.current
+            picker.stack_btn.click()
+            self.wait_for(lambda: strip.visualItemRect(strip.item(11)).top() >
+                          strip.visualItemRect(strip.item(0)).top())
+            self.assertTrue(strip.isWrapping())
+            self.assertEqual(strip.currentRow(), 11)
+            picker.stack_btn.click()
+            self.assertFalse(strip.isWrapping())
+            self.assertIs(picker.current, original)
+            self.assertEqual(run.call_count, 12)
+
+    def test_picker_floating_settings_and_return_after_cancel(self):
+        picker = self.win.picker
+        self.assertTrue(picker.history_row.isHidden())
+        self.assertFalse(picker.weight.isVisible())
+        before = picker.grid.geometry()
+        picker.settings_btn.click()
+        self.assertEqual(picker.settings_popup.windowType(), Qt.Popup)
+        self.assertTrue(picker.weight.isVisible())
+        self.assertEqual(picker.grid.geometry(), before)
+        picker.weight.setValue(32)
+        picker.limit.setValue(8)
+        picker.settings_popup.hide()
+        items = [("[95%]", self.files[1])]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process",
+                   side_effect=[(items, 0, ""), None]) as run:
+            picker.query.setText(str(self.files[0]))
+            picker.run_btn.click()
+            self.wait_for(lambda: picker.items)
+            self.assertEqual(run.call_args.args[2:4], ("0.32", "8"))
+            picker.settings_btn.click()
+            picker.search(self.files[1])
+            self.assertFalse(picker.settings_popup.isVisible())
+            self.wait_for(picker.run_btn.isEnabled)
+            self.assertTrue(picker.history_row.isVisible())
+            picker.back_btn.click()
+            self.assertEqual(picker.items, items)
+            self.assertEqual(run.call_count, 2)
 
     def test_picker_cancel_and_restart(self):
         picker = self.win.picker

@@ -37,6 +37,10 @@ If you just want to browse, you can skip classification for now.
 
 Open **Balanced** to choose a preset. Color emphasizes color distribution, Composition emphasizes brightness patterns and edges, Outfit emphasizes clothing tags, and Mood emphasizes lighting, weather and scenery tags. Choosing a preset adjusts the tag weight and reruns the current search. You can combine presets with the existing filters.
 
+Use the stack icon at the right of the history strip to switch between one and two rows. Searching from a result shows the chain length beside the thumbnails.
+
+Use the gear to adjust the tag weight and result count, then click the magnifying glass beside the search field to run the search again. Hover over the exploration mode to see its filters. The buttons below the results open the viewer, copy selected files to the output folder, and toggle the log.
+
 The first search may take a while as Crustel checks the colors and shapes in your images.
 
 ## Narrow your search and view details
