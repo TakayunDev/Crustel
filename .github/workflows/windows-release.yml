@@ -14,8 +14,6 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 90
-    env:
-      CRUSTEL_RUNTIME_DIR: dist
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,18 +21,11 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.14.0"
-      - name: Build locked GPU and CPU libraries
+      - name: Install locked build dependencies
         run: |
-          $env:UV_PROJECT_ENVIRONMENT = '.venv-gpu'
-          uv sync --locked --no-group cpu --extra gpu
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\.venv-gpu\Scripts\python.exe scripts/build_runtime.py dist
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:UV_PROJECT_ENVIRONMENT = '.venv'
           uv sync --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content $env:GITHUB_PATH "$PWD\.venv\Scripts"
-          .\.venv\Scripts\python.exe scripts/build_runtime.py dist
       - name: Generate app_version.json from release tag
         run: python scripts/make_version.py
       - name: Test
@@ -75,7 +66,6 @@ jobs:
           path: |
             dist/Crustel-*.zip*
             dist/CrustelSetup-*.exe*
-            dist/runtime-*.zip*
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -97,8 +87,8 @@ jobs:
         run: |
           zip="Crustel-${GITHUB_REF_NAME}-windows-x64.zip"
           exe="CrustelSetup-${GITHUB_REF_NAME#v}.exe"
-          sha256sum --check "$zip.sha256" "$exe.sha256" runtime-*.zip.sha256
-          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$exe" "$exe.sha256" runtime-*.zip runtime-*.zip.sha256 \
+          sha256sum --check "$zip.sha256" "$exe.sha256"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$exe" "$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Crustel $GITHUB_REF_NAME" \
             --notes "Windows x64 共通版は **$exe** または **$zip** をお使いください。初回起動時に CPU または NVIDIA GPU 用のライブラリを自動取得します。初回の画像解析時にモデルをダウンロードします。

@@ -24,23 +24,24 @@ class RuntimeTests(TestCase):
                 archive.writestr(name, b"test")
         self.content = data.getvalue()
         digest = hashlib.sha256(self.content).hexdigest()
-        part = dict(name="runtime-cpu-0.zip", size=len(self.content), sha256=digest)
+        part = dict(url="https://download.pytorch.org/torch.whl", size=len(self.content), sha256=digest)
         path = root / "manifest.json"
-        path.write_text(json.dumps(dict(cpu=[part], url="https://example.org/")))
+        path.write_text(json.dumps(dict(cpu=[part])))
         self.manager = Runtimes(path, root)
         self.partial = root / (digest + ".part")
 
     @patch("crustel.core.runtime.urlopen")
     def test_resume_reuse_and_remove(self, urlopen):
+        self.manager.data["cpu"][0]["size"] = None
         self.partial.write_bytes(self.content[:10])
         response = io.BytesIO(self.content[10:])
         response.status = 206
-        response.headers = {"Content-Range": "bytes 10-"}
+        response.headers = {"Content-Range": f"bytes 10-{len(self.content)-1}/{len(self.content)}"}
         urlopen.return_value = response
         self.manager.install("cpu", lambda _: None)
         self.assertEqual(urlopen.call_args.args[0].get_header("Range"), "bytes=10-")
         self.manager.select("cpu")
-        self.manager.data["url"] = "https://example.org/v2/"
+        self.manager.data["cpu"][0]["url"] = "https://example.org/v2/"
         self.assertTrue(self.manager.ready(self.manager.selected()))
         self.manager.remove("cpu")
         self.assertFalse(self.manager.ready("cpu"))
@@ -60,6 +61,7 @@ class RuntimeTests(TestCase):
         self.partial.write_bytes(b"old")
         response = io.BytesIO(self.content)
         response.status = 200
+        response.headers = {}
         urlopen.return_value = response
 
         def cancel(_):
@@ -72,6 +74,47 @@ class RuntimeTests(TestCase):
         self.manager.install("cpu", lambda _: None)
         self.assertTrue(self.manager.ready("cpu"))
         urlopen.assert_called_once()
+
+    def test_locked_windows_manifest(self):
+        from scripts.runtime_manifest import build_manifest
+        data = build_manifest(Path(__file__).resolve().parents[1] / "uv.lock")
+        self.assertEqual(len(data["cpu"]), 2)
+        for variant, backend in (("cpu", "cpu"), ("gpu", "cu132")):
+            urls = [p["url"] for p in data[variant]]
+            self.assertEqual(sum(f"/whl/{backend}/" in url for url in urls), 2)
+            self.assertTrue(all(url.endswith(".whl") and "cp315t" not in url for url in urls))
+            self.assertTrue(all(len(p["sha256"]) == 64 for p in data[variant]))
+        self.assertTrue(any("nvidia_cublas-" in p["url"] for p in data["gpu"]))
+
+    @patch("crustel.core.runtime.urlopen")
+    def test_missing_size_and_unsatisfiable_range(self, urlopen):
+        from urllib.error import HTTPError
+        part = self.manager.data["cpu"][0]
+        part["size"] = None
+        self.partial.write_bytes(b"corrupt")
+        response = io.BytesIO(self.content)
+        response.status = 200
+        response.headers = {"Content-Length": str(len(self.content))}
+        urlopen.side_effect = [HTTPError(part["url"], 416, "Range", {}, None), response]
+        self.manager.install("cpu", lambda _: None)
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertIsNone(urlopen.call_args.args[0].get_header("Range"))
+        self.assertTrue(self.manager.ready("cpu"))
+
+    def test_multiple_wheels_and_data_layout(self):
+        data = io.BytesIO()
+        with ZipFile(data, "w") as archive:
+            archive.writestr("example.data/platlib/example/module.pyd", b"binary")
+            archive.writestr("example.data/scripts/script", b"unused")
+        digest = hashlib.sha256(data.getvalue()).hexdigest()
+        self.manager.data["cpu"].append(dict(url="https://files.pythonhosted.org/a.whl",
+                                             size=None, sha256=digest))
+        self.partial.write_bytes(self.content)
+        (self.partial.parent / (digest + ".part")).write_bytes(data.getvalue())
+        self.manager.install("cpu", lambda _: None)
+        target = self.manager.folder("cpu")
+        self.assertEqual((target / "example/module.pyd").read_bytes(), b"binary")
+        self.assertFalse((target / "example.data").exists())
 
     def test_setup_selects_installed_runtime(self):
         import os

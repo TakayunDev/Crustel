@@ -11,6 +11,7 @@ import shutil
 import site
 import sys
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
@@ -31,32 +32,68 @@ def recommended():
     return "cpu"
 
 
-def fetch(url, path, part, progress):
-    offset = path.stat().st_size if path.exists() else 0
-    if offset > part["size"]:
-        path.unlink()
-        offset = 0
-    if offset < part["size"]:
-        request = Request(url, headers={"Range": f"bytes={offset}-"} if offset else {})
-        with urlopen(request, timeout=30) as response:
-            if response.status != 206:
-                offset = 0
-            elif not response.headers.get("Content-Range", "").startswith(f"bytes {offset}-"):
-                raise ValueError("Invalid download range")
-            with path.open("ab" if offset else "wb") as stream:
-                while data := response.read(512 * 1024):
-                    offset += len(data)
-                    if offset > part["size"]:
-                        raise ValueError("Invalid download size")
-                    stream.write(data)
-                    progress(offset)
-    if offset != part["size"]:
-        raise OSError("Incomplete download")
+def verified(path, part):
     with path.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    if digest != part["sha256"]:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == part["sha256"]
+
+
+def fetch(path, part, progress):
+    expected = part.get("size")
+    offset = path.stat().st_size if path.exists() else 0
+    # PyTorch's index may omit sizes. A previously completed wheel is reusable.
+    if offset and (expected is None or offset >= expected):
+        if verified(path, part):
+            return
+        if expected is not None:
+            path.unlink()
+            raise ValueError("SHA-256 mismatch")
+    request = Request(part["url"], headers={"Range": f"bytes={offset}-"} if offset else {})
+    try:
+        response = urlopen(request, timeout=30)
+    except HTTPError as exc:
+        if not offset or exc.code != 416:
+            raise
+        # A corrupt complete file with no advertised size cannot be resumed.
+        exc.close()
+        path.unlink()
+        return fetch(path, part, progress)
+    with response:
+        if response.status == 206:
+            match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
+            if (not match or int(match[1]) != offset or int(match[2]) >= int(match[3])
+                    or (expected and int(match[3]) != expected)):
+                raise ValueError("Invalid download range")
+            expected = expected or int(match[3])
+        else:
+            offset = 0
+            if not expected and response.headers.get("Content-Length"):
+                expected = int(response.headers["Content-Length"])
+        with path.open("ab" if offset else "wb") as stream:
+            while data := response.read(512 * 1024):
+                offset += len(data)
+                if expected and offset > expected:
+                    raise ValueError("Invalid download size")
+                stream.write(data)
+                progress(offset / expected if expected else 0)
+    if expected and offset != expected:
+        raise OSError("Incomplete download")
+    if not verified(path, part):
         path.unlink()
         raise ValueError("SHA-256 mismatch")
+
+
+def extract_wheel(path, stage, checkpoint):
+    with ZipFile(path) as archive:
+        for member in archive.infolist():
+            checkpoint()
+            # Wheel installers relocate .data/{purelib,platlib} into site-packages.
+            root, _, rest = member.filename.partition("/")
+            if root.endswith(".data"):
+                kind, _, relative = rest.partition("/")
+                if kind not in {"purelib", "platlib"} or not relative:
+                    continue
+                member.filename = relative
+            archive.extract(member, stage)
 
 
 class Runtimes:
@@ -106,23 +143,17 @@ class Runtimes:
         target = self.folder(variant)
         parts = self.data[variant]
         self.root.mkdir(parents=True, exist_ok=True)
-        done = 0
         downloads = []
-        for part in parts:
+        for index, part in enumerate(parts):
             path = self.root / (part["sha256"] + ".part")
-            fetch(self.data["url"] + part["name"], path, part, lambda n: progress(done + n))
+            fetch(path, part, lambda fraction: progress((index + fraction) / len(parts)))
             downloads.append(path)
-            done += part["size"]
-        progress(done)
+            progress((index + 1) / len(parts))
         with tempfile.TemporaryDirectory(dir=self.root) as temp:
             stage = Path(temp) / "new"
             stage.mkdir()
             for path in downloads:
-                # Only extract archives authenticated by the bundled manifest.
-                with ZipFile(path) as archive:
-                    for member in archive.infolist():
-                        archive.extract(member, stage)
-                        progress(done)
+                extract_wheel(path, stage, lambda: progress(1))
             (stage / ".complete").touch()
             old = Path(temp) / "old"
             if target.exists():

@@ -56,15 +56,9 @@ def package(dist: Path, version: str):
     manager = Runtimes(manifest, root / "runtimes")
     manager.root.mkdir()
     try:
-        for variant in ("cpu", "gpu"):
-            for part in manager.data[variant]:
-                source = dist / part["name"]
-                if source.stat().st_size >= 2**31:
-                    raise ValueError("Runtime asset too large")
-                shutil.copyfile(source, manager.root / (part["sha256"] + ".part"))
-                source.with_suffix(".zip.sha256").write_text(
-                    f"{part['sha256']}  {source.name}\n", encoding="ascii", newline="\n"
-                )
+        # Exercise the direct download without fetching GPU libraries on CPU runners.
+        variants = ("cpu", "gpu") if os.environ.get("CRUSTEL_TEST_GPU") == "1" else ("cpu",)
+        for variant in variants:
             manager.install(variant, lambda _: None)
             manager.select(variant)
             for module in ("cluster_2tier", "find_similar_images"):

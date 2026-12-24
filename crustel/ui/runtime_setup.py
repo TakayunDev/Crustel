@@ -24,23 +24,22 @@ class Installer(QThread):
     def run(self):
         last = -1
 
-        def report(size):
+        def report(fraction):
             nonlocal last
             if self.isInterruptionRequested():
                 raise InterruptedError()
-            percent = size * 100 // total
+            percent = int(fraction * 100)
             if percent != last:
                 last = percent
                 self.progress.emit(percent)
 
         try:
-            total = sum(p["size"] for p in self.manager.data[self.variant])
             if self.repair or not self.manager.ready(self.variant):
                 self.manager.install(self.variant, report)
-            report(total)
+            report(1)
             subprocess.run([sys.executable, "--check-runtime", self.variant],
                            check=True, timeout=120, capture_output=True)
-            report(total)
+            report(1)
             self.manager.select(self.variant)
         except Exception as exc:
             self.error = exc
@@ -68,8 +67,7 @@ def configure(parent=None):
     def refresh(current):
         choices.clear()
         for variant in variants:
-            size = sum(p["size"] for p in manager.data[variant]) / 1e6
-            state = "✓" if manager.ready(variant) else f"{size:.0f} MB"
+            state = "✓" if manager.ready(variant) else "↓"
             hint = t("runtime.recommended") if variant == preferred else ""
             choices.addItem(f"{variant.upper()}  ·  {state}  {hint}", variant)
         choices.setCurrentIndex(variants.index(current))

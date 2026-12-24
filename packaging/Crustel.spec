@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
-import os
 from importlib.metadata import version
 import platform
 import shutil
@@ -94,11 +93,9 @@ def shared(entry):
             and not any(part in {"torch", "torchvision", "torchvision.libs"}
                         for part in Path(entry[1] or "").parts))
 
-runtime_dir = Path(os.environ.get("CRUSTEL_RUNTIME_DIR", DISTPATH))
-manifest = {v: json.loads((runtime_dir / f"{v}.json").read_text("utf-8")) for v in ("cpu", "gpu")}
-release = json.loads((project_dir / "build/app_version.json").read_text("utf-8"))["version"]
-repo = os.environ.get("GITHUB_REPOSITORY", "TakayunDev/Crustel")
-manifest["url"] = f"https://github.com/{repo}/releases/download/{release}/"
+from scripts.runtime_manifest import build_manifest
+
+manifest = build_manifest(project_dir / "uv.lock")
 (project_dir / "build/runtimes.json").write_text(json.dumps(manifest), encoding="utf-8")
 a.pure = list(filter(shared, a.pure))
 a.binaries = list(filter(shared, a.binaries))

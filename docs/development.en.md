@@ -57,7 +57,9 @@ You can also sync with `make setup`. Run tests with `uv run --locked python -m u
 The GPU version uses a separate environment in `.venv-gpu`.
 
 ```powershell
-make setup-gpu
+$env:UV_PROJECT_ENVIRONMENT = ".venv-gpu"
+uv sync --locked --no-group cpu --extra gpu
+Remove-Item Env:UV_PROJECT_ENVIRONMENT
 .\.venv-gpu\Scripts\python.exe crustel_launcher_gui.py
 ```
 
@@ -122,10 +124,10 @@ Crustel first separates characters from scenery and other images. It then checks
 
 | Command | Result |
 | --- | --- |
-| `make build` | Build the shared app and CPU and GPU libraries in `dist/` |
+| `make build` | Build the shared app in `dist/` |
 | `make installer` | Build the shared app and create one installer in `Output/` |
 
-Publish all matching `runtime-*.zip` files with the app on the same GitHub release. Run `python scripts/package_windows.py` to test both runtimes locally.
+The build reads Windows wheel URLs and SHA-256 hashes from `uv.lock`. First launch downloads the selected libraries from PyTorch and PyPI. Run `python scripts/package_windows.py` to test CPU downloads. Set `CRUSTEL_TEST_GPU=1` to also test GPU downloads.
 
 Install Inno Setup 7 to create installers. For a custom compiler path, use `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"`.
 

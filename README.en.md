@@ -15,7 +15,7 @@ Crustel uses one installer for CPU and GPU on 64-bit Windows.
 
 1. Run `CrustelSetup-…exe` from **Assets**. For portable use, extract `-windows-x64.zip` and open `Crustel.exe`.
 2. Choose CPU or NVIDIA GPU on first launch. GPU requires an NVIDIA driver supporting CUDA 13.2.
-3. Stay online while Crustel downloads the libraries. Choose the same option to resume an interrupted download. You can ignore the individual `runtime-*.zip` assets.
+3. Stay online while Crustel downloads the libraries. Choose the same option to resume an interrupted download. Crustel downloads directly from PyTorch and PyPI and verifies SHA-256 hashes.
 
 Use **File → Analysis libraries** to switch, repair, or remove an unused runtime. Changes apply to the next analysis.
 

@@ -18,17 +18,7 @@ SPEC_FILE := packaging/$(APP_NAME).spec
 
 all: build
 
-.PHONY: setup-gpu build-online
-setup-gpu: export UV_PROJECT_ENVIRONMENT := .venv-gpu
-setup-gpu:
-	uv sync --locked --no-group cpu --extra gpu
-	".venv-gpu/Scripts/python.exe" -c "import torch, torchvision; assert torch.version.cuda; print(torch.__version__, torch.cuda.is_available())"
-
-build-online: build
-
-build: check-deps setup-gpu
-	".venv-gpu/Scripts/python.exe" scripts/build_runtime.py dist
-	"$(PYTHON)" scripts/build_runtime.py dist
+build: check-deps
 	"$(PYTHON)" -m PyInstaller --noconfirm --clean "$(SPEC_FILE)"
 
 setup:
