@@ -59,6 +59,63 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_calendar_range_and_today(self):
+        from PySide6.QtCore import QDate
+
+        view = self.viewer
+        self.wait_for(view.date_btn.isEnabled)
+        today = QDate.currentDate()
+        first, last = today.addDays(-50), today.addDays(-1)
+        for day, path in zip((first, last, today), self.files):
+            view.collection.info[path] = (day.toPython(), "", "")
+        view.date_btn.click()
+        view.range_btn.click()
+        view.calendar.clicked.emit(last)
+        self.assertTrue(view.date_popup.isVisible())
+        view.calendar.clicked.emit(first)
+        self.assertFalse(view.date_popup.isVisible())
+        self.assertEqual(view.image_files, self.files[:2])
+        self.assertIn(first.toPython().isoformat(), view.crumb.text())
+        view.date_btn.click()
+        view.calendar.clicked.emit(first)
+        view.today_btn.click()
+        self.assertEqual(view.image_files, self.files[2:])
+        self.assertFalse(view.date_popup.isVisible())
+        view.collection.info[self.files[2]] = (last.toPython(), "", "")
+        view.date_btn.click()
+        view.today_btn.click()
+        self.assertTrue(view.date_popup.isVisible())
+        self.assertEqual(view.date_status.text(), t("viewer.no_images"))
+        view.all_dates.click()
+        self.assertEqual(view.image_files, self.files)
+
+    def test_floating_calendar_filters_one_day(self):
+        from datetime import date
+        from PySide6.QtCore import QDate
+
+        view = self.viewer
+        self.wait_for(view.date_btn.isEnabled)
+        for day, path in zip((1, 3, 3), self.files):
+            view.collection.info[path] = (date(2025, 1, day), "", "")
+        before = view.grid.geometry()
+        view.date_btn.click()
+        self.assertTrue(view.date_popup.isVisible())
+        self.assertEqual(view.date_popup.windowType(), Qt.Popup)
+        self.assertEqual(view.grid.geometry(), before)
+        self.assertEqual(view.calendar.days, {date(2025, 1, 1), date(2025, 1, 3)})
+        view.calendar.clicked.emit(QDate(2025, 1, 2))
+        self.assertTrue(view.date_popup.isVisible())
+        view.calendar.clicked.emit(QDate(2025, 1, 3))
+        self.assertFalse(view.date_popup.isVisible())
+        self.assertEqual(view.image_files, self.files[1:])
+        view.open_at(1)
+        view.navigate_back()
+        self.assertEqual(view.crumb.text(), "2025-01-03")
+        view.date_btn.click()
+        view.all_dates.click()
+        self.assertEqual(view.image_files, self.files)
+        self.assertFalse(view.date_popup.isVisible())
+
     def test_collection_relative_paths_and_legacy_save(self):
         import json
         from crustel.collection.memory_collection import Collection

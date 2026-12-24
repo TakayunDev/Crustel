@@ -2,15 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """PySide6 viewer and image details."""
+from dataclasses import dataclass
+from datetime import date
 from functools import partial
 from html import escape
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QEvent, QFile, QSize, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QMessageBox, QSizePolicy,
+    QApplication, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
+    QLineEdit, QMenu, QMessageBox, QSizePolicy,
     QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -20,7 +23,7 @@ from crustel.collection.memory_collection import Card, Collection, scan_library
 from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
 from crustel.collection.discoveries import combo, discover, level
 from crustel.core.app_logic import scan_images_and_groups
-from crustel.core.i18n_manager import folder_title, t
+from crustel.core.i18n_manager import folder_title, get_language, t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
@@ -43,6 +46,41 @@ def thumbnail_caption(path, badge=""):
 
 SHELVES = ("memories", "worlds", "awards", "favorites")
 CARD_MODES = ("folders", *SHELVES)
+
+
+@dataclass(frozen=True)
+class DateRange:
+    start: date
+    end: date
+
+    def __str__(self):
+        return str(self.start) if self.start == self.end else f"{self.start} – {self.end}"
+
+
+class PhotoCalendar(QCalendarWidget):
+    """Mark days that have photos without formatting every date in the library."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.days = set()
+        self.period = None
+        self.anchor = None
+        self.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
+        self.setDateEditEnabled(False)
+
+    def paintCell(self, painter, rect, day):
+        super().paintCell(painter, rect, day)
+        value = day.toPython()
+        if self.period and self.period.start <= value <= self.period.end:
+            color = self.palette().highlight().color()
+            color.setAlpha(65)
+            painter.fillRect(rect, color)
+        if value in self.days:
+            painter.save()
+            painter.setPen(Qt.NoPen)
+            palette = self.palette()
+            painter.setBrush(palette.highlightedText() if day == self.selectedDate() else palette.highlight())
+            painter.drawEllipse(QPoint(rect.center().x(), rect.bottom() - 3), 2, 2)
+            painter.restore()
 
 
 class ShelfButton(QPushButton):
@@ -146,6 +184,26 @@ class ViewerPane(QGroupBox):
         self.tag_candidates.activated[str].connect(self.search_tag)
         self.tag_input.returnPressed.connect(self.search_tag)
         self.tag_button = button("", lambda: self.search_tag())
+        self.date_btn = ShelfButton("memories", self.choose_dates)
+        self.date_btn.setCheckable(False)
+        for x in (7, 12, 17):
+            self.date_btn.symbol.addEllipse(x - 0.5, 14, 1, 1)
+        self.date_popup = QFrame(self, Qt.Popup)
+        self.date_popup.setFrameShape(QFrame.StyledPanel)
+        self.calendar = PhotoCalendar(self.date_popup)
+        self.calendar.clicked.connect(self.show_day)
+        self.calendar.activated.connect(self.show_day)
+        self.range_btn = button("", self.reset_range)
+        self.range_btn.setCheckable(True)
+        self.today_btn = button("", self.show_today)
+        self.date_status = label()
+        self.all_dates = button("", self.show_all_dates)
+        calendar_layout = QVBoxLayout(self.date_popup)
+        calendar_layout.setContentsMargins(5, 5, 5, 5)
+        calendar_layout.addWidget(self.calendar)
+        calendar_layout.addWidget(self.date_status)
+        calendar_layout.addWidget(row(self.range_btn, self.today_btn, self.all_dates))
+        self.date_btn.setEnabled(False)
         self.tag_feedback = label(muted=True)
         self.tag_input.textChanged.connect(self.tag_feedback.clear)
         self.crumb = label(heading=True)
@@ -274,7 +332,7 @@ class ViewerPane(QGroupBox):
         self.find_btn = button("", self.find)
         layout = QVBoxLayout(self)
         layout.addWidget(row(self.back_btn, self.next_btn, self.combo, self.toggle))
-        layout.addWidget(row(self.tag_input, self.tag_button, self.tag_feedback))
+        layout.addWidget(row(self.tag_input, self.tag_button, self.date_btn, self.tag_feedback))
         body = QHBoxLayout()
         sidebar = QVBoxLayout()
         sidebar.setSpacing(5)
@@ -336,6 +394,12 @@ class ViewerPane(QGroupBox):
         self.world_input.setPlaceholderText(t("viewer.world_search"))
         self.world_input.setAccessibleName(t("viewer.world_search"))
         self.tag_button.setText(t("viewer.tag_search"))
+        self.date_btn.setAccessibleName(t("viewer.dates"))
+        self.all_dates.setText(t("common.all"))
+        self.range_btn.setText(t("viewer.date_range"))
+        self.today_btn.setText(t("viewer.today"))
+        self.calendar.setLocale(QLocale(get_language().replace("-", "_")))
+        self.date_btn.setToolTip(t("viewer.date_hint"))
         self.tag_feedback.clear()
         self.category_title.setText(t("viewer.category"))
         self.tag_label.setText(t("viewer.tags"))
@@ -352,6 +416,8 @@ class ViewerPane(QGroupBox):
             self.combo.addItem(f"{folder_title(name)} ({len(files):,})", name)
 
     def reload(self, root, cache):
+        self.date_popup.hide()
+        self.date_btn.setEnabled(False)
         self.scan_id += 1
         scan_id = self.scan_id
         roots = root if isinstance(root, tuple) else (Path(root),)
@@ -391,6 +457,7 @@ class ViewerPane(QGroupBox):
                     info = {p: info[p] for p in self.all_image_files if p in info}
                 if not self.collection.populate(info, self.groups):
                     self.notice.announce(t("memory.failed"))
+                self.date_btn.setEnabled(bool(info))
                 self.refresh_collection()
 
             def failed(error):
@@ -494,6 +561,79 @@ class ViewerPane(QGroupBox):
         name = self.combo.itemData(index)
         self.go("grid", self.groups.get(name, self.all_image_files), folder=name)
 
+    def choose_dates(self):
+        days = {record[0] for record in self.collection.info.values()}
+        if not days:
+            return
+        self.calendar.days = days
+        period = self.folder if isinstance(self.folder, DateRange) else None
+        self.range_btn.setChecked(bool(period and period.start != period.end))
+        self.reset_range()
+        day = period.start if period else max(days)
+        if self.mode not in CARD_MODES and self.current_idx >= 0:
+            current = self.collection.info.get(self.image_files[self.current_idx])
+            if current:
+                day = current[0]
+        self.calendar.setSelectedDate(QDate(day))
+        self.calendar.showSelectedDate()
+        self.date_popup.adjustSize()
+        anchor = self.date_btn.mapToGlobal(QPoint(0, 0))
+        screen = self.date_btn.screen().availableGeometry()
+        width, height = self.date_popup.width(), self.date_popup.height()
+        x = min(anchor.x(), screen.right() - width + 1)
+        y = anchor.y() + self.date_btn.height()
+        if y + height > screen.bottom() + 1:
+            y = anchor.y() - height
+        self.date_popup.move(max(screen.left(), x), max(screen.top(), y))
+        self.date_popup.show()
+        self.calendar.setFocus()
+
+    def reset_range(self):
+        self.calendar.anchor = None
+        self.calendar.period = self.folder if isinstance(self.folder, DateRange) else None
+        self.calendar.updateCells()
+        self.date_status.setVisible(self.range_btn.isChecked())
+        self.date_status.setText(t("viewer.date_start"))
+        self.date_popup.adjustSize()
+
+    def show_today(self):
+        self.range_btn.setChecked(False)
+        self.reset_range()
+        today = QDate.currentDate()
+        self.calendar.setSelectedDate(today)
+        self.calendar.showSelectedDate()
+        self.show_day(today)
+
+    def show_day(self, selected):
+        if not self.date_popup.isVisible():
+            return
+        day = selected.toPython()
+        if self.range_btn.isChecked():
+            if self.calendar.anchor is None:
+                self.calendar.anchor = day
+                self.calendar.period = None
+                self.calendar.updateCells()
+                self.date_status.setText(f"{day}  →  {t('viewer.date_end')}")
+                self.date_popup.adjustSize()
+                return
+            period = DateRange(*sorted((self.calendar.anchor, day)))
+        else:
+            period = DateRange(day, day)
+        info = self.collection.info
+        paths = [p for p in self.all_image_files if p in info and period.start <= info[p][0] <= period.end]
+        if paths:
+            self.date_popup.hide()
+            self.go("grid", paths, folder=period)
+        else:
+            self.reset_range()
+            self.date_status.setText(t("viewer.no_images"))
+            self.date_status.show()
+            self.date_popup.adjustSize()
+
+    def show_all_dates(self):
+        self.date_popup.hide()
+        self._on_folder_filter_changed(0)
+
     def refresh_collection(self):
         if self.mode in CARD_MODES:
             self.render()
@@ -596,13 +736,17 @@ class ViewerPane(QGroupBox):
         self.next_btn.setEnabled(bool(self.forward))
         self.toggle.setEnabled(bool(self.image_files))
         self.toggle.setText(t("viewer.to_grid_mode" if single or folders else "viewer.to_single"))
-        category = isinstance(self.folder, tuple)
-        self.combo.setCurrentIndex(self.combo.findData(self.folder) if self.folder and not category else 0)
-        title = " / ".join(self.folder) if category else folder_title(self.folder or t("viewer.bc_all"))
+        period = self.folder if isinstance(self.folder, DateRange) else None
+        folder = None if period else self.folder
+        category = isinstance(folder, tuple)
+        self.combo.setCurrentIndex(self.combo.findData(folder) if folder and not category else 0)
+        title = " / ".join(folder) if category else folder_title(folder or t("viewer.bc_all"))
         if self._result_tags:
             title = " AND ".join(self._result_tags)
         elif self._search_result_badges:
             title = t("viewer.bc_search")
+        if period:
+            title = str(period)
         if folders:
             title = t("viewer.bc_folders") if self.mode == "folders" else t("memory."+self.mode)
         count = f"{len(self.image_files):,}"
