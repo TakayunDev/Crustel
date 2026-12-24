@@ -170,6 +170,9 @@ class WorkerPane(QGroupBox):
         self.max_btn = CaptionButton(self, "maximize", self.toggle_maximized)
         self.close_btn = CaptionButton(self, "close", self.close)
         self.run_btn = button("", self.start, primary=True)
+        self.cancel_event = Event()
+        self.stop_btn = stop_button(self.cancel)
+        self.state_changed.connect(self.refresh_stop)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(1200)
@@ -321,6 +324,17 @@ class WorkerPane(QGroupBox):
         else:
             super().closeEvent(event)
 
+    def refresh_stop(self):
+        stopping = self.cancel_event.is_set()
+        self.stop_btn.setVisible(not self.run_btn.isEnabled())
+        self.stop_btn.setEnabled(not stopping)
+        self.stop_btn.setText(t("classifier.stopping") if stopping else "■  " + t("classifier.stop"))
+
+    def cancel(self):
+        if not self.run_btn.isEnabled() and not self.cancel_event.is_set():
+            self.cancel_event.set()
+            self.state_changed.emit()
+
     def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(row(self.status, *actions))
@@ -373,13 +387,10 @@ class ClassifierPane(WorkerPane):
 
     def __init__(self, tasks):
         super().__init__(tasks)
-        self.cancel_event = Event()
         self.live = None
         self.tags_ready.connect(self.merge_batch)
         self.state_changed.connect(self.finish_preview)
-        self.stop_btn = stop_button(self.cancel)
         self.rebuild_btn = button("", self.confirm_rebuild)
-        self.state_changed.connect(self.refresh_stop)
         self.categories = ImageGrid(tasks, size=256)
         self.categories.use_preview_list()
         self.categories.setMinimumHeight(104)
@@ -484,15 +495,7 @@ class ClassifierPane(WorkerPane):
 
     def refresh_stop(self):
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
-        stopping = self.cancel_event.is_set()
-        self.stop_btn.setVisible(not self.run_btn.isEnabled())
-        self.stop_btn.setEnabled(not stopping)
-        self.stop_btn.setText(t("classifier.stopping") if stopping else "■  " + t("classifier.stop"))
-
-    def cancel(self):
-        if not self.run_btn.isEnabled() and not self.cancel_event.is_set():
-            self.cancel_event.set()
-            self.state_changed.emit()
+        super().refresh_stop()
 
     def confirm_rebuild(self):
         settings = self.settings
@@ -636,7 +639,7 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(self.grid, 1)
         self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
         self.zoom_controls = ThumbnailZoom(self.grid)
-        self.add_progress(self.zoom_controls)
+        self.add_progress(self.stop_btn, self.zoom_controls)
         self.refresh_language()
 
     def refresh_language(self):
@@ -652,6 +655,7 @@ class PickerPane(WorkerPane):
         self.query.setPlaceholderText(t("picker.query_label"))
         self.browse.setToolTip(t("common.browse"))
         self.run_btn.setText(t("picker.run"))
+        self.refresh_stop()
         self.weight_label.setText(t("picker.alpha_label"))
         self.weight.setAccessibleName(t("picker.alpha_label"))
         self.limit_label.setText(t("picker.top_label"))
@@ -880,14 +884,22 @@ class PickerPane(WorkerPane):
                 source = Path(text.removeprefix(query_prefix)).absolute()
             self.line.emit(text, step)
 
+        self.cancel_event = Event()
         pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
-                       str(pool_size), Path(settings.img_dir), report, settings=settings, live=live)
+                       str(pool_size), Path(settings.img_dir), report, settings=settings, live=live,
+                       cancel_event=self.cancel_event)
 
         def done(result):
-            items, code, errors = result
             if settings is not self.settings or generation != self.generation:
                 return
+            if result is None or self.cancel_event.is_set():
+                self.result_key = "picker.stopped"
+                self.progress.setValue(0)
+                self.status.setText(t(self.result_key))
+                self.log.appendPlainText(t(self.result_key))
+                return
+            items, code, errors = result
             if code:
                 self.failed(errors or t("picker.exit_code", code=code))
                 return

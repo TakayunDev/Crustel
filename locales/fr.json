@@ -281,6 +281,7 @@
   "viewer.bc_all": "Tout",
   "viewer.candidate_badge": "Image similaire",
   "viewer.count_suffix": "{count:,} images",
+  "picker.stopped": "Recherche de similarité arrêtée",
   "picker.title": "Sélection d’images similaires",
   "picker.query_label": "Image de référence :",
   "picker.alpha_label": "Poids des tags :",

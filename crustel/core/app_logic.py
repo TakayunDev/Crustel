@@ -202,6 +202,15 @@ def _drain_stream_lines(
             pass
 
 
+def _wait_for_worker(proc: subprocess.Popen, cancel_event: threading.Event | None) -> int | None:
+    while cancel_event is not None and proc.poll() is None:
+        if cancel_event.wait(0.1) and proc.poll() is None:
+            _terminate_process_tree(proc)
+            proc.wait(timeout=5)
+            return None
+    return proc.wait()
+
+
 def run_similar_search_process(
     query: str,
     db_path: str,
@@ -212,8 +221,11 @@ def run_similar_search_process(
     *,
     settings: LauncherSettings | None = None,
     live=None,
-) -> tuple[list[tuple[str, Path]], int, str]:
-    """Describe the purpose of this function."""
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[tuple[str, Path]], int, str] | None:
+    """Return ranked matches and diagnostics, or None if cancelled."""
+    if cancel_event is not None and cancel_event.is_set():
+        return None
     cmd = _get_worker_command(
         "find_similar_images",
         query,
@@ -310,11 +322,13 @@ def run_similar_search_process(
     t_err.start()
 
     try:
-        returncode = proc.wait()
+        returncode = _wait_for_worker(proc, cancel_event)
     finally:
         _unregister_process(proc)
         t_out.join(timeout=2.0)
         t_err.join(timeout=2.0)
+    if returncode is None or (cancel_event is not None and cancel_event.is_set()):
+        return None
     return parsed, returncode, "\n".join(stderr_lines)
 
 
@@ -426,12 +440,9 @@ def run_classify_process(
     t_err.start()
 
     try:
-        while cancel_event is not None and proc.poll() is None:
-            if cancel_event.wait(0.1) and proc.poll() is None:
-                _terminate_process_tree(proc)
-                proc.wait(timeout=5)
-                return None
-        returncode = proc.wait()
+        returncode = _wait_for_worker(proc, cancel_event)
+        if returncode is None:
+            return None
     finally:
         _unregister_process(proc)
         t_out.join(timeout=2.0)

@@ -1623,6 +1623,29 @@ class QtGuiTests(TestCase):
         view.show_folders()
         self.assertEqual(view.cards[0].paths[0], self.files[0])
 
+    def test_picker_cancel_and_restart(self):
+        picker = self.win.picker
+
+        def wait_for_stop(*args, cancel_event, **kwargs):
+            self.assertTrue(cancel_event.wait(5))
+            return None
+
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", side_effect=wait_for_stop):
+            picker.search(self.files[0])
+            self.assertFalse(picker.stop_btn.isHidden())
+            picker.stop_btn.click()
+            self.assertFalse(picker.stop_btn.isEnabled())
+            self.wait_for(lambda: picker.run_btn.isEnabled())
+        self.assertTrue(picker.stop_btn.isHidden())
+        self.assertEqual(picker.status.text(), t("picker.stopped"))
+        self.assertEqual(picker.progress.value(), 0)
+        self.assertFalse(picker.history)
+        items = [("[95%]", self.files[1])]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", return_value=(items, 0, "")):
+            picker.search(self.files[0])
+            self.wait_for(lambda: picker.items)
+        self.assertEqual(picker.items, items)
+
     def test_picker_copy_and_open(self):
         picker = self.win.picker
         self.assertEqual(picker.weight_value.text(), "65%")

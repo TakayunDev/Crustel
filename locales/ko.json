@@ -281,6 +281,7 @@
   "viewer.bc_all": "모두",
   "viewer.candidate_badge": "후보",
   "viewer.count_suffix": "이미지 {count:,}장",
+  "picker.stopped": "유사 이미지 검색을 중지했습니다",
   "picker.title": "유사 이미지 선택",
   "picker.query_label": "기준 이미지/검색어:",
   "picker.alpha_label": "태그 가중치:",

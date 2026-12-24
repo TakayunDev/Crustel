@@ -281,6 +281,7 @@
   "viewer.bc_all": "全部",
   "viewer.candidate_badge": "候選項目",
   "viewer.count_suffix": "{count:,} 張圖片",
+  "picker.stopped": "相似圖片搜尋已停止",
   "picker.title": "相似圖片挑選",
   "picker.query_label": "參考圖片/關鍵字：",
   "picker.alpha_label": "標籤權重：",

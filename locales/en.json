@@ -281,6 +281,7 @@
   "viewer.bc_all": "All",
   "viewer.candidate_badge": "Candidate",
   "viewer.count_suffix": "{count:,} imgs",
+  "picker.stopped": "Similarity search stopped",
   "picker.title": "Similarity Picker",
   "picker.query_label": "Reference image:",
   "picker.alpha_label": "Tag weight:",

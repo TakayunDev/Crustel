@@ -281,6 +281,7 @@
   "viewer.bc_all": "すべて",
   "viewer.candidate_badge": "類似候補",
   "viewer.count_suffix": "{count:,} 枚",
+  "picker.stopped": "類似ピックアップを中止しました",
   "picker.title": "類似ピックアップ",
   "picker.query_label": "基準画像:",
   "picker.alpha_label": "タグ比率:",
