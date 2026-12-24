@@ -122,10 +122,8 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 
 | コマンド | 生成物 |
 | --- | --- |
-| `make build` | CPU 版のアプリを `dist/Crustel/` に生成 |
+| `make build` | 共通アプリと CPU・GPU 用ライブラリを `dist/` に生成 |
 | `make installer` | 共通版をビルドし、インストーラーを `Output/` に生成 |
-| `make build-gpu` | GPU 版のアプリを `dist-gpu/Crustel/` に生成 |
-| `make build-online` | 共通アプリと CPU・GPU 用の配布ファイルを `dist/` に生成 |
 
 共通版は初回起動時に同じタグの GitHub Releases から `runtime-*.zip` を取得します。配布には本体と同時に生成した全パーツを公開してください。ローカル検証には `python scripts/package_windows.py` を使います。
 

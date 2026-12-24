@@ -18,17 +18,15 @@ SPEC_FILE := packaging/$(APP_NAME).spec
 
 all: build
 
-.PHONY: setup-gpu build-gpu build-online
+.PHONY: setup-gpu build-online
 setup-gpu: export UV_PROJECT_ENVIRONMENT := .venv-gpu
 setup-gpu:
 	uv sync --locked --no-group cpu --extra gpu
 	".venv-gpu/Scripts/python.exe" -c "import torch, torchvision; assert torch.version.cuda; print(torch.__version__, torch.cuda.is_available())"
 
-build-gpu: setup-gpu
-	".venv-gpu/Scripts/python.exe" -m PyInstaller --noconfirm --clean --distpath dist-gpu --workpath build-gpu "$(SPEC_FILE)"
+build-online: build
 
-build-online: export CRUSTEL_RUNTIME_DIR := dist
-build-online: check-deps setup-gpu
+build: check-deps setup-gpu
 	".venv-gpu/Scripts/python.exe" scripts/build_runtime.py dist
 	"$(PYTHON)" scripts/build_runtime.py dist
 	"$(PYTHON)" -m PyInstaller --noconfirm --clean "$(SPEC_FILE)"
@@ -43,13 +41,10 @@ app_version.json:
 check-deps:
 	"$(PYTHON)" -c "import PyInstaller, PySide6.QtWidgets, PIL.Image, numpy, pandas, timm, huggingface_hub, tqdm, torch, torchvision; print('Bundle dependencies OK:', torch.__version__, 'CUDA:', torch.cuda.is_available())"
 
-build: check-deps
-	"$(PYTHON)" -c "import sys; from PyInstaller.__main__ import run; sys.argv = ['pyinstaller', '--noconfirm', '--clean', '$(SPEC_FILE)']; run()"
-
 setup.iss: packaging/setup.iss.in scripts/make_version.py scripts/make_setup.py
 	"$(PYTHON)" scripts/make_setup.py --dist-dir "$(DIST_DIR)"
 
-installer: build-online setup.iss
+installer: build setup.iss
 	"$(ISCC)" -Q build/setup.iss
 
 clean:

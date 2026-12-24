@@ -39,11 +39,6 @@ datas = [
     (str(build_commit_file), '.'),
 ]
 binaries = []
-# Recent Windows CUDA wheels install the runtime outside torch/lib.
-site_packages = Path(sys.prefix) / "Lib" / "site-packages"
-if (site_packages / "torch/lib/torch_cuda.dll").is_file():
-    for dll in (site_packages / "nvidia").rglob("*.dll"):
-        binaries.append((str(dll), "."))
 hiddenimports = [
     *collect_submodules('image_actions'),
     'crustel.core.config_manager',
@@ -83,13 +78,6 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
-# Dependency scanning may also place the same NVIDIA DLL in its wheel subfolder.
-# Keep one copy in the bundle's DLL search directory.
-runtime_dlls = {Path(src) for dest, src, _ in a.binaries if Path(dest).parent == Path(".")}
-a.binaries = [
-    entry for entry in a.binaries
-    if not (Path(entry[0]).parts[0] == "nvidia" and Path(entry[1]) in runtime_dlls)
-]
 if any(name.split('.')[0] in {'PySide6', 'shiboken6'} for name, _, _ in a.pure):
     raise RuntimeError("Qt bindings must not be embedded in the PYZ archive")
 from crustel.core.license_catalog import collect_licenses
@@ -106,17 +94,16 @@ def shared(entry):
             and not any(part in {"torch", "torchvision", "torchvision.libs"}
                         for part in Path(entry[1] or "").parts))
 
-if os.environ.get("CRUSTEL_RUNTIME_DIR"):
-    runtime_dir = Path(os.environ["CRUSTEL_RUNTIME_DIR"])
-    manifest = {v: json.loads((runtime_dir / f"{v}.json").read_text("utf-8")) for v in ("cpu", "gpu")}
-    release = json.loads((project_dir / "build/app_version.json").read_text("utf-8"))["version"]
-    repo = os.environ.get("GITHUB_REPOSITORY", "TakayunDev/Crustel")
-    manifest["url"] = f"https://github.com/{repo}/releases/download/{release}/"
-    (project_dir / "build/runtimes.json").write_text(json.dumps(manifest), encoding="utf-8")
-    a.pure = list(filter(shared, a.pure))
-    a.binaries = list(filter(shared, a.binaries))
-    a.datas = list(filter(shared, a.datas))
-    a.datas.append(("runtimes.json", str(project_dir / "build/runtimes.json"), "DATA"))
+runtime_dir = Path(os.environ.get("CRUSTEL_RUNTIME_DIR", DISTPATH))
+manifest = {v: json.loads((runtime_dir / f"{v}.json").read_text("utf-8")) for v in ("cpu", "gpu")}
+release = json.loads((project_dir / "build/app_version.json").read_text("utf-8"))["version"]
+repo = os.environ.get("GITHUB_REPOSITORY", "TakayunDev/Crustel")
+manifest["url"] = f"https://github.com/{repo}/releases/download/{release}/"
+(project_dir / "build/runtimes.json").write_text(json.dumps(manifest), encoding="utf-8")
+a.pure = list(filter(shared, a.pure))
+a.binaries = list(filter(shared, a.binaries))
+a.datas = list(filter(shared, a.datas))
+a.datas.append(("runtimes.json", str(project_dir / "build/runtimes.json"), "DATA"))
 pyz = PYZ(a.pure)
 
 exe = EXE(

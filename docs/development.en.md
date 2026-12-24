@@ -122,10 +122,10 @@ Crustel first separates characters from scenery and other images. It then checks
 
 | Command | Result |
 | --- | --- |
-| `make build` | Build the CPU app in `dist/Crustel/` |
-| `make installer` | Create an installer in `Output/` from the existing `dist/Crustel/` |
-| `make build-gpu` | Build the GPU app in `dist-gpu/Crustel/` |
-| `make installer-gpu` | Build the GPU app and create a multi-part installer |
+| `make build` | Build the shared app and CPU and GPU libraries in `dist/` |
+| `make installer` | Build the shared app and create one installer in `Output/` |
+
+Publish all matching `runtime-*.zip` files with the app on the same GitHub release. Run `python scripts/package_windows.py` to test both runtimes locally.
 
 Install Inno Setup 7 to create installers. For a custom compiler path, use `make installer ISCC="C:\Tools\Inno Setup 7\ISCC.exe"`.
 
