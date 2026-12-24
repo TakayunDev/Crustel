@@ -524,7 +524,7 @@ class ClassifierPane(WorkerPane):
         db = settings.db_path()
         self.cancel_event = Event()
         try:
-            live = self.live = LiveTags(settings)
+            live = self.live = LiveTags(settings, rebuild=no_cache)
         except OSError:
             # A missing temporary directory must not prevent normal classification.
             live = self.live = None

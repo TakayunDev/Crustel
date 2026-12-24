@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 import os
+from time import monotonic
 import tempfile
 import zipfile
 import zlib
@@ -917,6 +918,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
     use_amp = device.type == "cuda"
     live = os.environ.get("CRUSTEL_LIVE_TAGS")
     published = 0
+    last_publish = monotonic()
     pending = []
 
     with tqdm(total=len(files), desc=f"{repo_id} {t('worker.extract')}", unit=t("worker.unit")) as pbar:
@@ -937,7 +939,8 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
             all_probs.append(gen_probs.astype(np.float16))
             if live:
                 pending.append(all_probs[-1])
-                if len(all_valid_files) - published >= (64 if published else 2):
+                if (len(all_valid_files) - published >= (64 if published else 2)
+                        or monotonic() - last_publish >= 1.0):
                     try:
                         publish(live, published, all_valid_files[published:],
                                 np.concatenate(pending), general_tag_names)
@@ -945,6 +948,7 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
                         tqdm.write(str(error))
                         live = None
                     published = len(all_valid_files)
+                    last_publish = monotonic()
                     pending.clear()
             pbar.update(count)
 

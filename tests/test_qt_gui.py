@@ -1193,11 +1193,39 @@ class QtGuiTests(TestCase):
             self.assertEqual(run.call_count, 2)
             self.assertFalse(run.call_args.kwargs.get("no_cache", False))
 
+    def test_rebuild_progress_ignores_saved_tags(self):
+        pane, view = self.win.classifier, self.viewer
+        view.show_shelf("folders")
+        self.assertEqual(view.cards[0].value, 3)
+
+        def analyze(*args, cancel_event, **kwargs):
+            cancel_event.wait(5)
+
+        with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=analyze):
+            pane.start(no_cache=True)
+            try:
+                self.assertIn(t("memory.analyzed", n=0, total=3), view.analysis_count.text())
+                self.assertEqual(view.cards[0].value, 0)
+                self.assertEqual(len(view._tag_index), 3)
+                batch = {self.files[0]: {"cloud": .9}}
+                pane.merge_batch(pane.live, batch)
+                pane.merge_batch(pane.live, batch)
+                self.wait_for(lambda: view.cards[0].value == 1)
+                self.assertIn(t("memory.analyzed", n=1, total=3), view.analysis_count.text())
+            finally:
+                pane.cancel()
+                self.wait_for(pane.run_btn.isEnabled)
+            self.assertTrue(view.analysis_count.isHidden())
+            self.assertEqual(view.cards[0].value, 3)
+            self.wait_for(lambda: "cloud" not in view.tag_names.stringList())
+
     def test_search_during_first_analysis(self):
         from crustel.core.live_tags import READY, publish
 
         self.settings.db_name = "first.npz"
         self.viewer.set_tag_index({})
+        self.viewer.show_shelf("folders")
+        self.assertEqual(self.viewer.cards[0].value, 0)
         pane, picker = self.win.classifier, self.win.picker
         guide = self.win.tutorial
         guide.setAttribute(Qt.WA_DontShowOnScreen)
@@ -1217,6 +1245,11 @@ class QtGuiTests(TestCase):
                 guide.background.click()
                 self.assertFalse(guide.isVisible())
                 self.wait_for(lambda: "cloud" in self.viewer.tag_names.stringList())
+                self.wait_for(lambda: self.viewer.cards[0].value == 2)
+                count = t("memory.analyzed", n=2, total=3)
+                self.assertFalse(self.viewer.analysis_count.isHidden())
+                self.assertEqual(self.viewer.analysis_count.text(), count)
+                self.assertIn(count, self.viewer.status.text())
                 self.viewer.search_tag("cloud")
                 self.assertEqual(self.viewer.image_files, self.files[:2])
                 self.assertFalse(pane.run_btn.isEnabled())
@@ -1232,6 +1265,7 @@ class QtGuiTests(TestCase):
                 pane.cancel()
                 self.wait_for(pane.run_btn.isEnabled)
             self.assertIsNone(pane.live)
+            self.assertTrue(self.viewer.analysis_count.isHidden())
             self.assertFalse(self.viewer._tag_index)
 
     def test_main_cancel_does_not_resume_similarity_search(self):

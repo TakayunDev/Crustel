@@ -154,6 +154,15 @@ class ViewerPane(QGroupBox):
         self.world_input.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.world_input.textChanged.connect(self.filter_worlds)
         self.crumb_count = label(muted=True)
+        self.analysis_count = label(muted=True)
+        self.analysis_count.hide()
+        self._pending_images = set()
+        self._rebuild_index = None
+        self._changed_folders = set()
+        self.analysis_timer = QTimer(self)
+        self.analysis_timer.setSingleShot(True)
+        self.analysis_timer.timeout.connect(self.refresh_analysis_cards)
+        self.classifier.state_changed.connect(self.sync_analysis_count)
         self.crumb_count.setObjectName("crumbCount")
         self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta_btn = button("", self.update_details)
@@ -271,7 +280,7 @@ class ViewerPane(QGroupBox):
         sidebar.addStretch()
         body.addLayout(sidebar)
         content = QVBoxLayout()
-        content.addWidget(row(self.crumb, self.world_input, self.crumb_count))
+        content.addWidget(row(self.crumb, self.world_input, self.analysis_count, self.crumb_count))
         content.addWidget(self.notice)
         content.addWidget(self.details)
         content.addWidget(self.stack, 1)
@@ -306,6 +315,7 @@ class ViewerPane(QGroupBox):
         return super().eventFilter(watched, event)
 
     def refresh_language(self):
+        self.sync_analysis_count()
         self.zoom_controls.refresh_language()
         self.setTitle(t("viewer.title"))
         self.back_btn.setToolTip(t("common.back"))
@@ -352,6 +362,7 @@ class ViewerPane(QGroupBox):
         self.grid.images.icons.clear()
         self.groups = {}
         self.all_image_files = []
+        self.sync_analysis_count()
         self.apply(("grid", None, [], -1, {}, ()))
         self.world_input.clear()
         self.combo.clear()
@@ -504,7 +515,7 @@ class ViewerPane(QGroupBox):
         elif self.mode == "awards":
             cards = library.awards(self.all_image_files, self._tag_index)
         else:
-            cards = library.folders(self.groups, self._tag_index)
+            cards = self.folder_cards(self.groups)
             if self.mode == "favorites":
                 cards += library.atlas() + library.memories(self.all_image_files)
                 cards += library.awards(self.all_image_files, self._tag_index)
@@ -812,6 +823,7 @@ class ViewerPane(QGroupBox):
             if not worlds[info[1]]:
                 del worlds[info[1]]
         self._tag_index.pop(path.absolute(), None)
+        self.sync_analysis_count()
 
         def without_image(state):
             mode, folder, paths, number, badges, tags = state
@@ -835,8 +847,59 @@ class ViewerPane(QGroupBox):
         if keep_position:
             self.grid.keep_scroll(scroll)
 
+    def folder_cards(self, groups):
+        cards = self.collection.folders(groups, self._tag_index)
+        if self._rebuild_index is not None:
+            for card in cards:
+                card.value = sum(path in self._rebuild_index for path in card.paths)
+        return cards
+
+    def sync_analysis_count(self):
+        running = not self.classifier.run_btn.isEnabled()
+        live = self.classifier.live
+        rebuild = live.index if running and live and live.rebuild and live.settings is self.classifier.settings else None
+        changed = rebuild is not self._rebuild_index
+        self._rebuild_index = rebuild
+        self.analysis_count.setVisible(running)
+        self._pending_images.clear()
+        if running:
+            index = rebuild if rebuild is not None else self._tag_index
+            self._pending_images.update(p for p in self.all_image_files if p not in index)
+            self.show_analysis_count()
+        if changed and self.mode in ("folders", "favorites") and self.groups:
+            self._changed_folders.update(paths[0].parent for paths in self.groups.values())
+            self.refresh_analysis_cards()
+
+    def show_analysis_count(self):
+        total = len(self.all_image_files)
+        count = t("memory.analyzed", n=total - len(self._pending_images), total=total)
+        if self._rebuild_index is not None:
+            count = f"{t('classifier.rebuild')}  ·  {count}"
+        self.analysis_count.setText(count)
+
+    def refresh_analysis_cards(self):
+        changed, self._changed_folders = self._changed_folders, set()
+        if self.mode == "folders":
+            # Keep the model, selection and scroll position intact between batches.
+            for i, (name, paths) in enumerate(self.groups.items()):
+                if paths[0].parent in changed:
+                    self.cards[i] = self.folder_cards({name: paths})[0]
+                    if i == self.current_idx:
+                        self.select(i)
+            self.grid.viewport().update()
+        elif self.mode in ("awards", "favorites"):
+            scroll = self.grid.verticalScrollBar().value()
+            self.render()
+            self.grid.keep_scroll(scroll)
+
     def add_tags(self, index):
         self._tag_index.update(index)
+        self._pending_images.difference_update(index)
+        self.show_analysis_count()
+        if self.mode in ("folders", "awards", "favorites"):
+            self._changed_folders.update(path.parent for path in index)
+            if not self.analysis_timer.isActive():
+                self.analysis_timer.start(350)
         names = set(self.tag_names.stringList())
         added = {name for scores in index.values() for name in scores} - names
         if added:
@@ -846,7 +909,10 @@ class ViewerPane(QGroupBox):
                 self.refresh_tags()
 
     def set_tag_index(self, index):
+        self.analysis_timer.stop()
+        self._changed_folders.clear()
         self._tag_index = index
+        self.sync_analysis_count()
         names = {name for scores in index.values() for name in scores}
         self.tag_names.setStringList(sorted(names, key=str.casefold))
         self.refresh_collection()

@@ -16,8 +16,9 @@ READY = "CRUSTEL_TAG_BATCH "
 
 
 class LiveTags:
-    def __init__(self, settings):
+    def __init__(self, settings, *, rebuild=False):
         self.settings = settings
+        self.rebuild = rebuild
         self.directory = TemporaryDirectory(prefix="crustel-tags-", ignore_cleanup_errors=True)
         self.folder = Path(self.directory.name)
         self.index = {}
