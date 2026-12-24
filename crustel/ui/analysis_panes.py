@@ -7,10 +7,12 @@ from html import escape
 from pathlib import Path
 import shutil
 from threading import Event
+from time import monotonic
+from math import ceil
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QSize, QVariantAnimation, Signal, Qt
+from PySide6.QtCore import QEvent, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QSlider, QFileDialog, QGroupBox,
@@ -18,7 +20,9 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QVBoxLayout,
 )
 
-from crustel.core.app_logic import estimate_progress_from_line, run_classify_process, run_similar_search_process
+from crustel.core.app_logic import (
+    estimate_progress_from_line, remaining_seconds_from_line, run_classify_process, run_similar_search_process,
+)
 from crustel.core.i18n_manager import t
 from crustel.core.live_tags import LiveTags, READY
 from crustel.ui.image_grid import ImageGrid
@@ -152,6 +156,7 @@ class TaskProgressBar(QProgressBar):
 class WorkerPane(QGroupBox):
     toggle_window = Signal()
     line = Signal(str, int)
+    remaining_changed = Signal(str)
     state_changed = Signal()
 
     def __init__(self, tasks):
@@ -184,6 +189,12 @@ class WorkerPane(QGroupBox):
         self.log_btn = LogButton(compact=True)
         self.log_btn.toggled.connect(self.log.setVisible)
         self.progress = TaskProgressBar()
+        self.remaining = label(muted=True)
+        self.remaining.hide()
+        self.eta_deadline = 0
+        self.eta_timer = QTimer(self)
+        self.eta_timer.setInterval(1000)
+        self.eta_timer.timeout.connect(self.refresh_remaining)
         self.line.connect(self.on_line, Qt.QueuedConnection)
 
     def showEvent(self, event):
@@ -326,6 +337,9 @@ class WorkerPane(QGroupBox):
 
     def refresh_stop(self):
         stopping = self.cancel_event.is_set()
+        if stopping or self.run_btn.isEnabled():
+            self.eta_deadline = 0
+        self.refresh_remaining()
         self.stop_btn.setVisible(not self.run_btn.isEnabled())
         self.stop_btn.setEnabled(not stopping)
         self.stop_btn.setText(t("classifier.stopping") if stopping else "■  " + t("classifier.stop"))
@@ -337,12 +351,34 @@ class WorkerPane(QGroupBox):
 
     def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
-        self.layout_box.addWidget(row(self.status, *actions))
+        self.layout_box.addWidget(row(self.status, self.remaining, *actions))
         self.layout_box.addWidget(self.log_btn)
         self.layout_box.addWidget(self.log)
 
+    def refresh_remaining(self):
+        seconds = ceil(self.eta_deadline - monotonic())
+        text = ""
+        if seconds > 0:
+            hours, rest = divmod(seconds, 3600)
+            minutes, seconds = divmod(rest, 60)
+            prefix = f"{hours}:" if hours else ""
+            text = f"{t('worker.remaining')} {prefix}{minutes:02d}:{seconds:02d}"
+            if not self.eta_timer.isActive():
+                self.eta_timer.start()
+        else:
+            self.eta_timer.stop()
+        if text != self.remaining.text():
+            self.remaining.setText(text)
+            self.remaining.setVisible(bool(text))
+            self.remaining_changed.emit(text)
+
     def on_line(self, text, step):
         self.log.appendPlainText(text)
+        if not self.run_btn.isEnabled() and not self.cancel_event.is_set():
+            seconds = remaining_seconds_from_line(text)
+            if seconds is not None:
+                self.eta_deadline = monotonic() + seconds
+                self.refresh_remaining()
         self.status.setText(text)
         self.status.setToolTip(text)
         self.progress.setValue(int(estimate_progress_from_line(text, step, self.progress.value())))

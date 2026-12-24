@@ -1193,6 +1193,30 @@ class QtGuiTests(TestCase):
             self.assertEqual(run.call_count, 2)
             self.assertFalse(run.call_args.kwargs.get("no_cache", False))
 
+    def test_progress_log_remaining_time(self):
+        from crustel.core.app_logic import remaining_seconds_from_line
+
+        self.assertIsNone(remaining_seconds_from_line("1. [98%] test.png"))
+        self.assertEqual(remaining_seconds_from_line("  0%|  | 0/20 [00:00<?, ?枚/s]"), 0)
+        self.assertEqual(remaining_seconds_from_line(
+            "Features: [==>] 50.0% (500/1,000) | Elapsed 00:47 | Remaining 00:47"), 47)
+        pane = self.win.classifier
+        pane.run_btn.setEnabled(False)
+        pane.state_changed.emit()
+        pane.on_line("タグ抽出: 10%|█ | 2/20 [06:40<1:00:02, 200.1s/枚]", 3)
+        expected = t("worker.remaining") + " 1:00:02"
+        self.assertEqual(pane.remaining.text(), expected)
+        self.assertEqual(self.viewer.analysis_remaining.text(), expected)
+        pane.eta_deadline -= 3
+        pane.refresh_remaining()
+        self.assertTrue(pane.remaining.text().endswith("59:59"))
+        pane.cancel()
+        self.assertTrue(pane.remaining.isHidden())
+        self.assertTrue(self.viewer.analysis_remaining.isHidden())
+        self.assertFalse(pane.eta_timer.isActive())
+        pane.run_btn.setEnabled(True)
+        pane.state_changed.emit()
+
     def test_rebuild_progress_ignores_saved_tags(self):
         pane, view = self.win.classifier, self.viewer
         view.show_shelf("folders")

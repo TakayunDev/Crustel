@@ -133,6 +133,22 @@ def scan_images_and_groups(
     return files, rel_folders, groups
 
 
+def remaining_seconds_from_line(line: str) -> int | None:
+    """Read tqdm and similarity progress. Zero clears an unknown or finished ETA."""
+    match = re.search(r"%\s*\|.*\[\d+(?::\d{2}){1,2}<([^,\]]+)", line)
+    if not match:
+        match = re.search(r"%\s*\([\d,]+/[\d,]+\)\s*\|[^|]+\|.*?([\d:?-]+)\s*$", line)
+    if not match:
+        return None
+    duration = match[1].strip()
+    if not re.fullmatch(r"(?:\d+:)?\d{2}:[0-5]\d", duration):
+        return 0
+    seconds = 0
+    for part in duration.split(":"):
+        seconds = seconds * 60 + int(part)
+    return seconds
+
+
 def estimate_progress_from_line(
     line: str, step_count: int, current_progress: float
 ) -> float:

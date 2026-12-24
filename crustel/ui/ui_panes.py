@@ -156,6 +156,9 @@ class ViewerPane(QGroupBox):
         self.crumb_count = label(muted=True)
         self.analysis_count = label(muted=True)
         self.analysis_count.hide()
+        self.analysis_remaining = label(muted=True)
+        self.analysis_remaining.hide()
+        self.classifier.remaining_changed.connect(self.show_remaining)
         self._pending_images = set()
         self._rebuild_index = None
         self._changed_folders = set()
@@ -280,7 +283,8 @@ class ViewerPane(QGroupBox):
         sidebar.addStretch()
         body.addLayout(sidebar)
         content = QVBoxLayout()
-        content.addWidget(row(self.crumb, self.world_input, self.analysis_count, self.crumb_count))
+        content.addWidget(row(self.crumb, self.world_input, self.analysis_count,
+                              self.analysis_remaining, self.crumb_count))
         content.addWidget(self.notice)
         content.addWidget(self.details)
         content.addWidget(self.stack, 1)
@@ -869,6 +873,10 @@ class ViewerPane(QGroupBox):
         if changed and self.mode in ("folders", "favorites") and self.groups:
             self._changed_folders.update(paths[0].parent for paths in self.groups.values())
             self.refresh_analysis_cards()
+
+    def show_remaining(self, text):
+        self.analysis_remaining.setText(text)
+        self.analysis_remaining.setVisible(bool(text))
 
     def show_analysis_count(self):
         total = len(self.all_image_files)
