@@ -101,6 +101,19 @@ class QtGuiTests(TestCase):
             file.assert_not_called()
         self.assertTrue(self.files[1].is_file())
 
+    def test_reload_prunes_deleted_rows_without_running_analysis(self):
+        visual = self.root / "visual_features.npz"
+        np.savez(visual, files=list(map(str, self.files)), V=np.eye(3))
+        self.files[1].unlink()
+        previous = self.win.cleanup_job
+        self.win.reload()
+        self.wait_for(lambda: self.win.cleanup_job is not previous and self.win.cleanup_job.done())
+        self.win.cleanup_job.result()
+        for db, key in [(self.settings.db_path(), "X"), (visual, "V")]:
+            with np.load(db) as data:
+                self.assertEqual(data["files"].tolist(), [str(self.files[0]), str(self.files[2])])
+                self.assertEqual(len(data[key]), 2)
+
     def test_delete_single_photo_and_navigate_back(self):
         view = self.viewer
         path = self.files[1]
@@ -118,6 +131,10 @@ class QtGuiTests(TestCase):
         self.assertNotIn(path, view.all_image_files)
         self.wait_for(lambda: self.files[2] in self.win.classifier.locations)
         self.assertNotIn(path, self.win.classifier.locations)
+        self.wait_for(lambda: self.win.cleanup_job.done())
+        self.win.cleanup_job.result()
+        with np.load(self.settings.db_path()) as data:
+            self.assertNotIn(str(path), data["files"].tolist())
 
     def test_context_trash_uses_clicked_image_and_handles_failure(self):
         from PySide6.QtWidgets import QMenu

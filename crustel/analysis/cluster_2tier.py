@@ -20,6 +20,7 @@ from torchvision import transforms
 from torchvision import io as vision_io
 from tqdm import tqdm
 
+from crustel.core.library_cache import confirmed_missing, prune_library
 from crustel.core.config_manager import CPU_LITE_MODEL, DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, model_repository
 from crustel.analysis import resource_limits as limits
 from crustel.core.live_tags import publish
@@ -1140,20 +1141,33 @@ def main(
     if dry_run:
         print("[DRY-RUN] DBの保存・更新は行いません。", flush=True)
 
-    device = get_device(tag_model)
     roots = (image_dir, *extra_input)
-    current_files = sorted({p for root in roots for p in scan_image_files(root)})
+    available = []
+    for root in roots:
+        if root.is_dir():
+            available.append(root)
+        else:
+            print(t("common.folder_not_found", path=root), flush=True)
+    if not available:
+        return
+    current_files = sorted({p for root in available for p in scan_image_files(root)})
     if not current_files:
+        if not dry_run:
+            prune_library(cache_file, roots, current_files)
         print(t("worker.empty"), flush=True)
         return
 
+    device = get_device(tag_model)
     recomputed_features = False
     cached = None
-    if use_cache and cache_file.exists():
+    offline = len(available) != len(roots)
+    if (use_cache or offline) and cache_file.exists():
         print(f"{t('worker.load')}: {cache_file}", flush=True)
         try:
             cached = _load_features(cache_file, tag_model)
         except (zipfile.BadZipFile, EOFError, ValueError, KeyError, zlib.error) as exc:
+            if offline:
+                raise
             print(f"{t('worker.retry')}: {exc}", flush=True)
 
     if cached is not None:
@@ -1168,9 +1182,16 @@ def main(
         current_set = set(current_files)
         cached_set = set(cached_files)
 
-        keep_indices = [i for i, p in enumerate(cached_files) if p in current_set]
+        # During a rebuild only retain rows which cannot be read right now.
+        keep_indices = []
+        for i, path in enumerate(cached_files):
+            if path in current_set:
+                if use_cache:
+                    keep_indices.append(i)
+            elif any(path.is_relative_to(root) for root in roots) and not confirmed_missing(path, roots):
+                keep_indices.append(i)
         removed_count = len(cached_files) - len(keep_indices)
-        new_files = [p for p in current_files if p not in cached_set]
+        new_files = [p for p in current_files if not use_cache or p not in cached_set]
 
         if removed_count == 0 and len(new_files) == 0:
             print(f"{t('worker.cached')}: {len(cached_files)}", flush=True)

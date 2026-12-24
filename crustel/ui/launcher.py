@@ -26,6 +26,7 @@ from crustel.core.app_logic import redownload_tag_model, stop_child_processes
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
+from crustel.core.library_cache import prune_library
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.tutorial import Tutorial
@@ -254,6 +255,9 @@ class SingleWindowLauncher(QMainWindow):
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.analysis_prompt = None
+        self.viewer.images_loaded.connect(self.clean_library)
+        self.viewer.imageTrashed.connect(self.clean_library)
+        self.classifier.classified.connect(self.clean_library)
         self.viewer.images_loaded.connect(self.check_new_images)
         self.tutorial.finished.connect(self.check_new_images)
         self.viewer.similar.connect(self.picker.search)
@@ -587,6 +591,14 @@ class SingleWindowLauncher(QMainWindow):
         self.picker.grid.images.icons.clear()
         self.classifier.refresh_categories()
         self.reload_tags(check_new=True)
+
+    def clean_library(self):
+        db = Path(self.settings.db_path())
+        roots = self.settings.image_roots
+        files = self.viewer.all_image_files
+        self.cleanup_job = self.tasks.run(
+            lambda: prune_library(db, roots, files), lambda _: None,
+            lambda error: self.classifier.log.appendPlainText(str(error)))
 
     def check_new_images(self):
         if (self.pending_index is None
