@@ -280,6 +280,8 @@
   "viewer.to_single_mode": "Single View",
   "viewer.to_grid_mode": "Grid View",
   "viewer.to_tiles_mode": "Tile View",
+  "viewer.rotate_left": "Rotate 90° left (Shift+R)",
+  "viewer.rotate_right": "Rotate 90° right (R)",
   "viewer.to_similar": "Find Similar",
   "viewer.preparing": "Preparing...",
   "viewer.image_loading": "Loading…",

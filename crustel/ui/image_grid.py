@@ -629,6 +629,7 @@ class ImageGrid(_ImageKeys, QListView):
 
 
 class Photo(_ImageKeys, QGraphicsView):
+    readyChanged = Signal(bool)
     deleteRequested = Signal()
     closeRequested = Signal()
     menuRequested = Signal(object)
@@ -648,6 +649,7 @@ class Photo(_ImageKeys, QGraphicsView):
 
     def show_status(self, failed=False):
         self.scene().clear()
+        self.readyChanged.emit(False)
         self.status = "failed" if failed else "loading"
         self.viewport().update()
 
@@ -665,6 +667,28 @@ class Photo(_ImageKeys, QGraphicsView):
         self.setSceneRect(item.boundingRect())
         self.zoom = 0
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+        self.readyChanged.emit(True)
+
+    def turn(self, degrees):
+        items = self.scene().items()
+        if not items:
+            return
+        item = items[0]
+        center = item.mapFromScene(self.mapToScene(self.viewport().rect().center()))
+        item.setRotation((item.rotation() + degrees) % 360)
+        self.setSceneRect(item.sceneBoundingRect())
+        self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+        if self.zoom:
+            self.scale(1.2 ** self.zoom, 1.2 ** self.zoom)
+            self.centerOn(item.mapToScene(center))
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_R and event.modifiers() in (Qt.NoModifier, Qt.ShiftModifier):
+            if not event.isAutoRepeat():
+                self.turn(-90 if event.modifiers() == Qt.ShiftModifier else 90)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

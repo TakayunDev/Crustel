@@ -280,6 +280,8 @@
   "viewer.to_single_mode": "单张视图",
   "viewer.to_grid_mode": "网格视图",
   "viewer.to_tiles_mode": "平铺视图",
+  "viewer.rotate_left": "向左旋转 90° (Shift+R)",
+  "viewer.rotate_right": "向右旋转 90° (R)",
   "viewer.to_similar": "查找相似图片",
   "viewer.preparing": "准备中...",
   "viewer.image_loading": "加载中…",

@@ -63,6 +63,7 @@ Click the calendar icon beside tag search and choose a day to see its photos. Do
 | Go back or up one level | Backspace |
 | Resize thumbnails | Click − or + beside the percentage, use Ctrl + mouse wheel, or press Ctrl + `+` / `-` |
 | View the previous or next image in single-image view | ← / → |
+| Rotate the single-image view by 90° without changing the file | Use the rotation buttons, R for clockwise or Shift + R for counterclockwise |
 | Return to the grid from single-image view | Esc |
 
 ## Move achievements and favorites to another PC

@@ -280,6 +280,8 @@
   "viewer.to_single_mode": "單張檢視",
   "viewer.to_grid_mode": "格狀檢視",
   "viewer.to_tiles_mode": "圖磚檢視",
+  "viewer.rotate_left": "向左旋轉 90° (Shift+R)",
+  "viewer.rotate_right": "向右旋轉 90° (R)",
   "viewer.to_similar": "尋找相似圖片",
   "viewer.preparing": "準備中...",
   "viewer.image_loading": "載入中…",

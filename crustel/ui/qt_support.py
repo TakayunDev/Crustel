@@ -87,6 +87,11 @@ class IconButton(QPushButton):
             if self.symbol == "search":
                 p.drawEllipse(-8, -8, 12, 12)
                 p.drawLine(3, 3, 8, 8)
+            elif self.symbol in ("rotate_left", "rotate_right"):
+                if self.symbol == "rotate_right":
+                    p.scale(-1, 1)
+                p.drawArc(-7, -7, 14, 14, 145 * 16, -285 * 16)
+                p.drawPolyline([QPoint(-7, -9), QPoint(-7, -3), QPoint(-1, -3)])
             elif self.symbol == "calendar":
                 p.drawRoundedRect(-8, -7, 16, 15, 2, 2)
                 p.drawLine(-8, -2, 8, -2)

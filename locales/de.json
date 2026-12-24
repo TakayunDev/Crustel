@@ -280,6 +280,8 @@
   "viewer.to_single_mode": "Einzelansicht",
   "viewer.to_grid_mode": "Rasteransicht",
   "viewer.to_tiles_mode": "Kachelansicht",
+  "viewer.rotate_left": "90° nach links drehen (Shift+R)",
+  "viewer.rotate_right": "90° nach rechts drehen (R)",
   "viewer.to_similar": "Ähnliche Bilder suchen",
   "viewer.preparing": "Vorbereitung...",
   "viewer.image_loading": "Wird geladen…",

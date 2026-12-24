@@ -312,6 +312,13 @@ class ViewerPane(QGroupBox):
         self.notice = CollectionNotice()
         self.level_toast = LevelToast()
         self.photo = Photo()
+        self.rotate_left = IconButton("rotate_left", lambda: self.photo.turn(-90))
+        self.rotate_right = IconButton("rotate_right", lambda: self.photo.turn(90))
+        self.rotation_controls = row(self.rotate_left, self.rotate_right)
+        self.rotation_controls.setEnabled(False)
+        self.photo.readyChanged.connect(self.rotation_controls.setEnabled)
+        for btn in (self.rotate_left, self.rotate_right):
+            btn.setFocusPolicy(Qt.NoFocus)
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.photo)
         # Scroll-area viewports can consume side buttons before the main window sees them.
@@ -357,7 +364,7 @@ class ViewerPane(QGroupBox):
         layout.addLayout(body, 1)
         self.zoom_controls = ThumbnailZoom(self.grid)
         layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image,
-                             self.find_btn, self.zoom_controls))
+                             self.find_btn, self.zoom_controls, self.rotation_controls))
         for key, callback in [("Alt+Left", self.navigate_back), ("Alt+Right", self.navigate_forward),
                               ("Left", lambda: self.move_image(-1)), ("Right", lambda: self.move_image(1)),
                               ("Esc", self.switch_mode)]:
@@ -395,6 +402,8 @@ class ViewerPane(QGroupBox):
             btn.setAccessibleName(title)
         self.world_btn.setText(t("common.open_world"))
         self.meta_btn.describe("viewer.metadata")
+        self.rotate_left.describe("viewer.rotate_left")
+        self.rotate_right.describe("viewer.rotate_right")
         self.favorite_btn.setToolTip(t("memory.favorites"))
         self.favorite_btn.setAccessibleName(t("memory.favorites"))
         self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
@@ -758,6 +767,7 @@ class ViewerPane(QGroupBox):
         self.crumb.setToolTip(title)
         self.stack.setCurrentWidget(self.photo if single else self.grid)
         self.zoom_controls.setVisible(not single)
+        self.rotation_controls.setVisible(single)
         if single:
             self.photo.setFocus()
         else:
@@ -1212,7 +1222,7 @@ class ViewerPane(QGroupBox):
             def photo_failed(exc):
                 if token == self.detail_id:
                     self.photo.show_status(failed=True)
-                    failed(exc)
+                    self.summary.setText(t("viewer.load_error", name=path.name, err=exc))
 
             self.photo.show_status()
             self.photo_job = self.tasks.run(

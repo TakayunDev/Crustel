@@ -883,6 +883,33 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: paths[0] in model.icons)
         self.assertFalse(model.icons[paths[0]].isNull())
 
+    def test_photo_rotation_controls_and_shortcuts(self):
+        view = self.viewer
+        original = self.files[0].read_bytes()
+        self.assertFalse(view.rotation_controls.isVisible())
+        view.open_at(0)
+        self.assertFalse(view.rotate_right.isEnabled())
+        self.wait_for(view.rotate_right.isEnabled)
+        photo = view.photo
+        item = photo.scene().items()[0]
+        view.rotate_right.click()
+        self.assertEqual(item.rotation(), 90)
+        self.assertEqual((photo.sceneRect().width(), photo.sceneRect().height()), (120, 240))
+        view.rotate_left.click()
+        self.assertEqual(item.rotation(), 0)
+        photo.setFocus()
+        QTest.keyClick(photo, Qt.Key_R, Qt.ShiftModifier)
+        self.assertEqual(item.rotation(), 270)
+        QTest.keyClick(photo, Qt.Key_R)
+        self.assertEqual(item.rotation(), 0)
+        photo.zoom = 2
+        view.rotate_right.click()
+        self.assertEqual(photo.zoom, 2)
+        view.move_image(1)
+        self.wait_for(view.rotate_right.isEnabled)
+        self.assertEqual(photo.scene().items()[0].rotation(), 0)
+        self.assertEqual(self.files[0].read_bytes(), original)
+
     def test_single_image_loading_failure_and_recovery(self):
         view = self.viewer
         self.files[0].write_bytes(b"invalid image")
