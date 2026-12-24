@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -32,7 +34,7 @@ def check_qt(root: Path):
             raise RuntimeError(f"{module} was not loaded from its external directory")
 
 
-def package(dist: Path, version: str, *, gpu=False):
+def package(dist: Path, version: str):
     root = dist / "Crustel"
     exe = root / "Crustel.exe"
     internal = root / "_internal"
@@ -44,19 +46,38 @@ def package(dist: Path, version: str, *, gpu=False):
     for name in ("licenses.json", "LICENSE", "build_commit.txt", "locales/ja.json", "assets/crustel.ico"):
         if not (internal / name).is_file():
             raise FileNotFoundError(name)
-    for module in ("cluster_2tier", "find_similar_images"):
-        result = subprocess.run(
-            [exe, "--worker", module, "--help"], capture_output=True, timeout=120, check=True
-        )
-        if b"--db" not in result.stdout:
-            raise RuntimeError(f"{module} did not print its help")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from crustel.core.runtime import Runtimes
+    manifest = internal / "runtimes.json"
+    if (internal / "torch").exists() or (internal / "torchvision").exists():
+        raise ValueError("Bundled PyTorch in online installer")
+    if (root / "runtimes").exists():
+        raise ValueError("Build in a clean directory without installed runtimes")
+    manager = Runtimes(manifest, root / "runtimes")
+    manager.root.mkdir()
+    try:
+        for variant in ("cpu", "gpu"):
+            for part in manager.data[variant]:
+                source = dist / part["name"]
+                if source.stat().st_size >= 2**31:
+                    raise ValueError("Runtime asset too large")
+                shutil.copyfile(source, manager.root / (part["sha256"] + ".part"))
+                source.with_suffix(".zip.sha256").write_text(
+                    f"{part['sha256']}  {source.name}\n", encoding="ascii", newline="\n"
+                )
+            manager.install(variant, lambda _: None)
+            manager.select(variant)
+            for module in ("cluster_2tier", "find_similar_images"):
+                result = subprocess.run(
+                    [exe, "--worker", module, "--help"], capture_output=True, timeout=120
+                )
+                if result.returncode or b"--db" not in result.stdout:
+                    raise RuntimeError(f"{variant} {module}: {result.stderr!r}")
+            manager.remove(variant)
+    finally:
+        shutil.rmtree(manager.root)
 
-    if gpu:
-        if not (internal / "torch/lib/torch_cuda.dll").is_file():
-            raise FileNotFoundError("torch_cuda.dll")
-        return
-
-    archive = dist / f"Crustel-{version}-windows-x64-cpu.zip"
+    archive = dist / f"Crustel-{version}-windows-x64.zip"
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=5) as output:
         for path in sorted(root.rglob("*")):
             if path.is_file():
@@ -76,9 +97,4 @@ def package(dist: Path, version: str, *, gpu=False):
 
 
 if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--gpu", action="store_true", help="Check the GPU bundle without creating a ZIP")
-    package(Path("dist"), json.loads(Path("build/app_version.json").read_text("utf-8"))["version"],
-            gpu=parser.parse_args().gpu)
+    package(Path("dist"), json.loads(Path("build/app_version.json").read_text("utf-8"))["version"])

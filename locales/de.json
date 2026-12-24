@@ -1,4 +1,12 @@
 {
+  "runtime.title": "Analysebibliotheken",
+  "runtime.help": "Fehlende Dateien werden heruntergeladen.\nGPU erfordert einen NVIDIA-Treiber für CUDA 13.2.",
+  "runtime.repair": "Reparieren",
+  "runtime.remove": "Entfernen",
+  "runtime.recommended": "Empfohlen",
+  "runtime.busy": "Eine Installation läuft bereits.",
+  "runtime.failed": "Installation fehlgeschlagen. Erneut versuchen oder CPU wählen.",
+  "runtime.check": "Entpacken und prüfen…",
   "settings.cpu_lite": "WD ViT v3 · CPU-Leichtversion (INT8)",
   "worker.pending": "Noch kein Treffer unter den analysierten Bildern",
   "worker.background": "Während der Analyse suchen",

@@ -1,4 +1,12 @@
 {
+  "runtime.title": "Bibliothèques d’analyse",
+  "runtime.help": "Les fichiers manquants seront téléchargés.\nLe GPU nécessite un pilote NVIDIA compatible CUDA 13.2.",
+  "runtime.repair": "Réparer",
+  "runtime.remove": "Supprimer",
+  "runtime.recommended": "Recommandé",
+  "runtime.busy": "Une installation est en cours.",
+  "runtime.failed": "Échec de l’installation. Réessayez ou choisissez CPU.",
+  "runtime.check": "Extraction et vérification…",
   "settings.cpu_lite": "WD ViT v3 · Version CPU légère (INT8)",
   "worker.pending": "Aucun résultat parmi les images déjà analysées",
   "worker.background": "Rechercher pendant l’analyse",

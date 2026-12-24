@@ -1,4 +1,12 @@
 {
+  "runtime.title": "分析程式庫",
+  "runtime.help": "請選擇執行環境。將下載缺少的檔案。\nGPU 需要支援 CUDA 13.2 的 NVIDIA 驅動程式。",
+  "runtime.repair": "修復",
+  "runtime.remove": "移除",
+  "runtime.recommended": "建議",
+  "runtime.busy": "另一個安裝程式正在執行。",
+  "runtime.failed": "安裝失敗。請重試或選擇 CPU。",
+  "runtime.check": "正在解壓縮並驗證…",
   "settings.cpu_lite": "WD ViT v3 · CPU 輕量版 (INT8)",
   "worker.pending": "已分析圖片中尚無相符項目",
   "worker.background": "繼續分析並前往搜尋",

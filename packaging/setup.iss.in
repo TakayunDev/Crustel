@@ -33,14 +33,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 ; Remove the following line to run in administrative install mode (install for all users).
 PrivilegesRequired=lowest
-#ifdef GPU
-OutputBaseFilename=CrustelSetup-{#MyAppVersion}-gpu
-DiskSpanning=yes
-DiskSliceSize=1900000000
-Compression=zip/1
-#else
 OutputBaseFilename=CrustelSetup-{#MyAppVersion}
-#endif
 SolidCompression=yes
 WizardStyle=modern
 
@@ -71,6 +64,9 @@ Source: "<dist_dir>\Crustel\tag_models.json"; DestDir: "{app}"; Flags: ignorever
 Source: "<dist_dir>\Crustel\_internal\*"; DestDir: "{app}\_internal"; Excludes: "crustel_launcher_settings.json"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "<dist_dir>\Crustel\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files.
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\runtimes"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

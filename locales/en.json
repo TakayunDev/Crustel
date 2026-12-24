@@ -1,4 +1,12 @@
 {
+  "runtime.title": "Analysis libraries",
+  "runtime.help": "Select a runtime. Missing files will be downloaded.\nGPU requires an NVIDIA driver supporting CUDA 13.2.",
+  "runtime.repair": "Repair",
+  "runtime.remove": "Remove",
+  "runtime.recommended": "Recommended",
+  "runtime.busy": "Another setup is running.",
+  "runtime.failed": "Setup failed. Retry or choose CPU.",
+  "runtime.check": "Extracting and checking…",
   "settings.cpu_lite": "WD ViT v3 · CPU Lite (INT8)",
   "worker.pending": "No match among analyzed images yet",
   "worker.background": "Keep analyzing and search",

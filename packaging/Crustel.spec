@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 from importlib.metadata import version
 import platform
 import shutil
@@ -97,6 +98,25 @@ sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
 catalog = Path(CONF["workpath"]) / "licenses.json"
 catalog.write_text(json.dumps(collect_licenses(sources), ensure_ascii=False), encoding="utf-8")
 a.datas.append((catalog.name, str(catalog), "DATA"))
+# Keep dependency discovery and hooks, but load PyTorch from the selected runtime.
+def shared(entry):
+    name = entry[0].replace("\\", "/").split("/")[0]
+    return (name.split(".")[0] not in {"torch", "torchvision", "torchgen", "functorch"}
+            and not name.startswith(("torch-", "torchvision-"))
+            and not any(part in {"torch", "torchvision", "torchvision.libs"}
+                        for part in Path(entry[1] or "").parts))
+
+if os.environ.get("CRUSTEL_RUNTIME_DIR"):
+    runtime_dir = Path(os.environ["CRUSTEL_RUNTIME_DIR"])
+    manifest = {v: json.loads((runtime_dir / f"{v}.json").read_text("utf-8")) for v in ("cpu", "gpu")}
+    release = json.loads((project_dir / "build/app_version.json").read_text("utf-8"))["version"]
+    repo = os.environ.get("GITHUB_REPOSITORY", "TakayunDev/Crustel")
+    manifest["url"] = f"https://github.com/{repo}/releases/download/{release}/"
+    (project_dir / "build/runtimes.json").write_text(json.dumps(manifest), encoding="utf-8")
+    a.pure = list(filter(shared, a.pure))
+    a.binaries = list(filter(shared, a.binaries))
+    a.datas = list(filter(shared, a.datas))
+    a.datas.append(("runtimes.json", str(project_dir / "build/runtimes.json"), "DATA"))
 pyz = PYZ(a.pure)
 
 exe = EXE(

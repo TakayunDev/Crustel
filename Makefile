@@ -18,7 +18,7 @@ SPEC_FILE := packaging/$(APP_NAME).spec
 
 all: build
 
-.PHONY: setup-gpu build-gpu installer-gpu
+.PHONY: setup-gpu build-gpu build-online
 setup-gpu: export UV_PROJECT_ENVIRONMENT := .venv-gpu
 setup-gpu:
 	uv sync --locked --no-group cpu --extra gpu
@@ -27,9 +27,11 @@ setup-gpu:
 build-gpu: setup-gpu
 	".venv-gpu/Scripts/python.exe" -m PyInstaller --noconfirm --clean --distpath dist-gpu --workpath build-gpu "$(SPEC_FILE)"
 
-installer-gpu: build-gpu
-	".venv-gpu/Scripts/python.exe" scripts/make_setup.py --dist-dir dist-gpu
-	"$(ISCC)" -Q -DGPU build/setup.iss
+build-online: export CRUSTEL_RUNTIME_DIR := dist
+build-online: check-deps setup-gpu
+	".venv-gpu/Scripts/python.exe" scripts/build_runtime.py dist
+	"$(PYTHON)" scripts/build_runtime.py dist
+	"$(PYTHON)" -m PyInstaller --noconfirm --clean "$(SPEC_FILE)"
 
 setup:
 	uv sync --locked
@@ -47,7 +49,7 @@ build: check-deps
 setup.iss: packaging/setup.iss.in scripts/make_version.py scripts/make_setup.py
 	"$(PYTHON)" scripts/make_setup.py --dist-dir "$(DIST_DIR)"
 
-installer: setup.iss
+installer: build-online setup.iss
 	"$(ISCC)" -Q build/setup.iss
 
 clean:

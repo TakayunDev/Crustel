@@ -1,4 +1,12 @@
 {
+  "runtime.title": "解析ライブラリ",
+  "runtime.help": "使用する環境を選んでください。未取得のライブラリはダウンロードします。\nGPU には CUDA 13.2 対応の NVIDIA ドライバーが必要です。",
+  "runtime.repair": "修復",
+  "runtime.remove": "削除",
+  "runtime.recommended": "推奨",
+  "runtime.busy": "別のセットアップが進行中です。",
+  "runtime.failed": "セットアップに失敗しました。再試行するか CPU を選んでください。",
+  "runtime.check": "展開・動作確認中…",
   "settings.cpu_lite": "WD ViT v3 · CPU軽量版 (INT8)",
   "worker.pending": "解析済みの画像に該当なし",
   "worker.background": "解析を続けて検索へ",

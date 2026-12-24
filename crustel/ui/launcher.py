@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from crustel.core.runtime import MANIFEST, Runtimes, recommended
+from crustel.ui.runtime_setup import configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
 from crustel.ui.trophy_room import TrophyRoom
@@ -113,6 +115,8 @@ class SettingsDialog(QDialog):
         self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
         self.auto_analyze.setChecked(settings.auto_analyze)
         form.addRow(self.auto_analyze)
+        if getattr(sys, "frozen", False) and MANIFEST.is_file():
+            form.addRow(button(t("runtime.title"), lambda: configure(self)))
         self.cpu_limit, self.cpu_percent = self.limit_slider("settings.cpu_limit", 1, settings.cpu_percent)
         self.gpu_limit, self.gpu_percent = self.limit_slider("settings.gpu_limit", 0, settings.gpu_limit)
         self.cpu_count = label("", muted=True)
@@ -377,12 +381,15 @@ class SingleWindowLauncher(QMainWindow):
         self.actions_by_key = {}
         for menu, key, callback, shortcut in (
             (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
+            (self.file_menu, "runtime.title", lambda: configure(self), ""),
             (self.file_menu, "common.reload_images", self.reload, "F5"),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
             (self.help_menu, "menu.about", self.about, ""),
         ):
+            if key == "runtime.title" and not (getattr(sys, "frozen", False) and MANIFEST.exists()):
+                continue
             action = menu.addAction("")
             action.triggered.connect(lambda checked=False, fn=callback: fn())
             if shortcut:
@@ -667,6 +674,13 @@ def main():
             print(json.dumps({"PySide6": PySide6.__file__, "shiboken6": shiboken6.__file__,
                               "Qt": qVersion(), "platform": app.platformName()}))
         return 0
+    if getattr(sys, "frozen", False) and MANIFEST.exists():
+        manager = Runtimes()
+        variant = manager.selected()
+        if not variant or not manager.ready(variant) or (variant == "gpu" and recommended() != "gpu"):
+            set_language(load_settings().lang)
+            if not configure():
+                return 0
     window = SingleWindowLauncher()
     app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)
     window.show()
