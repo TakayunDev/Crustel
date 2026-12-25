@@ -28,7 +28,7 @@ from crustel.core.app_logic import redownload_tag_model, stop_child_processes
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
-from crustel.core.library_cache import prune_library
+from crustel.core.library_cache import is_local_file, prune_library
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.tutorial import Tutorial
@@ -662,7 +662,8 @@ class SingleWindowLauncher(QMainWindow):
         index, self.pending_index = self.pending_index, None
         if not self.classifier.run_btn.isEnabled():
             return
-        count = sum(path.absolute() not in index for path in self.viewer.all_image_files)
+        count = sum(path.absolute() not in index and is_local_file(path)
+                    for path in self.viewer.all_image_files)
         if not count:
             return
         if self.settings.auto_analyze:

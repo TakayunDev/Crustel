@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -14,6 +16,37 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_cloud_file_attributes(self):
+        from crustel.core.library_cache import is_local_file
+        path = Path("photo.png")
+        for flags in (0, 0x100000, stat.FILE_ATTRIBUTE_OFFLINE, 0x40000, 0x400000):
+            info = SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=flags)
+            with self.subTest(flags=flags), patch.object(Path, "stat", return_value=info):
+                self.assertEqual(is_local_file(path), flags in (0, 0x100000))
+
+    @patch.object(classifier, "get_device", return_value="cpu")
+    @patch.object(classifier, "extract_wd_features")
+    def test_online_only_images_survive_rebuild(self, extract, _device):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "photos.npz"
+            local, remote, unseen = (root / name for name in ("a.png", "b.png", "c.png"))
+            for path in (local, remote, unseen):
+                path.touch()
+            classifier.save_cache(db, [remote], np.array([[.8]], dtype=np.float16),
+                                  ["sky"], ["a"], ["b"], ["c"])
+            extract.return_value = ([local], np.array([[.5]], dtype=np.float16), ["sky"])
+            with patch.object(classifier, "is_local_file", side_effect=lambda p: p == local):
+                classifier.main(root, db, use_cache=False)
+                self.assertEqual(extract.call_args.args[0], [local])
+                self.assertEqual(classifier._load_features(db)[0], [local, remote])
+                local.unlink()
+                classifier.main(root, db, use_cache=False)
+                extract.assert_called_once()
+                paths, matrix, _ = classifier._load_features(db)
+                self.assertEqual(paths, [remote])
+                self.assertAlmostEqual(float(matrix[0, 0]), .8, places=3)
+
     def test_cpu_lite_reuses_vit_weights_and_quantizes_linear_layers(self):
         from crustel.core.config_manager import CPU_LITE_MODEL
         from crustel.core.app_logic import redownload_tag_model

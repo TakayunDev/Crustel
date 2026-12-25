@@ -21,7 +21,7 @@ from torchvision import transforms
 from torchvision import io as vision_io
 from tqdm import tqdm
 
-from crustel.core.library_cache import confirmed_missing, prune_library
+from crustel.core.library_cache import confirmed_missing, is_local_file, prune_library
 from crustel.core.config_manager import CPU_LITE_MODEL, DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, model_repository
 from crustel.analysis import resource_limits as limits
 from crustel.core.live_tags import publish
@@ -1070,15 +1070,19 @@ def classify_event_or_clothing(
     return clothing_label if clothing_label is not None else "other_outfit"
 
 
-def scan_image_files(folder: Path) -> list[Path]:
-    """Describe the purpose of this function."""
+def scan_image_files(folder: Path) -> tuple[list[Path], bool]:
+    """Return local images and whether a rebuild must preserve unavailable rows."""
     if not folder.exists():
         raise FileNotFoundError(t("common.folder_not_found", path=folder))
-    return [
-        p
-        for p in sorted(folder.rglob("*"))
-        if p.is_file() and p.suffix.lower() in EXTENSIONS
-    ]
+    files = []
+    skipped = False
+    for path in folder.rglob("*"):
+        if path.suffix.lower() in EXTENSIONS:
+            if is_local_file(path):
+                files.append(path)
+            elif not path.is_dir():
+                skipped = True
+    return files, skipped
 
 
 def save_cache(
@@ -1154,7 +1158,13 @@ def main(
             print(t("common.folder_not_found", path=root), flush=True)
     if not available:
         return
-    current_files = sorted({p for root in available for p in scan_image_files(root)})
+    offline = len(available) != len(roots)
+    local_files = set()
+    for root in available:
+        images, skipped = scan_image_files(root)
+        local_files.update(images)
+        offline |= skipped
+    current_files = sorted(local_files)
     if not current_files:
         if not dry_run:
             prune_library(cache_file, roots, current_files)
@@ -1164,7 +1174,6 @@ def main(
     device = get_device(tag_model)
     recomputed_features = False
     cached = None
-    offline = len(available) != len(roots)
     if (use_cache or offline) and cache_file.exists():
         print(f"{t('worker.load')}: {cache_file}", flush=True)
         try:

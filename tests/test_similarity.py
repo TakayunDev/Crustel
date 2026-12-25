@@ -17,6 +17,17 @@ from crustel.core.app_logic import SimilaritySession, run_similar_search_process
 
 
 class SimilarityTests(TestCase):
+    def test_visual_rebuild_keeps_online_only_features(self):
+        with TemporaryDirectory() as folder:
+            db = Path(folder) / "visual.npz"
+            files = [Path(folder) / name for name in ("cached.png", "new.png")]
+            for path in files:
+                path.touch()
+            np.savez(db, files=[str(files[0])], V=np.ones((1, search.VISUAL_DIM)))
+            with patch.object(search, "is_local_file", return_value=False):
+                _, valid = search.load_or_build_visual_db(files, db, None, rebuild=True)
+            self.assertEqual(valid.tolist(), [True, False])
+
     def test_preset_ranking_uses_feature_groups(self):
         files = list(map(Path, "abc"))
         features = np.zeros((3, search.VISUAL_DIM), dtype=np.float32)

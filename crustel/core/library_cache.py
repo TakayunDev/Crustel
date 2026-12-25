@@ -3,6 +3,7 @@
 
 """Reconcile cached image rows with a completed library scan."""
 
+import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -13,6 +14,19 @@ import numpy as np
 
 _cleanup_lock = Lock()
 _rows = {"files", "X", "V", "top_labels", "sub_labels", "tier_paths"}
+
+# WinNT.h: OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS.
+# UNPINNED alone can still describe a fully downloaded file.
+_REQUIRES_DOWNLOAD = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000
+
+
+def is_local_file(path: Path) -> bool:
+    """Check availability without opening the image."""
+    try:
+        info = path.stat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & _REQUIRES_DOWNLOAD)
 
 
 def confirmed_missing(path: Path, roots: tuple[Path, ...]) -> bool:

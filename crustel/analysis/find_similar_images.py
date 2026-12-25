@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image
 from crustel.analysis import resource_limits as limits
 from crustel.core.live_tags import snapshot
+from crustel.core.library_cache import is_local_file
 from crustel.core.i18n_manager import t
 
 if TYPE_CHECKING:
@@ -167,12 +168,12 @@ def load_or_build_visual_db(
     n = len(files)
     cached_map: dict[str, np.ndarray] = {}
 
-    if not rebuild and visual_cache_path.exists():
+    if visual_cache_path.exists():
         try:
             with np.load(visual_cache_path, allow_pickle=False) as vdata:
                 c_files = vdata["files"].tolist()
                 c_feats = vdata["V"].astype(np.float32)
-            if c_feats.shape == (n, VISUAL_DIM) and c_files == list(map(str, files)):
+            if not rebuild and c_feats.shape == (n, VISUAL_DIM) and c_files == list(map(str, files)):
                 norms = np.linalg.norm(c_feats, axis=1, keepdims=True)
                 if np.all(norms > 0):
                     c_feats /= norms
@@ -188,11 +189,12 @@ def load_or_build_visual_db(
 
     for i, p in enumerate(files):
         vec = cached_map.get(str(p))
-        if vec is not None and vec.shape[0] == VISUAL_DIM and np.linalg.norm(vec) > 0:
+        valid = vec is not None and vec.shape[0] == VISUAL_DIM and np.linalg.norm(vec) > 0
+        if (rebuild or not valid) and is_local_file(p):
+            missing_tasks.append((i, str(p)))
+        elif valid:
             vis_matrix[i] = vec
             valid_mask[i] = True
-        elif p.is_file():
-            missing_tasks.append((i, str(p)))
 
     if missing_tasks:
         import torch
