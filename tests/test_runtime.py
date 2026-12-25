@@ -116,6 +116,45 @@ class RuntimeTests(TestCase):
         self.assertEqual((target / "example/module.pyd").read_bytes(), b"binary")
         self.assertFalse((target / "example.data").exists())
 
+    def test_setup_progress_tracks_install_and_reuse(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from crustel.ui import runtime_setup
+
+        app = QApplication.instance() or QApplication([])
+        panel = runtime_setup.SetupProgress()
+        self.addCleanup(panel.close)
+        self.partial.write_bytes(self.content)
+        states = []
+
+        def record(stage):
+            panel.show_stage(stage)
+            checked = [key for key, label in panel.steps.items()
+                       if label.isVisible() and label.text().startswith("✓")]
+            states.append((stage, checked, panel.bar.maximum()))
+
+        with patch.object(runtime_setup.subprocess, "run"):
+            job = runtime_setup.Installer(self.manager, "cpu", False)
+            job.stage.connect(record)
+            job.progress.connect(panel.bar.setValue)
+            job.run()
+            self.assertIsNone(job.error)
+            record(None)
+            self.assertEqual(panel.bar.value(), 100)
+            panel.hide()
+            job.run()
+            self.assertIsNone(job.error)
+        self.assertEqual(states, [
+            ("download", [], 100),
+            ("extract", ["download"], 0),
+            ("check", ["download", "extract"], 0),
+            (None, ["download", "extract", "check"], 100),
+            ("check", [], 0),
+        ])
+        self.assertTrue(panel.steps["download"].isHidden())
+        self.assertTrue(panel.steps["extract"].isHidden())
+
     def test_setup_selects_installed_runtime(self):
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -128,17 +167,24 @@ class RuntimeTests(TestCase):
         self.manager.install("cpu", lambda _: None)
 
         labels = []
+        footer = []
 
         def click():
             dialog = app.activeModalWidget()
             from PySide6.QtCore import Qt
             from PySide6.QtTest import QTest
             cpu, gpu = dialog.findChildren(runtime_setup.RuntimeCard)
+            menu = dialog.findChild(runtime_setup.QMenu)
+            buttons = dialog.findChild(QDialogButtonBox)
+            footer.append([a.text() for a in menu.actions() if a.isVisible()])
             labels.extend([dialog.windowIcon().isNull(), cpu.state.text(), gpu.state.text()])
             QTest.mouseClick(gpu, Qt.LeftButton, pos=gpu.rect().center())
+            footer.append(menu.parentWidget().isVisible())
             labels.extend([gpu.isChecked(), dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).text()])
             cpu.click()
             dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
+            footer.append([b.text() for b in buttons.buttons() if b.isVisible()])
+            footer.append(menu.parentWidget().isVisible())
 
         timer = QTimer()
         timer.setSingleShot(True)
@@ -152,6 +198,10 @@ class RuntimeTests(TestCase):
             probe.assert_called_once()
         timer.stop()
         self.assertFalse(labels[0])
+        self.assertEqual(footer, [
+            [runtime_setup.t("runtime.repair"), runtime_setup.t("runtime.remove")],
+            False, [runtime_setup.t("classifier.stop")], False,
+        ])
         self.assertEqual(labels[3:], [True, runtime_setup.t("runtime.install")])
         self.assertIn(runtime_setup.t("runtime.installed"), labels[1])
         self.assertIn(runtime_setup.t("runtime.missing"), labels[2])
