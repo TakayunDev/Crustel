@@ -611,7 +611,7 @@ class ClassifierPane(WorkerPane):
         self.run(work, done, t("classifier.running_status"))
 
 
-PRESETS = {"balanced": 65, "color": 10, "composition": 15, "outfit": 90, "mood": 55}
+PRESETS = {"balanced": 65, "color": 10, "composition": 15, "outfit": 90, "mood": 55, "avatar": 20}
 
 
 class HistoryThumbnail(QStyledItemDelegate):
@@ -733,6 +733,8 @@ class PickerPane(WorkerPane):
         self.preset_box.setToolTip(t("match.preset"))
         for i, key in enumerate(PRESETS):
             self.preset_box.setItemText(i, t("preset."+key))
+            if key == "avatar":
+                self.preset_box.setItemData(i, t("picker.avatar_hint"), Qt.ToolTipRole)
         for i, entry in enumerate(self.history):
             self.history_strip.item(i).setToolTip(self.history_tip(entry))
         for i, key in enumerate(MODES):

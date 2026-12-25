@@ -61,13 +61,18 @@ def _cache_files(settings: LauncherSettings):
         if matches:
             yield path
 
-    index = root / "collection.sqlite3"
-    if index.is_file() and not index.is_symlink():
+    for table, filename, expected in (
+        ("photos", "collection.sqlite3", ["path", "stamp", "day", "world", "name"]),
+        ("avatar_features", "avatar_features.sqlite3", ["model", "path", "stamp", "size", "vector"]),
+    ):
+        index = root / filename
+        if not index.is_file() or index.is_symlink():
+            continue
         uri = index.absolute().as_uri() + "?mode=ro&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as db:
             tables = db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-            columns = [row[1] for row in db.execute("PRAGMA table_info(photos)")]
-        if tables == [("photos",)] and columns == ["path", "stamp", "day", "world", "name"]:
+            columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
+        if tables == [(table,)] and columns == expected:
             yield index
 
 

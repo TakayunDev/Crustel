@@ -303,6 +303,7 @@ def find_query_indices(query: str, files: list[Path]) -> list[int]:
 
 
 FOCUS_TAGS = {
+    "avatar": set("hair eyes ears horns glasses bangs hairclip twintails ponytail".split()),
     "outfit": set("dress uniform shirt skirt jacket coat swimsuit bikini kimono yukata hoodie "
                   "pants shorts gloves boots shoes socks hat ribbon tie armor stockings outfit "
                   "costume sweater bow apron sleeves pantsu thighhighs bodysuit".split()),
@@ -349,6 +350,8 @@ def search_hybrid(
             columns = slice(0, 24) if preset == "color" else slice(24, VISUAL_DIM)
             vis_sims = focused_scores(norm_vis_feats, query_idx, vis_sims, columns)
         combined = np.where(vis_valid_mask, alpha * tag_sims + (1.0 - alpha) * vis_sims, tag_sims)
+        if preset == "avatar":
+            combined[~vis_valid_mask] = -1.0
     else:
         vis_sims = np.zeros_like(tag_sims)
         combined = tag_sims
@@ -419,6 +422,8 @@ def run_once(
 
     q_idx = matched[0]
     q_path = files[q_idx]
+    if preset == "avatar" and alpha < 1 and not vis_valid_mask[q_idx]:
+        print(t("worker.avatar_fallback"))
     print(f"\n{t('picker.query_label')} {q_path}")
     print(f"{t('worker.weights')}: {t('viewer.tags')} {alpha:.2f} / {t('worker.visual')} {1.0 - alpha:.2f} | {t('picker.top_label')} {top_k}")
 
@@ -474,9 +479,20 @@ class SearchIndex:
             self.tags = self.visual = self.mask = None
             self.files, self.tags = load_tag_db(self.db)
             self.focus = {}
+            self.avatar = self.avatar_mask = None
             self.version = version
             print(f"{t('worker.cached')}: {len(self.files)} ({self.db})")
-        if alpha < 1 and (self.visual is None or self.visual_version != _stamp(self.visual_db)):
+        if preset == "avatar" and alpha < 1:
+            from crustel.analysis.avatar_features import load_avatars
+            from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
+
+            model = os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
+            cache = self.db.with_name("avatar_features.sqlite3")
+            if self.avatar is None or self.avatar_version != _stamp(cache):
+                self.avatar, self.avatar_mask = load_avatars(
+                    self.files, cache.parent, model if model in TAG_MODELS else DEFAULT_TAG_MODEL)
+                self.avatar_version = _stamp(cache)
+        elif alpha < 1 and (self.visual is None or self.visual_version != _stamp(self.visual_db)):
             self.visual = self.mask = None
             self.visual, self.mask = load_or_build_visual_db(self.files, self.visual_db, device=None)
             self.visual_version = _stamp(self.visual_db)
@@ -485,7 +501,8 @@ class SearchIndex:
                 names = data["tag_names"].tolist() if "tag_names" in data else []
             self.focus[preset] = [i for i, name in enumerate(names)
                                   if not FOCUS_TAGS[preset].isdisjoint(name.split("_"))]
-        run_once(query, self.files, self.tags, self.visual, self.mask, alpha, top, 0.0, None,
+        visual, mask = (self.avatar, self.avatar_mask) if preset == "avatar" else (self.visual, self.mask)
+        run_once(query, self.files, self.tags, visual, mask, alpha, top, 0.0, None,
                  check_files=True, preset=preset, tag_columns=self.focus.get(preset, ()))
 
 

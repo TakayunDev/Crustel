@@ -17,6 +17,44 @@ from crustel.core.app_logic import SimilaritySession, run_similar_search_process
 
 
 class SimilarityTests(TestCase):
+    def test_avatar_cache_and_search(self):
+        from crustel.analysis import avatar_features
+        from crustel.core.config_manager import DEFAULT_TAG_MODEL
+        from crustel.core.library_cache import prune_library
+        from crustel.core.i18n_manager import t
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            files = [root / f"{i}.png" for i in range(3)]
+            for path in files:
+                Image.new("RGB", (16, 16)).save(path)
+            db = root / "tags.npz"
+            np.savez(db, files=list(map(str, files)), X=[[1, 0], [0, 1], [1, 0]],
+                     tag_names=["blue_eyes", "red_hair"])
+            index = search.SearchIndex(db, root / "visual.npz")
+            log = io.StringIO()
+            with patch.object(avatar_features, "make_encoder") as factory, redirect_stdout(log):
+                factory.return_value.side_effect = [np.array([1, 0]), np.array([1, 0]), None]
+                index.search(str(files[0]), .2, 3, "avatar")
+                self.assertIn(str(files[1]), log.getvalue())
+                self.assertNotIn(str(files[2]), log.getvalue())
+                self.assertIsNone(index.visual)
+                index.search(str(files[2]), .2, 3, "avatar")
+                self.assertIn(t("worker.avatar_fallback"), log.getvalue())
+                _, valid = avatar_features.load_avatars(files, root, DEFAULT_TAG_MODEL)
+                self.assertEqual(valid.tolist(), [True, True, False])
+                factory.assert_called_once()
+                files[0].unlink()
+                prune_library(db, [root], files[1:])
+                import sqlite3
+                from contextlib import closing
+                with closing(sqlite3.connect(root / "avatar_features.sqlite3")) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM avatar_features").fetchone()[0], 2)
+                factory.return_value.side_effect = [np.array([0, 1])]
+                Image.new("RGB", (80, 80)).save(files[2])
+                _, valid = avatar_features.load_avatars(files, root, DEFAULT_TAG_MODEL)
+                self.assertEqual(valid.tolist(), [False, True, True])
+
     def test_visual_rebuild_keeps_online_only_features(self):
         with TemporaryDirectory() as folder:
             db = Path(folder) / "visual.npz"

@@ -3,7 +3,9 @@
 
 """Reconcile cached image rows with a completed library scan."""
 
+import sqlite3
 import stat
+from contextlib import closing
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -91,3 +93,11 @@ def prune_library(db, roots, files):
     with _cleanup_lock:
         prune_archive(db, roots, present, "X")
         prune_archive(db.with_name("visual_features.npz"), roots, present, "V")
+        cache = db.with_name("avatar_features.sqlite3")
+        if cache.is_file() and not cache.is_symlink():
+            with closing(sqlite3.connect(cache)) as conn:
+                paths = conn.execute("SELECT DISTINCT path FROM avatar_features")
+                removed = [(p,) for p, in paths if Path(p) not in present and confirmed_missing(Path(p), roots)]
+                if removed:
+                    with conn:
+                        conn.executemany("DELETE FROM avatar_features WHERE path=?", removed)
