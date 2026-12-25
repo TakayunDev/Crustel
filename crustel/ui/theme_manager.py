@@ -189,6 +189,10 @@ def apply_theme(app, theme="system"):
         }}
         QLabel[muted="true"] {{ color: {muted}; }}
         QWidget#imageDetails {{ background: {content}; border-radius: 8px; }}
+        QLabel#similarityPreview {{
+            background: {card}; border: 1px solid {border}; border-radius: 6px;
+        }}
+        QLabel#similarityPreview QLabel {{ color: {fg}; background: transparent; }}
         QTextBrowser#imageTags {{ background: transparent; border: none; padding: 0; }}
         QPushButton#tagMore {{
             padding: 1px 8px; color: {fg}; background: {button_bg}; border: 1px solid {border};

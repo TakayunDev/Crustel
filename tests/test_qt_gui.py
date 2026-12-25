@@ -711,6 +711,17 @@ class QtGuiTests(TestCase):
         path.write_text('{"theme":"unknown"}')
         self.assertEqual(load_settings(path).theme, "system")
 
+    def test_similarity_preview_tracks_theme(self):
+        from crustel.ui.theme_manager import PALETTES
+
+        self.addCleanup(self.win.apply_current_theme)
+        matches = self.win.picker.matches
+        for theme in ("pink", "dark"):
+            self.win.apply_current_theme(override=theme)
+            image = matches.preview.grab().toImage()
+            self.assertEqual(image.pixelColor(10, 10).name(), PALETTES[theme][1])
+            self.assertEqual(matches.caption.palette().windowText().color().name(), PALETTES[theme][2])
+
     def test_arctic_colors_after_pink_preview(self):
         self.addCleanup(self.win.apply_current_theme)
         self.win.apply_current_theme(override="pink")

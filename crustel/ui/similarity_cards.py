@@ -86,7 +86,7 @@ class MatchDelegate(QStyledItemDelegate):
         self.viewport.installEventFilter(self)
         self.preview = QLabel(pane, Qt.ToolTip | Qt.WindowTransparentForInput)
         self.preview.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.preview.setStyleSheet("QLabel { background:#192335; color:white; border-radius:6px; }")
+        self.preview.setObjectName("similarityPreview")
         layout = QVBoxLayout(self.preview)
         self.left, self.right = QLabel(), QLabel()
         for image in (self.left, self.right):
@@ -218,7 +218,7 @@ class MatchDelegate(QStyledItemDelegate):
         clip = QPainterPath()
         clip.addRoundedRect(r.toRectF(), 7, 7)
         p.setClipPath(clip)
-        p.fillRect(r, QColor("#253552"))
+        p.fillRect(r, option.palette.button())
         icon = model.icons.get(path)
         if icon and not icon.isNull():
             draw_cover(p, icon, r)
