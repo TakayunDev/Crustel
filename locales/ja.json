@@ -174,7 +174,7 @@
   "common.dock": "元に戻す",
   "classifier.categories": "カテゴリ一覧",
   "viewer.world_search": "ワールド名で検索",
-  "viewer.tag_keyword": "キーワードでタグを検索",
+  "viewer.tag_keyword": "日本語・英語でタグ検索",
   "viewer.date_range": "期間指定",
   "viewer.date_start": "開始日を選択",
   "viewer.date_end": "終了日を選択",

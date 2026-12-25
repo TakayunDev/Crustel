@@ -27,6 +27,7 @@ from crustel.core.i18n_manager import folder_title, get_language, t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
+from crustel.core.tag_aliases import japanese_terms
 from crustel.ui.qt_support import IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
 
 
@@ -138,6 +139,18 @@ class ShelfButton(QPushButton):
         painter.drawPath(self.symbol)
 
 
+class TagNames(QStringListModel):
+    """Keep the English tag in EditRole while matching bilingual display labels."""
+
+    def data(self, index, role=Qt.DisplayRole):
+        original = super().data(index, role)
+        if role == Qt.DisplayRole and original:
+            terms = japanese_terms(original)
+            if terms:
+                return f"{original}  ·  {' / '.join(terms)}"
+        return original
+
+
 class ViewerPane(QGroupBox):
     similar = Signal(object)
     explored = Signal()
@@ -176,8 +189,9 @@ class ViewerPane(QGroupBox):
         self.toggle = IconButton("view", self.switch_mode)
         self.tag_input = QLineEdit()
         self.tag_input.setClearButtonEnabled(True)
-        self.tag_names = QStringListModel(self)
+        self.tag_names = TagNames(self)
         self.tag_candidates = QCompleter(self.tag_names, self)
+        self.tag_candidates.setCompletionRole(Qt.DisplayRole)
         self.tag_candidates.setCaseSensitivity(Qt.CaseInsensitive)
         self.tag_candidates.setFilterMode(Qt.MatchContains)
         self.tag_input.setCompleter(self.tag_candidates)
@@ -1087,17 +1101,20 @@ class ViewerPane(QGroupBox):
             return
         self.tag_candidates.setCompletionPrefix(query)
         model = self.tag_candidates.completionModel()
-        names = [model.index(i, 0).data() for i in range(model.rowCount())]
-        tag = next((name for name in names if name.casefold() == query.casefold()), None)
-        if not tag and len(names) > 1:
+        candidates = [model.index(i, 0) for i in range(model.rowCount())]
+        exact = [item for item in candidates if query.casefold() in (
+            item.data(Qt.EditRole).casefold(), item.data().casefold()
+        ) or query in japanese_terms(item.data(Qt.EditRole))]
+        if len(exact or candidates) > 1:
             self.tag_candidates.complete()
             return
-        if not names:
+        if not candidates:
             self.tag_feedback.show()
             self.tag_feedback.setText(t("worker.pending" if self.classifier.live else "common.no_result"))
             return
-        tag = tag or names[0]
-        self.tag_input.setText(tag)
+        selected = (exact or candidates)[0]
+        tag = selected.data(Qt.EditRole)
+        self.tag_input.setText(tag if query.isascii() else selected.data())
         self._search_tags((tag,))
 
     def _open_tag(self, position: int, *, combine: bool = False):

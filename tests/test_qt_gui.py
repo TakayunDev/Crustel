@@ -1179,6 +1179,35 @@ class QtGuiTests(TestCase):
         self.assertEqual(self.viewer.status.toolTip(), str(self.files[0]))
         self.assertIn(self.files[0].name, self.viewer.status.text())
 
+    def test_japanese_tag_search_and_live_completion(self):
+        view = self.viewer
+        view.tag_input.setText("月")
+        QTest.keyClick(view.tag_input, Qt.Key_Return)
+        self.assertEqual(view._result_tags, ("moon",))
+        self.assertEqual(view.image_files, self.files[::2])
+        view.add_tags({self.files[2]: {"night_sky": .97, "blue_hair": .86, "cat_ears": .81}})
+        view.tag_input.setText("空")
+        view.tag_button.click()
+        self.assertEqual(view._result_tags, ("sky",))
+        self.assertEqual(view.image_files, self.files[:2])
+        for query, expected in (("ねこみみ", "cat_ears"), ("ネコミミ", "cat_ears"),
+                                ("青髪", "blue_hair"), ("夜空", "night_sky")):
+            with self.subTest(query=query):
+                view.search_tag(query)
+                self.assertEqual(view._result_tags, (expected,))
+                self.assertEqual(view.image_files, self.files[2:])
+        view.tag_candidates.setCompletionPrefix("空")
+        model = view.tag_candidates.completionModel()
+        self.assertEqual(model.rowCount(), 2)
+        label = next(model.index(i, 0).data() for i in range(2) if "夜空" in model.index(i, 0).data())
+        view.tag_candidates.activated[str].emit(label)
+        self.assertEqual(view._result_tags, ("night_sky",))
+        view.set_tag_index({self.files[0]: {"custom_tag": .9}})
+        view.search_tag("custom_tag")
+        self.assertEqual(view._result_tags, ("custom_tag",))
+        view.search_tag("青髪")
+        self.assertTrue(view.tag_feedback.isVisible())
+
     def test_tag_keyword_search(self):
         view = self.viewer
         view.tag_input.setText("OO")

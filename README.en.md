@@ -47,6 +47,7 @@ The first search may take a while as Crustel checks the colors and shapes in you
 
 Click the calendar icon beside tag search and choose a day to see its photos. Dots mark days with photos. Enable **Date range** and select two dates to include both endpoints. Choose **Today** for today’s photos. Select **All** to see the entire library. Dates come from VRChat filenames or, if unavailable, file modification dates.
 
+- **Search by tag** — Type an English tag or a Japanese term such as 桜, 猫耳 or 青髪. The suggestions show Japanese aliases for tags in the built-in dictionary.
 - **Filter by tag** — Click a tag above the image. Hold Ctrl and click another tag to find images that match both.
 - **Check when a photo was taken** — Select an image and click the info icon (ⓘ) above the grid to see the date and camera name if recorded.
 - **Copy image** — Right-click to copy the full-resolution image to the clipboard.
