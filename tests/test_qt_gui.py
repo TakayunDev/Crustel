@@ -1119,6 +1119,35 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.mode, mode)
             self.assertEqual(view.image_files, self.files[1:])
 
+    def test_face_group_worker_and_rename(self):
+        from crustel.analysis import avatar_features, face_groups
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        model = self.settings.tag_model
+        with patch.object(avatar_features, "make_encoder") as factory:
+            factory.return_value.side_effect = [np.array(v) for v in ([1, 0], [1, 0], [0, 1])]
+            avatar_features.load_avatars(self.files, self.root, model)
+        pane.faces.click()
+        pane.face_run.click()
+        self.wait_for(lambda: len(pane.face_groups) == 2)
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(self.viewer.image_files, self.files[:2])
+        pane.face_name.setText("  ミナ  ")
+        pane.face_save.click()
+        self.assertEqual(self.viewer.folder[-1], "ミナ")
+        pane.up.click()
+        self.assertFalse(pane.faces.isChecked())
+        self.assertEqual(pane.keys, ["nature"])
+        face_groups.classify(self.files[::-1], self.root, model, self.settings.image_roots)
+        pane.faces.click()
+        self.wait_for(lambda: len(pane.face_groups) == 2)
+        self.assertEqual(pane.face_title(pane.keys[0]), "ミナ")
+        pane.choose(pane.categories.images.index(0))
+        pane.face_name.clear()
+        pane.face_save.click()
+        self.assertFalse(face_groups.albums(self.settings)[pane.keys[0]][0])
+
     def test_open_image_category_from_viewer_and_search(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[1] in pane.locations)

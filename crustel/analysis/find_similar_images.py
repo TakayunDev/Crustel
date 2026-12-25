@@ -509,7 +509,17 @@ class SearchIndex:
 def serve(db, visual_db):
     index = SearchIndex(db, visual_db)
     for request in sys.stdin:
-        index.search(*json.loads(request))
+        args = json.loads(request)
+        if isinstance(args, dict) and "faces" in args:
+            from crustel.analysis.face_groups import classify
+            from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
+
+            model = os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
+            with np.load(db, allow_pickle=False) as data:
+                files = list(map(Path, data["files"].tolist()))
+            classify(files, db.parent, model if model in TAG_MODELS else DEFAULT_TAG_MODEL, args["faces"])
+        else:
+            index.search(*args)
         print("CRUSTEL_SEARCH_DONE", flush=True)
 
 

@@ -313,6 +313,15 @@ class SimilaritySession:
                 raise
 
 
+def run_face_groups(settings, report, cancel):
+    worker = SimilaritySession()
+    try:
+        return worker.request(Path(settings.db_path()), _build_child_env(settings),
+                              {"faces": list(map(str, settings.image_roots))}, report, cancel)
+    finally:
+        worker.close()
+
+
 def run_similar_search_process(
     query: str,
     db_path: str,

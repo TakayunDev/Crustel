@@ -22,8 +22,9 @@ from PySide6.QtWidgets import (
 
 from crustel.core.app_logic import (
     SimilaritySession, estimate_progress_from_line, remaining_seconds_from_line,
-    run_classify_process, run_similar_search_process,
+    run_classify_process, run_face_groups, run_similar_search_process,
 )
+from crustel.analysis import face_groups
 from crustel.core.i18n_manager import t
 from crustel.core.live_tags import LiveTags, READY
 from crustel.ui.image_grid import ImageGrid
@@ -445,13 +446,31 @@ class ClassifierPane(WorkerPane):
         self.level = ()
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
-        self.layout_box.addWidget(row(self.up, self.location, self.rebuild_btn, self.run_btn))
+        self.faces = button("", self.toggle_faces)
+        self.faces.setCheckable(True)
+        self.face_run = button("", self.classify_faces)
+        self.face_run.hide()
+        self.face_groups = {}
+        self.face_generation = 0
+        self.face_name = QLineEdit()
+        self.face_name.setMaxLength(80)
+        self.face_name.returnPressed.connect(self.rename_face)
+        self.face_save = button("", self.rename_face)
+        self.face_editor = row(self.face_name, self.face_save)
+        self.face_editor.hide()
+        self.layout_box.addWidget(row(self.up, self.location, self.faces, self.face_run,
+                                      self.rebuild_btn, self.run_btn))
+        self.layout_box.addWidget(self.face_editor)
         self.layout_box.addWidget(self.categories, 1)
         self.add_progress(self.stop_btn)
         self.generation = 0
         self.refresh_language()
 
     def refresh_language(self):
+        self.faces.setText(t("faces.tab"))
+        self.face_run.setText(t("faces.run"))
+        self.face_name.setPlaceholderText(t("faces.name"))
+        self.face_save.setText(t("faces.save"))
         self.setTitle(t("classifier.title"))
         self.log_btn.refresh_language()
         self.run_btn.setText(t("classifier.run"))
@@ -461,12 +480,103 @@ class ClassifierPane(WorkerPane):
         self.update_location()
 
     def update_location(self):
+        if self.faces.isChecked():
+            self.location.setText(t("faces.tab"))
+            self.location.setToolTip(t("faces.run"))
+            self.up.setEnabled(True)
+            return
         title = " / ".join(self.level) or t("classifier.categories")
         self.location.setText(title)
         self.location.setToolTip(title)
         self.up.setEnabled(bool(self.level))
 
+    def toggle_faces(self):
+        enabled = self.faces.isChecked()
+        self.face_run.setVisible(enabled)
+        self.rebuild_btn.setVisible(not enabled)
+        self.run_btn.setVisible(not enabled)
+        self.face_editor.hide()
+        if enabled:
+            self.load_faces()
+        else:
+            self.show_level(self.level)
+
+    def load_faces(self):
+        self.face_generation += 1
+        generation = self.face_generation
+        self.face_groups = {}
+        self.display_faces()
+        if not hasattr(self, "settings"):
+            return
+
+        def loaded(groups):
+            if generation == self.face_generation and self.faces.isChecked():
+                self.face_groups = groups
+                self.display_faces()
+                self.status.setText(t("common.done") if groups else t("faces.empty"))
+
+        self.tasks.run(partial(face_groups.albums, self.settings), loaded, self.face_error)
+
+    def face_error(self, error):
+        self.status.setText(t("common.error"))
+        self.log.appendPlainText(str(error))
+        self.log_btn.setChecked(True)
+
+    def face_title(self, group):
+        return self.face_groups[group][0] or f"{t('faces.tab')} {group}"
+
+    def display_faces(self):
+        self.update_location()
+        self.face_editor.hide()
+        self.keys = sorted(self.face_groups, key=lambda g: (-len(self.face_groups[g][1]), g))
+        self.albums = [self.face_groups[g][1] for g in self.keys]
+        self.categories.images.replace([(f"{self.face_title(g)}  ({len(paths):,})", paths[0])
+                                        for g, paths in zip(self.keys, self.albums)])
+        self.categories.itemDelegate().albums = self.albums
+
+    def rename_face(self):
+        if not self.faces.isChecked() or not self.face_save.isEnabled() or self.face_editor.isHidden():
+            return
+        group = self.edit_group
+        name = self.face_name.text().strip()
+        try:
+            face_groups.rename(self.settings, group, name)
+        except Exception as error:
+            self.face_error(error)
+            return
+        self.face_groups[group] = name, self.face_groups[group][1]
+        self.display_faces()
+        self.categories.select(self.keys.index(group))
+        self.choose(self.categories.currentIndex())
+
+    def classify_faces(self):
+        settings = self.settings
+        if not Path(settings.db_path()).is_file():
+            self.status.setText(t("faces.first"))
+            return
+        self.cancel_event = Event()
+
+        def done(success):
+            if settings is not self.settings:
+                return
+            if not success:
+                self.status.setText(t("classifier.stopped"))
+                self.progress.setValue(0)
+            elif self.faces.isChecked():
+                self.load_faces()
+            else:
+                self.status.setText(t("common.done"))
+
+        work = partial(run_face_groups, settings, lambda line: self.line.emit(line, 0), self.cancel_event)
+        self.run(work, done, t("faces.run"))
+
     def show_level(self, level):
+        if self.faces.isChecked():
+            self.faces.setChecked(False)
+            self.face_run.hide()
+            self.face_editor.hide()
+            self.rebuild_btn.show()
+            self.run_btn.show()
         self.level = level
         self.update_location()
         groups = self.groups[level[0]] if level else self.groups
@@ -485,6 +595,12 @@ class ClassifierPane(WorkerPane):
     def choose(self, index):
         if not index.isValid():
             return
+        if self.faces.isChecked():
+            group = self.edit_group = self.keys[index.row()]
+            self.face_name.setText(self.face_groups[group][0])
+            self.face_editor.show()
+            self.selected.emit((t("faces.tab"), self.face_title(group)), self.albums[index.row()], -1)
+            return
         folder = (*self.level, self.keys[index.row()])
         paths = self.albums[index.row()]
         if not self.level:
@@ -492,7 +608,9 @@ class ClassifierPane(WorkerPane):
         self.selected.emit(folder, paths, -1)
 
     def go_up(self):
-        if self.level:
+        if self.faces.isChecked():
+            self.faces.click()
+        elif self.level:
             self.show_level(())
 
     def category_actions(self, path):
@@ -523,7 +641,8 @@ class ClassifierPane(WorkerPane):
                 return
             self.groups, self.locations = result
             self.categories_changed.emit()
-            self.show_level(())
+            if not self.faces.isChecked():
+                self.show_level(())
 
         def failed(exc):
             if token == self.generation:
@@ -533,6 +652,9 @@ class ClassifierPane(WorkerPane):
         self.tasks.run(partial(load_categories, Path(self.settings.db_path())), loaded, failed)
 
     def refresh_stop(self):
+        self.face_run.setEnabled(self.run_btn.isEnabled())
+        self.face_save.setEnabled(self.run_btn.isEnabled())
+        self.faces.setEnabled(self.run_btn.isEnabled())
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
         super().refresh_stop()
 

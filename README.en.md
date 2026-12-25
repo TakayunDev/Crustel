@@ -39,6 +39,8 @@ Open **Balanced** to choose a preset. Color emphasizes color distribution, Compo
 
 **Avatar** estimates one head region per image with the WD model on first use. It compares cropped features and hair and eye tags with a default tag weight of 20%. Small faces and groups can lead to incorrect crops. Searches fall back to tags when the query has no detectable face. Clearing the cache removes the saved features in `avatar_features.sqlite3`.
 
+In Categories, choose **Faces → Group faces** after analysis. Select a group, enter a name and click **Save**. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory and survive cache cleanup.
+
 Use the stack icon at the right of the history strip to switch between one and two rows. Searching from a result shows the chain length beside the thumbnails.
 
 Use the gear to adjust the tag weight and result count, then click the magnifying glass beside the search field to run the search again. Hover over the exploration mode to see its filters. The buttons below the results open the viewer, copy selected files to the output folder, and toggle the log.
