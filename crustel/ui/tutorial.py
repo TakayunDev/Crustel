@@ -58,7 +58,7 @@ class Tutorial(QDialog):
         self.run = button("", self.start_analysis, True)
         self.run.setMinimumHeight(42)
         self.stop = stop_button(self.classifier.cancel)
-        self.background = button("", self.accept)
+        self.background = button("", self.continue_to_search)
         self.analysis_actions = row(None, self.background, self.log_toggle, self.stop)
         self.analysis_status = label()
         self.analysis_status.setWordWrap(True)
@@ -116,6 +116,11 @@ class Tutorial(QDialog):
     def folder_exists(self):
         path = self.parent().settings.img_dir.strip()
         return bool(path) and Path(path).is_dir()
+
+    def continue_to_search(self):
+        if self.navigation_locked():
+            self.index = STEPS.index("similar")
+            self.refresh_language()
 
     def start_analysis(self):
         self.log_toggle.setChecked(True)

@@ -1504,7 +1504,10 @@ class QtGuiTests(TestCase):
             try:
                 self.assertTrue(guide.background.isVisible())
                 guide.background.click()
-                self.assertFalse(guide.isVisible())
+                self.assertTrue(guide.isVisible())
+                self.assertIn(t("tutorial.similar.title"), guide.heading.text())
+                self.assertTrue(guide.next.isEnabled())
+                self.assertFalse(guide.background.isVisible())
                 self.wait_for(lambda: "cloud" in self.viewer.tag_names.stringList())
                 self.wait_for(lambda: self.viewer.cards[0].value == 2)
                 count = t("memory.analyzed", n=2, total=3)
