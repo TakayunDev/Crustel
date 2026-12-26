@@ -230,7 +230,7 @@
   "classifier.categories": "카테고리",
   "viewer.world_search": "월드 이름으로 검색",
   "viewer.semantic": "문장 검색",
-  "viewer.sentence": "장면을 설명하세요",
+  "viewer.sentence": "얼굴 이름 또는 장면",
   "viewer.semantic_loading": "모델 준비 중 (최초 약 1.1 GB)",
   "viewer.tag_keyword": "태그 키워드 입력",
   "viewer.date_range": "기간 지정",

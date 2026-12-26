@@ -230,7 +230,7 @@
   "classifier.categories": "Categories",
   "viewer.world_search": "Search by world name",
   "viewer.semantic": "Natural language search",
-  "viewer.sentence": "Describe a scene",
+  "viewer.sentence": "Face name or scene",
   "viewer.semantic_loading": "Preparing model (first download ~1.1 GB)",
   "viewer.tag_keyword": "Enter a tag keyword",
   "viewer.date_range": "Date range",

@@ -230,7 +230,7 @@
   "classifier.categories": "分类",
   "viewer.world_search": "按世界名称搜索",
   "viewer.semantic": "语义搜索",
-  "viewer.sentence": "描述场景",
+  "viewer.sentence": "人脸名称或场景",
   "viewer.semantic_loading": "正在准备模型（首次约 1.1 GB）",
   "viewer.tag_keyword": "输入标签关键词",
   "viewer.date_range": "指定日期范围",

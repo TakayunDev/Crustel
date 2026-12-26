@@ -174,6 +174,7 @@ class FaceNameEdit(QLineEdit):
 
 class ViewerPane(QGroupBox):
     semantic_progress = Signal(object, object)
+    semantic_scope = Signal(object, object, int, str)
     similar = Signal(object)
     explored = Signal()
     indexing = Signal(int, int)
@@ -218,6 +219,7 @@ class ViewerPane(QGroupBox):
         self.semantic_mode = QCheckBox()
         self.semantic_mode.toggled.connect(self.search_mode_changed)
         self.semantic_progress.connect(self.update_semantic_progress)
+        self.semantic_scope.connect(self.show_semantic_scope)
         self.semantic_status = button("", self.cancel_semantic)
         self.semantic_status.hide()
         self.log = AnalysisLog()
@@ -845,7 +847,7 @@ class ViewerPane(QGroupBox):
         title = " / ".join(folder) if category else folder_title(folder or t("viewer.bc_all"))
         if self._result_tags:
             title = " AND ".join(self._result_tags)
-        elif self._search_result_badges:
+        elif self._search_result_badges and not category:
             title = t("viewer.bc_search")
         if period:
             title = str(period)
@@ -969,12 +971,12 @@ class ViewerPane(QGroupBox):
             self.go("grid" if self.mode == "single" else "single", self.image_files,
                     number, self.folder, self._search_result_badges, self._result_tags)
 
-    def show_search_results(self, items, selected_idx=0, *, result_tags=(), single=False):
+    def show_search_results(self, items, selected_idx=0, *, result_tags=(), single=False, face_labels=()):
         if items:
             badges = {path: raw.partition("]")[0] + "] " if "]" in raw else raw + " "
                       for raw, path in items}
             self.go("single" if single else "grid", [p for _, p in items],
-                    max(0, min(selected_idx, len(items)-1)), badges=badges, tags=result_tags)
+                    max(0, min(selected_idx, len(items)-1)), folder=face_labels or None, badges=badges, tags=result_tags)
 
     def find(self):
         if self.current_idx >= 0:
@@ -1264,7 +1266,18 @@ class ViewerPane(QGroupBox):
         self.semantic_status.setToolTip(details)
         self.semantic_status.setText(f"{summary}  ·  {t('classifier.stop')}")
 
+    def show_semantic_scope(self, stop, labels, count, model):
+        if stop is not self.semantic_stop or stop.is_set():
+            return
+        if labels:
+            self.log.appendPlainText(f"{t('faces.tab')}  ·  {' + '.join(labels)}  ·  {t('viewer.count_suffix', count=count)}")
+        if model and count:
+            self.semantic_status.setText(f"{model}  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
+            self.semantic_status.setToolTip(self.semantic_status.text())
+            self.log.appendPlainText(f"{model}  ·  {count:,} {t('worker.unit')}")
+
     def search_sentence(self, query):
+        from crustel.analysis.face_query import resolve
         from crustel.analysis.semantic import search
 
         if self.semantic_stop:
@@ -1278,17 +1291,27 @@ class ViewerPane(QGroupBox):
         roots, directory = self.collection.roots, self.collection.file.parent
         self.tag_feedback.hide()
         model = self.classifier.settings.semantic_model
-        self.semantic_status.setText(f"{model}  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
+        loading = self.classifier.face_load_job
+        albums = self.classifier.face_groups.copy()
+        self.semantic_status.setText(f"{t('viewer.semantic')}  ·  {t('classifier.stop')}")
         started = monotonic()
-        self.log.appendPlainText(f"{model}  ·  {t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
+        self.log.appendPlainText(f"{t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
         self.semantic_status.setToolTip(self.semantic_status.text())
         self.semantic_status.show()
         for control in (self.tag_button, self.tag_input, self.semantic_mode):
             control.setEnabled(False)
 
         def work():
-            return search(query, files, roots, directory, lambda: stop.is_set() or self.tasks.closed,
-                          partial(self.semantic_progress.emit, stop), model=model)
+            groups = loading.result() if loading is not None else albums
+            scene, labels, candidates = resolve(query, groups, files)
+            if stop.is_set() or self.tasks.closed:
+                return None
+            self.semantic_scope.emit(stop, labels, len(candidates), model if scene else "")
+            if not candidates or not scene:
+                return labels, candidates, False
+            ranked = search(scene, candidates, roots, directory, lambda: stop.is_set() or self.tasks.closed,
+                            partial(self.semantic_progress.emit, stop), model=model)
+            return labels, ranked, True
 
         def finish(items, error=None):
             result = "common.cancel" if stop.is_set() else "common.error" if error else "common.done"
@@ -1304,8 +1327,12 @@ class ViewerPane(QGroupBox):
                 return
             if error:
                 QMessageBox.warning(self, t("common.error"), str(error))
-            elif items:
-                self.show_search_results(items)
+            elif items and items[1]:
+                labels, matches, ranked = items
+                if ranked:
+                    self.show_search_results(matches, face_labels=labels)
+                else:
+                    self.go("grid", matches, folder=labels)
             else:
                 self.tag_feedback.setText(t("common.no_result"))
                 self.tag_feedback.show()

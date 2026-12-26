@@ -16,6 +16,22 @@ from crustel.core.library_cache import prune_library
 
 
 class SentenceSearch(TestCase):
+    def test_face_query(self):
+        from crustel.analysis.face_query import resolve
+        files = [Path(f"{i}.png") for i in range(5)]
+        groups = {1: ("ミナ", files[:2]), 2: ("ミナト", files[2:3]), 3: ("ミナ", files[3:4]),
+                  4: ("Ren", files[1:3]), 5: ("空", files[4:]), 6: ("", files[:1])}
+        self.assertEqual(resolve("ミナ", groups, files)[2], [files[0], files[1], files[3]])
+        self.assertEqual(resolve("ミナト", groups, files), ("", ("ミナト",), files[2:3]))
+        self.assertEqual(resolve("ミナとＲＥＮ", groups, files), ("", ("ミナ", "Ren"), files[1:2]))
+        self.assertEqual(resolve("ミナとRenが海にいる", groups, files)[0], "海にいる")
+        self.assertEqual(resolve("ミナ はなび", groups, files)[0], "はなび")
+        self.assertEqual(resolve("#6", groups, files)[2], files[:1])
+        self.assertEqual(resolve("#1 #2", groups, files)[2], [])
+        self.assertEqual(resolve("@空 海", groups, files), ("海", ("空",), files[4:]))
+        for query in ("夕焼け空", "children", "rental car", "雨の街"):
+            self.assertEqual(resolve(query, groups, files), (query, (), files))
+
     def test_cancel_resume_update_and_prune(self):
         with TemporaryDirectory() as folder, patch.object(semantic, "Encoder") as factory:
             root = Path(folder)

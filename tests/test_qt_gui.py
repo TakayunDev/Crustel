@@ -1871,6 +1871,35 @@ class QtGuiTests(TestCase):
         self.assertEqual(env["CRUSTEL_FACE_MODEL"], selected.face_encoder)
         self.assertEqual(env["CRUSTEL_FACE_DETECTOR"], selected.face_detector)
 
+    def test_face_sentence_search(self):
+        from crustel.analysis.face_groups import Albums
+        view, pane = self.viewer, self.win.classifier
+        self.wait_for(lambda: pane.face_load_job is None)
+        pane.face_groups = Albums()
+        pane.face_groups.update({1: ("ミナ", self.files[:2]), 2: ("ユイ", self.files[1:])})
+        pane.hide_sparse.setChecked(True)
+        pane.display_faces()
+        view.semantic_mode.click()
+
+        def submit(query):
+            view.tag_input.setText(query)
+            QTest.keyClick(view.tag_input, Qt.Key_Return)
+            self.wait_for(lambda: view.semantic_stop is None)
+
+        with patch("crustel.analysis.semantic.search", return_value=[("[1]", self.files[1])]) as search:
+            submit("ミナ")
+            self.assertEqual(view.image_files, self.files[:2])
+            submit("ミナとユイ")
+            self.assertEqual(view.image_files, self.files[1:2])
+            submit("#99")
+            self.assertTrue(view.tag_feedback.isVisible())
+            search.assert_not_called()
+            submit("ミナが海にいる")
+            search.assert_called_once()
+            self.assertEqual(search.call_args.args[:2], ("海にいる", self.files[:2]))
+            self.assertEqual(view.crumb.text(), "ミナ")
+            self.assertEqual(view.image_files, self.files[1:2])
+
     def test_sentence_search(self):
         view = self.viewer
         view.semantic_mode.click()

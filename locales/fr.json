@@ -230,7 +230,7 @@
   "classifier.categories": "Catégories",
   "viewer.world_search": "Rechercher par nom de monde",
   "viewer.semantic": "Par phrase",
-  "viewer.sentence": "Décrivez une scène",
+  "viewer.sentence": "Nom ou scène",
   "viewer.semantic_loading": "Chargement du modèle (~1,1 Go au premier lancement)",
   "viewer.tag_keyword": "Mot-clé du tag",
   "viewer.date_range": "Période",

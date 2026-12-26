@@ -618,6 +618,7 @@ class ClassifierPane(WorkerPane):
         self.face_keys = []
         self.face_groups = {}
         self.face_generation = 0
+        self.face_load_job = None
         self.face_strip.images.renameRequested.connect(self.rename_face)
         self.face_count = QSpinBox()
         self.face_count.setRange(-1, 8)
@@ -692,10 +693,16 @@ class ClassifierPane(WorkerPane):
 
         def loaded(groups):
             if generation == self.face_generation:
+                self.face_load_job = None
                 self.face_groups = groups
                 self.display_faces()
 
-        self.tasks.run(partial(face_groups.albums, self.settings), loaded, self.face_error)
+        def failed(error):
+            if generation == self.face_generation:
+                self.face_load_job = None
+                self.face_error(error)
+
+        self.face_load_job = self.tasks.run(partial(face_groups.albums, self.settings), loaded, failed)
 
     def face_error(self, error):
         self.status.setText(t("common.error"))
@@ -955,6 +962,7 @@ class ClassifierPane(WorkerPane):
     def clear_face_data(self):
         filtered = bool(self.chosen_faces()) or self.face_count.value() >= 0
         self.face_generation += 1
+        self.face_load_job = None
         self.face_groups = face_groups.Albums()
         self.display_faces()
         if filtered:
@@ -985,6 +993,7 @@ class ClassifierPane(WorkerPane):
             self.apply_filters()
 
     def refresh_edited_faces(self, selected):
+        self.face_load_job = None
         self.face_generation += 1
         self.sort_timer.stop()
         self.similar_faces.setEnabled(True)
@@ -1009,6 +1018,7 @@ class ClassifierPane(WorkerPane):
             self.face_error(error)
             return
         albums.combine(groups, target)
+        self.face_load_job = None
         self.face_generation += 1
         count = self.face_count.value()
         by_similarity = self.similar_faces.isChecked()
