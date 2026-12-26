@@ -21,9 +21,13 @@ Use **File → Analysis libraries** to switch, repair, or remove an unused runti
 
 ## Open your images
 
-In the first-launch tutorial, click **Set screenshot folder**, choose the folder containing your images and save. Crustel includes images in subfolders.
+On the first tutorial page, click **Add**, select your image folder and click **Save**. The second page lets you try analyzing sample images. Crustel includes images in subfolders.
 
 To change folders later, open **File → Settings**. Press **F1** to reopen the tutorial.
+
+Use **Contents** to jump to a page or resume from your last visit. Check marks indicate completed exercises. **Show hint** highlights the next control. Try filtering by tag or date, searching by sentence, naming faces, and rotating photos. The similarity exercise compares color and layout. Practice names and rotations do not change your library.
+
+Each time you open the tutorial, it displays up to four random photos from your library. Keep this in mind when sharing your screen. Click **Analyze tutorial images only** to compute missing tags and face detections for the samples. Full library analysis is optional at the final step. Required models download on first use. Preview results are discarded on close and do not change library classifications.
 
 For faster CPU tagging, select **WD ViT v3 · CPU Lite (INT8)** under **File → Settings → Tagging model**. It reuses the standard WD ViT v3 download. Tag predictions can differ, so Crustel stores results separately.
 

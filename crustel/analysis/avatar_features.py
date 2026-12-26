@@ -31,27 +31,15 @@ class Detection(NamedTuple):
     vector: np.ndarray
 
 
-def make_encoder(model_id, cache):
+def make_detector(cache, device):
     import torch
-    from torch.nn import functional as F
-    from crustel.analysis.cluster_2tier import get_device, load_wd_tagger
 
-    device = get_device(model_id)
-    model, transform, names, general = load_wd_tagger(model_id, device, cache)
-    transform = getattr(transform, "cpu", transform)
     filename = face_detector.selected_detector()
     threshold = .278 if filename == "face_detect_v1.4_n/model.onnx" else face_detector.CONFIDENCE
     print(f"{t('worker.model')}: {face_detector.REPO_ID}/{filename}", flush=True)
     detector = face_detector.load_detector(cache, device)
-    eyes = [i for i, name in enumerate(names) if general[i] and name.endswith("_eyes")]
-    hair = [i for i, name in enumerate(names) if general[i] and name.endswith("_hair")]
-    details = [i for i, name in enumerate(names) if general[i] and
-               (name.endswith(("_ears", "_horns")) or name in
-                {"horns", "glasses", "hair_ornament", "hairclip", "bangs", "twintails", "ponytail"})]
 
-    def prepare(image):
-        return transform(image).flip(0)
-
+    @torch.inference_mode()
     def detect(images, pool):
         """Face boxes per image: [(stored box, crop box, detector score)]."""
         prepared = list(pool.map(face_detector.prepare, images))
@@ -72,6 +60,27 @@ def make_encoder(model_id, cache):
                               face_detector.expand(box, *image.size, 2.0, 0.10), score))
             result.append(faces)
         return result
+
+    return detect
+
+
+def make_encoder(model_id, cache):
+    import torch
+    from torch.nn import functional as F
+    from crustel.analysis.cluster_2tier import get_device, load_wd_tagger
+
+    device = get_device(model_id)
+    model, transform, names, general = load_wd_tagger(model_id, device, cache)
+    transform = getattr(transform, "cpu", transform)
+    detect = make_detector(cache, device)
+    eyes = [i for i, name in enumerate(names) if general[i] and name.endswith("_eyes")]
+    hair = [i for i, name in enumerate(names) if general[i] and name.endswith("_hair")]
+    details = [i for i, name in enumerate(names) if general[i] and
+               (name.endswith(("_ears", "_horns")) or name in
+                {"horns", "glasses", "hair_ornament", "hairclip", "bangs", "twintails", "ponytail"})]
+
+    def prepare(image):
+        return transform(image).flip(0)
 
     @torch.inference_mode()
     def encode(images, pool):

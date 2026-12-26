@@ -690,6 +690,9 @@ class ClassifierPane(WorkerPane):
     def load_faces(self):
         self.face_generation += 1
         generation = self.face_generation
+        if not self.settings.image_roots:
+            self.face_load_job = None
+            return
 
         def loaded(groups):
             if generation == self.face_generation:
@@ -1137,6 +1140,9 @@ class ClassifierPane(WorkerPane):
         self.categories_changed.emit()
         self.categories.images.icons.clear()
         self.show_level(())
+        if not self.settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
 
         def loaded(result):
             if token != self.generation:
@@ -1162,6 +1168,9 @@ class ClassifierPane(WorkerPane):
 
     def confirm_rebuild(self):
         settings = self.settings
+        if not settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
         models = [settings.tag_model] if self.category_check.isChecked() else []
         if self.face_check.isChecked():
             models.extend([settings.face_detector.split("/")[0], settings.face_encoder])
@@ -1187,6 +1196,9 @@ class ClassifierPane(WorkerPane):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
+        if not settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
         include_faces = self.face_check.isChecked() and resume is None
         if include_faces and not self.category_check.isChecked():
             self.classify_faces(no_cache)
@@ -1588,6 +1600,9 @@ class PickerPane(WorkerPane):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
+        if not settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
         query = self.query.text().strip().strip('"')
         if not query:
             self.query.setFocus()

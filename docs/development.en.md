@@ -163,4 +163,4 @@ Crustel/
 └── LICENSE
 ```
 
-To replace a tutorial image, put `folder.png`, `analysis.png`, `similar.png`, `tags.png`, `metadata.png` or `world.png` in `assets/tutorial/` or a language folder such as `assets/tutorial/en/`.
+The tutorial samples up to four library photos. To customize fallback images while photos are unavailable, use the [step filenames](../assets/tutorial/README.md) in `assets/tutorial/` or a language folder such as `assets/tutorial/en/`.

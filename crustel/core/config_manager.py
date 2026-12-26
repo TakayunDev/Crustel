@@ -171,10 +171,10 @@ class LauncherSettings:
     def normalized(self) -> LauncherSettings:
         """Describe the purpose of this function."""
         d = self.defaults()
+        roots = self.image_roots
         return LauncherSettings(
-            img_dir=self.img_dir.strip() or d.img_dir,
-            extra_img_dirs=tuple(str(p) for p in self.image_roots
-                                 if p != Path(self.img_dir.strip() or d.img_dir)),
+            img_dir=str(roots[0]) if roots else "",
+            extra_img_dirs=tuple(map(str, roots[1:])),
             cache_dir=self.cache_dir.strip() or d.cache_dir,
             db_name=normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name),
             lang=normalize_lang_code(self.lang),
@@ -249,7 +249,7 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
             return d
 
         img_dir = data.get("img_dir")
-        if isinstance(img_dir, str) and img_dir.strip():
+        if isinstance(img_dir, str):
             d.img_dir = img_dir.strip()
 
         extra = data.get("extra_img_dirs")

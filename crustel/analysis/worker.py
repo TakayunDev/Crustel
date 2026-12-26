@@ -58,6 +58,10 @@ def main(args: list[str] | None = None) -> None:
         from .cluster_2tier import cli
 
         cli()
+    elif worker_module == "tutorial":
+        from .tutorial_samples import serve
+
+        serve()
     elif worker_module == "face_groups":
         from .face_groups import serve
 

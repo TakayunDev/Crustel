@@ -13,7 +13,7 @@ from dataclasses import replace
 from PySide6.QtCore import QByteArray, QEvent, QLocale, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
     QVBoxLayout, QWidget,
 )
@@ -33,6 +33,7 @@ from crustel.core.image_tags import load_image_tags
 from crustel.core.library_cache import is_local_file, prune_library
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
+from crustel.ui.folder_controls import FolderControls
 from crustel.ui.tutorial import Tutorial
 from crustel.ui.ui_panes import ViewerPane
 
@@ -119,7 +120,7 @@ class ViewerPerformanceDialog(QDialog):
         return ViewerLimits(**{name: field.value() for name, field in self.fields.items()})
 
 
-class SettingsDialog(QDialog):
+class SettingsDialog(QDialog, FolderControls):
     def __init__(self, parent, settings, launcher=None):
         super().__init__(parent)
         self.launcher = launcher or parent
@@ -130,23 +131,7 @@ class SettingsDialog(QDialog):
         form = QFormLayout(self)
         form.setContentsMargins(20, 20, 20, 20)
         form.setVerticalSpacing(7)
-        self.folders = QListWidget()
-        self.folders.setAccessibleName(t("settings.img_dir"))
-        self.folders.addItems([str(path) for path in settings.image_roots])
-        self.folders.setCurrentRow(0)
-        self.folders.itemDoubleClicked.connect(lambda item: self.change_folder())
-        actions = QWidget()
-        buttons = QVBoxLayout(actions)
-        buttons.setContentsMargins(0, 0, 0, 0)
-        self.change_btn = button(t("common.browse"), self.change_folder)
-        self.remove_btn = button(t("settings.remove_folder"), self.remove_folder)
-        buttons.addWidget(self.change_btn)
-        buttons.addWidget(button(t("settings.add_folder"), self.add_folder))
-        buttons.addWidget(self.remove_btn)
-        self.folders.setFixedHeight(actions.sizeHint().height())
-        self.folders.currentRowChanged.connect(self.update_folder_buttons)
-        self.update_folder_buttons()
-        form.addRow(t("settings.img_dir"), row(self.folders, actions))
+        form.addRow(t("settings.img_dir"), self.folder_controls(settings))
         self.cache = QLineEdit(settings.cache_dir)
         self.db = QLineEdit(settings.db_name)
         form.addRow(t("settings.cache_dir"), row(
@@ -258,46 +243,13 @@ class SettingsDialog(QDialog):
             lambda: redownload_tag_model(settings.tag_model, target), finish, finish
         )
 
-    def update_folder_buttons(self):
-        selected = self.folders.currentRow() >= 0
-        self.change_btn.setEnabled(selected)
-        self.remove_btn.setEnabled(selected and self.folders.count() > 1)
-
-    def change_folder(self):
-        self.choose_folder(self.folders.currentItem())
-
-    def add_folder(self):
-        self.choose_folder(None)
-
-    def choose_folder(self, item):
-        current = self.folders.currentItem()
-        path = QFileDialog.getExistingDirectory(
-            self, t("common.select"), current.text() if current else "")
-        if not path:
-            return
-        for i in range(self.folders.count()):
-            if Path(self.folders.item(i).text()) == Path(path):
-                self.folders.setCurrentRow(i)
-                return
-        if item is None:
-            self.folders.addItem(path)
-            self.folders.setCurrentRow(self.folders.count() - 1)
-        else:
-            item.setText(path)
-
-    def remove_folder(self):
-        if self.folders.count() > 1:
-            self.folders.takeItem(self.folders.currentRow())
-            self.update_folder_buttons()
-
     def browse(self, entry):
         path = QFileDialog.getExistingDirectory(self, t("common.select"), entry.text())
         if path:
             entry.setText(path)
 
     def values(self):
-        return replace(self.settings, img_dir=self.folders.item(0).text(), cache_dir=self.cache.text(),
-                       extra_img_dirs=tuple(self.folders.item(i).text() for i in range(1, self.folders.count())),
+        return replace(self.settings, **self.folder_values(), cache_dir=self.cache.text(),
                        auto_analyze=self.auto_analyze.isChecked(),
                        viewer_profile=self.viewer_profile.currentData(), viewer_custom=self.viewer_custom,
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
@@ -320,6 +272,7 @@ class SingleWindowLauncher(QMainWindow):
         self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
         self.tasks = Tasks(self, resolve_limits(self.settings.viewer_profile, self.settings.viewer_custom))
         self.tag_generation = 0
+        self.tags_loading = False
         self.classifier = ClassifierPane(self.tasks)
         self.viewer = ViewerPane(self.tasks, self.classifier)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
@@ -750,7 +703,7 @@ class SingleWindowLauncher(QMainWindow):
         room.deleteLater()
 
     def update_info(self):
-        images = self.settings.img_dir
+        images = self.settings.img_dir or t("settings.no_folder")
         if self.settings.extra_img_dirs:
             images += f" (+{len(self.settings.extra_img_dirs)})"
         summary = t("top.summary", img_dir=images,
@@ -762,28 +715,30 @@ class SingleWindowLauncher(QMainWindow):
         owner = self.tutorial if self.tutorial.isVisible() else self
         dialog = SettingsDialog(owner, self.settings, self)
         if dialog.exec() == QDialog.Accepted:
-            updated = dialog.values()
-            if updated != self.settings:
-                if (updated.viewer_profile, updated.viewer_custom) != (self.settings.viewer_profile,
-                                                                      self.settings.viewer_custom):
-                    self.tasks.configure(resolve_limits(updated.viewer_profile, updated.viewer_custom))
-                    self.viewer.reset_prefetch()
-                    for grid in (self.viewer.grid, self.picker.grid, self.classifier.categories,
-                                 self.classifier.face_strip):
-                        grid.images.trim_icons()
-                limits = {name: getattr(updated, name) for name in
-                          ("cpu_percent", "gpu_limit", "viewer_profile", "viewer_custom")}
-                if replace(self.settings, **limits) == updated:
-                    # Keep results from a running worker valid when only limits change.
-                    for name, value in limits.items():
-                        setattr(self.settings, name, value)
-                else:
-                    self.settings = updated
-                    self.classifier.result_key = None
-                    self.reload()
-                save_settings(updated)
-            self.tutorial.settings_saved()
+            self.apply_settings(dialog.values())
         dialog.deleteLater()
+
+    def apply_settings(self, updated):
+        if updated != self.settings:
+            if (updated.viewer_profile, updated.viewer_custom) != (self.settings.viewer_profile,
+                                                                  self.settings.viewer_custom):
+                self.tasks.configure(resolve_limits(updated.viewer_profile, updated.viewer_custom))
+                self.viewer.reset_prefetch()
+                for grid in (self.viewer.grid, self.picker.grid, self.classifier.categories,
+                             self.classifier.face_strip):
+                    grid.images.trim_icons()
+            limits = {name: getattr(updated, name) for name in
+                      ("cpu_percent", "gpu_limit", "viewer_profile", "viewer_custom")}
+            if replace(self.settings, **limits) == updated:
+                # Keep results from a running worker valid when only limits change.
+                for name, value in limits.items():
+                    setattr(self.settings, name, value)
+            else:
+                self.settings = updated
+                self.classifier.result_key = None
+                self.reload()
+            save_settings(updated)
+        self.tutorial.settings_saved()
 
     def reload(self):
         if self.analysis_prompt is not None:
@@ -800,6 +755,8 @@ class SingleWindowLauncher(QMainWindow):
     def clean_library(self):
         db = Path(self.settings.db_path())
         roots = self.settings.image_roots
+        if not roots:
+            return
         files = self.viewer.all_image_files
         self.cleanup_job = self.tasks.run(
             lambda: prune_library(db, roots, files), lambda _: None,
@@ -847,6 +804,7 @@ class SingleWindowLauncher(QMainWindow):
 
         def loaded(index):
             if generation == self.tag_generation:
+                self.tags_loading = False
                 live = self.classifier.live
                 if live is not None and live.settings is self.settings:
                     index.update(live.index)
@@ -857,10 +815,12 @@ class SingleWindowLauncher(QMainWindow):
 
         def failed(exc):
             if generation == self.tag_generation:
+                self.tags_loading = False
                 self.classifier.log.appendPlainText(str(exc))
                 self.classifier.status.setText(t("classifier.db_unreadable"))
 
-        if db.is_file():
+        self.tags_loading = bool(self.settings.image_roots) and db.is_file()
+        if self.tags_loading:
             self.tasks.run(lambda: load_image_tags(db), loaded, failed)
         elif not check_new:
             self.viewer.set_tag_index({})

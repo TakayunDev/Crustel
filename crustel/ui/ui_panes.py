@@ -511,7 +511,7 @@ class ViewerPane(QGroupBox):
         self.scan_id += 1
         scan_id = self.scan_id
         roots = root if isinstance(root, tuple) else (Path(root),)
-        self.root = roots[0]
+        self.root = roots[0] if roots else None
         self.collection = Collection(cache, roots)
         self.grid.explored = self.collection.explored
         self.scan_count = 0
@@ -526,8 +526,12 @@ class ViewerPane(QGroupBox):
         self.apply(("grid", None, [], -1, {}, ()))
         self.world_input.clear()
         self.combo.clear()
-        self.status.setText(t("viewer.collecting"))
         self.log.clear()
+        if not roots:
+            self.collection.ready = True
+            self.status.setText(t("settings.no_folder"))
+            return
+        self.status.setText(t("viewer.collecting"))
         self.log.appendPlainText(t("viewer.collecting"), "scan")
 
         def loaded(result):
@@ -928,7 +932,7 @@ class ViewerPane(QGroupBox):
             elif self.mode == "favorites":
                 text = t("memory.star_hint")
             else:
-                text = t("viewer.no_images")
+                text = t("settings.no_folder" if self.collection and not self.collection.roots else "viewer.no_images")
         elif self.mode == "folders":
             text = t("viewer.folder_status", idx=number+1, total=len(self.cards),
                      label=card.title, count=len(card.paths))

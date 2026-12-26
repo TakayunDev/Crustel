@@ -361,7 +361,7 @@ class QtGuiTests(TestCase):
             folder = self.root / name
             folder.mkdir()
             Image.new("RGB", (12, 12)).save(folder / "same.png")
-        self.assertFalse(dialog.remove_btn.isEnabled())
+        self.assertTrue(dialog.remove_btn.isEnabled())
         with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory",
                    return_value=str(self.root / "A")):
             dialog.change_folder()
@@ -378,7 +378,43 @@ class QtGuiTests(TestCase):
         dialog.folders.setCurrentRow(0)
         dialog.remove_btn.click()
         self.assertEqual(dialog.values().image_roots, roots[1:])
+        self.assertTrue(dialog.remove_btn.isEnabled())
+        dialog.remove_btn.click()
         self.assertFalse(dialog.remove_btn.isEnabled())
+        self.assertFalse(dialog.change_btn.isEnabled())
+        save_settings(dialog.values(), config)
+        self.assertEqual(load_settings(config).image_roots, ())
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory", return_value=str(roots[0])):
+            dialog.add_folder()
+        self.assertEqual(dialog.values().image_roots, roots[:1])
+
+    def test_unconfigured_library(self):
+        from dataclasses import replace
+        self.win.settings = replace(self.settings, img_dir="")
+        with patch("crustel.ui.ui_panes.scan_images_and_groups") as scan, \
+                patch("crustel.ui.launcher.prune_library") as prune, \
+                patch("crustel.ui.analysis_panes.run_classify_process") as classify:
+            self.win.reload()
+            self.win.classifier.start()
+            self.win.picker.start()
+            self.win.clean_library()
+            self.assertEqual(self.viewer.all_image_files, [])
+            self.assertFalse(self.win.classifier.groups)
+            self.assertFalse(self.viewer._tag_index)
+            guide = self.win.tutorial
+            guide.show()
+            self.assertFalse(guide.sample_button.isEnabled())
+            guide.confirm.click()
+            self.assertEqual(guide.index, 1)
+            guide.go(STEPS.index("analysis"))
+            self.assertFalse(guide.run.isEnabled())
+            guide.close()
+            scan.assert_not_called()
+            prune.assert_not_called()
+            classify.assert_not_called()
+        self.win.settings = self.settings
+        self.win.reload()
+        self.wait_for(lambda: len(self.viewer.all_image_files) == 3)
 
     def test_root_folder_translates_without_rescanning(self):
         from crustel.core.i18n_manager import SUPPORTED_LANGS
@@ -2070,13 +2106,16 @@ class QtGuiTests(TestCase):
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         self.settings.img_dir = str(self.root / "missing")
         guide.show()
-        self.assertTrue(guide.settings.isVisible())
+        self.assertIn('href="folders"', guide.body.text())
         self.assertFalse(guide.confirm.isEnabled())
         self.assertFalse(guide.next.isVisible())
         guide.settings_saved()
         self.assertEqual(guide.index, 0)
         self.settings.img_dir = str(self.root)
         guide.settings_saved()
+        self.assertEqual(guide.index, 0)
+        self.assertTrue(guide.confirm.isEnabled())
+        guide.confirm.click()
         self.assertEqual(guide.index, 1)
         self.assertTrue(guide.next.isVisible())
         guide.previous.click()
@@ -2103,13 +2142,214 @@ class QtGuiTests(TestCase):
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
             self.assertFalse(pane.log.isVisible())
 
+    def test_tutorial_inline_folder_controls(self):
+        guide = self.win.tutorial
+        guide.show()
+        self.assertTrue(guide.folder_panel.isVisible())
+        self.assertFalse(guide.preview.isVisible())
+        self.assertIs(guide.coach.target, guide.confirm)
+        self.assertTrue(guide.coach.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertFalse(guide.coach.isVisible())
+        guide.coach.advance()
+        self.assertEqual(guide.coach.stage, 1)
+        guide.coach.advance()
+        self.assertEqual(guide.coach.stage, 2)
+        guide.hint_button.click()
+        self.assertTrue(guide.coach.isVisible())
+        self.assertEqual(guide.coach.stage, 3)
+        self.assertEqual(guide.coach.geometry(), guide.rect())
+        guide.remove_btn.click()
+        self.assertIs(guide.coach.target, guide.save_btn)
+        self.assertIsNot(guide.coach.target, guide.confirm)
+        self.assertFalse(guide.confirm.isEnabled())
+        guide.cancel_btn.click()
+        self.assertEqual(guide.folders.count(), 1)
+        with patch("crustel.ui.launcher.save_settings") as save:
+            guide.remove_btn.click()
+            guide.save_btn.click()
+            self.assertFalse(self.win.settings.image_roots)
+            self.app.processEvents()
+            self.assertTrue(guide.empty_folder.isVisible())
+            self.assertIs(guide.coach.target, guide.add_btn)
+            self.assertIsNot(guide.coach.target, guide.save_btn)
+            self.assertFalse(guide.change_btn.isVisible())
+            self.assertFalse(guide.remove_btn.isVisible())
+            self.assertEqual(guide.empty_folder.y(), guide.add_btn.y())
+            self.assertEqual(guide.empty_folder.height(), guide.add_btn.height())
+            self.assertTrue(guide.add_btn.property("primary"))
+            self.assertTrue(guide.save_btn.property("primary"))
+            with patch("crustel.ui.folder_controls.QFileDialog.getExistingDirectory", return_value=str(self.root)):
+                guide.empty_folder.click()
+            self.assertIs(guide.coach.target, guide.save_btn)
+            self.assertIsNot(guide.coach.target, guide.add_btn)
+            guide.save_btn.click()
+            self.assertEqual(save.call_count, 2)
+            self.assertEqual(self.win.settings.image_roots, (self.root,))
+        self.wait_for(guide.sample_button.isEnabled)
+        guide.confirm.click()
+        self.assertEqual(STEPS[guide.index], "samples")
+        self.assertIs(guide.coach.target, guide.sample_button)
+        self.assertIsNot(guide.coach.target, guide.confirm)
+        self.assertTrue(guide.preview.isVisible())
+        self.assertFalse(guide.folder_panel.isVisible())
+        self.assertIn(t("tutorial.samples"), guide.body.text())
+        guide.close()
+
+    def test_tutorial_uses_library_samples_only_while_open(self):
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(lambda: len(guide.preview.samples) == len(self.files))
+        self.assertCountEqual([photo.path for photo in guide.preview.samples], self.files)
+        for index in range(len(STEPS)):
+            guide.go(index)
+            self.assertFalse(guide.preview.grab().isNull())
+        guide.close()
+        self.assertFalse(guide.preview.samples)
+        self.viewer.images_loaded.emit()
+        self.assertIsNone(guide.sample_job)
+
+    def test_tutorial_analyzes_only_missing_samples(self):
+        from crustel.analysis.face_groups import Albums
+        guide = self.win.tutorial
+        self.win.actions_by_key["menu.tutorial"].trigger()
+        self.wait_for(lambda: guide.preview.samples and self.win.classifier.face_load_job is None)
+        first, second, third = self.files
+        self.viewer._tag_index.pop(first)
+        albums = Albums()
+        albums.faces[second] = []  # Previously analyzed, zero detections
+        self.win.classifier.face_groups = albums
+        with patch("crustel.ui.tutorial.run_tutorial_samples",
+                   side_effect=lambda settings, kind, paths, cancel:
+                   {p: {"sky": .9} if kind == "tags" else [[10, 10, 50, 50]] for p in paths}) as run:
+            self.assertEqual(guide.index, 0)
+            self.assertTrue(guide.sample_button.isVisible())
+            self.assertFalse(guide.sample_pending)
+            run.assert_not_called()
+            guide.sample_button.click()
+            guide.confirm.click()
+            guide.go(STEPS.index("tags"))
+            self.wait_for(lambda: not guide.sample_pending)
+            self.assertIn(first, guide.preview.results["tags"])
+            self.assertFalse(guide.coach.isVisible())
+            guide.go(STEPS.index("samples"))
+            self.assertIsNone(guide.coach.target)
+            self.assertIn("%", guide.body.text())
+            self.assertEqual(run.call_args_list[0].args[1:3], ("tags", [first]))
+            self.assertNotIn(first, self.viewer._tag_index)
+            guide.go(STEPS.index("faces"))
+            self.wait_for(lambda: first in guide.preview.results["faces"])
+            self.assertCountEqual(run.call_args.args[2], [first, third])
+            self.assertFalse(guide.preview.grab().isNull())
+            self.assertEqual(albums.faces, {second: []})
+            guide.go(STEPS.index("tags"))
+            self.assertFalse(guide.sample_button.isEnabled())
+            self.assertIsNone(guide.sample_cancel)
+            self.assertEqual(run.call_count, 2)
+        guide.close()
+        self.assertEqual(guide.preview.results, {"tags": {}, "faces": {}})
+
+    def test_tutorial_photo_examples(self):
+        from crustel.analysis.face_groups import Albums, Face
+        set_language("ja")
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(lambda: guide.preview.samples and self.win.classifier.face_load_job is None)
+        photo = guide.preview.samples[0].path
+        albums = Albums()
+        albums[5] = ("ミナ", self.files)
+        albums.faces[photo] = [Face(1, 1, (10, 10, 45, 50), .9, 5)]
+        self.win.classifier.face_groups = albums
+        self.viewer._tag_index = {photo: {"sky": .92, "cloud": .85}}
+        guide.confirm.click()
+        self.assertIn(t("tutorial.samples"), guide.body.text())
+        with patch("crustel.ui.tutorial.run_tutorial_samples",
+                   side_effect=lambda settings, kind, paths, cancel: {p: {} for p in paths}):
+            guide.sample_button.click()
+            self.wait_for(lambda: guide.samples_done)
+        self.assertIsNone(guide.coach.target)
+        self.assertIn("sky 92%（空）", guide.body.text())
+        guide.go(STEPS.index("semantic"))
+        self.assertIn("ミナ 空と雲", guide.preview.example)
+        self.assertIn(guide.preview.example, guide.body.text())
+        guide.go(STEPS.index("face_click"))
+        guide.preview.grab()
+        rect, group = guide.preview.face_target
+        self.assertEqual(group, 5)
+        QTest.mouseClick(guide.preview, Qt.LeftButton, pos=rect.center().toPoint())
+        self.assertEqual(guide.preview.selected_face, 5)
+        self.viewer._tag_index.clear()
+        guide.go(STEPS.index("semantic"))
+        self.assertFalse(guide.preview.example)
+        self.assertEqual(guide.body.text(), t("tutorial.samples.empty"))
+        guide.close()
+
+    def test_hands_on_tutorial(self):
+        from datetime import date
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(guide.sample_button.isEnabled)
+        practice = guide.preview.practice
+        a, b, c = guide.preview.samples
+        self.viewer._tag_index = {a.path: {"sky": .9}, b.path: {"moon": .8}, c.path: {"sky": .6}}
+        a.info = (date(2025, 1, 1), "one", "Beach")
+        b.info = (date(2025, 2, 2), "two", "Lake")
+        c.info = (date(2025, 1, 1), "one", "Beach")
+        guide.go(STEPS.index("tags"))
+        practice.tag_buttons["sky"].click()
+        self.assertEqual(practice.order, [0, 2])
+        practice.tag_buttons["moon"].click()
+        self.assertFalse(practice.order)
+        guide.go(STEPS.index("dates"))
+        practice.cards[0].click()
+        self.assertEqual(practice.order, [0, 2])
+        guide.go(STEPS.index("metadata"))
+        practice.rotate(90)
+        self.assertEqual(practice.cards[0].image.width(), a.image.height())
+        guide.go(STEPS.index("world"))
+        practice.cards[0].click()
+        self.assertEqual(practice.order, [0, 2])
+        guide.go(STEPS.index("similar"))
+        practice.cards[2].click()
+        self.assertEqual(practice.order[0], 2)
+        guide.preview.results["faces"][a.path] = [(20, 10, 60, 50)]
+        guide.go(STEPS.index("faces"))
+        practice.name.setText("ミナ")
+        QTest.keyClick(practice.name, Qt.Key_Return)
+        guide.go(STEPS.index("semantic"))
+        practice.query.setText("ミナ")
+        practice.submit.click()
+        self.assertEqual(practice.order, [0])
+        with patch("crustel.ui.tutorial_practice.rank_scene", return_value=[2, 0, 1]):
+            practice.query.setText("海")
+            practice.submit.click()
+            self.wait_for(lambda: practice.stop is None)
+            self.assertEqual(practice.order, [2, 0, 1])
+        guide.go(STEPS.index("cache"))
+        with patch("crustel.ui.tutorial_practice.cache_summary", return_value=(3, 1048576)):
+            practice.controls.itemAt(0).widget().click()
+            self.wait_for(lambda: practice.stop is None)
+            self.assertIn("1.0 MiB", practice.status.text())
+        guide.close()
+        self.assertFalse(guide.preview.names)
+        self.assertIn("tags", guide.completed)
+        self.assertEqual(guide.store.value("tutorial/page"), "cache")
+        guide.show()
+        guide.contents.click()
+        menu = self.app.activePopupWidget()
+        self.assertIn(t("tutorial.resume"), menu.actions()[0].text())
+        menu.actions()[0].trigger()
+        menu.close()
+        self.assertEqual(STEPS[guide.index], "cache")
+        self.assertFalse(guide.coach.delay.isActive())
+        guide.close()
+
     def test_tutorial_log_tracks_classification_across_steps(self):
         guide = self.win.tutorial
         pane = self.win.classifier
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
         self.assertFalse(guide.log_toggle.isVisible())
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         pane.on_line("準備中", 1)
         guide.log_toggle.click()
         self.assertTrue(guide.log.isVisible())
@@ -2121,11 +2361,11 @@ class QtGuiTests(TestCase):
         self.app.processEvents()
         bar = guide.log.verticalScrollBar()
         self.assertEqual(bar.value(), bar.maximum())
-        guide.next.click()
+        guide.previous.click()
         self.assertTrue(guide.preview.isVisible())
         self.assertFalse(guide.log.isVisible())
         pane.failed("分類エラー")
-        guide.previous.click()
+        guide.next.click()
         self.assertIn("分類エラー", guide.log.toPlainText())
         guide.log_toggle.click()
         self.assertTrue(guide.preview.isVisible())
@@ -2146,7 +2386,7 @@ class QtGuiTests(TestCase):
             dialog.reject()
 
         QTimer.singleShot(0, close_settings)
-        guide.settings.click()
+        guide.body.linkActivated.emit("folders")
         self.assertIsInstance(opened[0], SettingsDialog)
         self.assertIs(opened[0].parent(), guide)
         self.assertIs(self.app.activeModalWidget(), guide)
@@ -2158,13 +2398,14 @@ class QtGuiTests(TestCase):
         pane = self.win.classifier
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         self.assertTrue(guide.run.isVisible())
         with patch("crustel.ui.analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
-            guide.next.click()
-            self.assertEqual(guide.index, 2)
-            run.assert_not_called()
+            self.assertEqual(STEPS[-1], "analysis")
+            self.assertFalse(guide.sample_button.isVisible())
             guide.previous.click()
+            run.assert_not_called()
+            guide.next.click()
             guide.run.click()
             self.assertFalse(guide.run.isEnabled())
             self.assertFalse(pane.run_btn.isEnabled())
@@ -2180,7 +2421,7 @@ class QtGuiTests(TestCase):
             guide.previous.click()
             guide.next.click()
             guide.go(2)
-            self.assertEqual(guide.index, 1)
+            self.assertEqual(guide.index, STEPS.index("analysis"))
             self.assertTrue(guide.log.isVisible())
             guide.log_toggle.click()
             self.assertFalse(guide.log.isVisible())
@@ -2194,7 +2435,7 @@ class QtGuiTests(TestCase):
             self.assertTrue(guide.previous.isEnabled())
             self.assertTrue(guide.dismiss.isEnabled())
             guide.next.click()
-            self.assertEqual(guide.index, 2)
+            self.assertFalse(guide.isVisible())
         guide.close()
 
     def test_cancel_classification_from_tutorial_and_restart(self):
@@ -2202,7 +2443,7 @@ class QtGuiTests(TestCase):
         pane = self.win.classifier
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         db = Path(self.settings.db_path())
         previous = db.read_bytes()
         worker = [sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(30)"]
@@ -2340,7 +2581,7 @@ class QtGuiTests(TestCase):
         guide = self.win.tutorial
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
 
         def analyze(root, db, dry, report, model, *, cancel_event, settings, live):
             publish(live.folder, 0, self.files[:2], np.array([[.9], [.75]], dtype=np.float16), ["cloud"])
@@ -2398,7 +2639,7 @@ class QtGuiTests(TestCase):
         guide = self.win.tutorial
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=OSError("failed")):
             guide.run.click()
             self.assertFalse(guide.next.isEnabled())
@@ -2406,7 +2647,7 @@ class QtGuiTests(TestCase):
             self.assertTrue(guide.dismiss.isEnabled())
             self.assertTrue(guide.run.isEnabled())
             guide.previous.click()
-            self.assertEqual(guide.index, 0)
+            self.assertEqual(guide.index, len(STEPS) - 2)
         guide.close()
 
     def test_model_redownload_uses_selected_model_and_cache(self):

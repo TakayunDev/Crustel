@@ -317,6 +317,25 @@ class SimilaritySession:
                 raise
 
 
+def run_tutorial_samples(settings, kind, paths, cancel):
+    worker = SimilaritySession(worker_module="tutorial")
+    result = {}
+
+    def receive(line):
+        if line.startswith("CRUSTEL_PREVIEW "):
+            result.update((Path(path), value) for path, value in json.loads(line.split(" ", 1)[1]).items())
+
+    try:
+        env = _build_child_env(settings)
+        env.pop("CRUSTEL_LIVE_TAGS", None)
+        if not cancel.is_set():
+            worker.request(Path(settings.db_path()), env, {"kind": kind, "paths": list(map(str, paths))},
+                           receive, cancel)
+        return result
+    finally:
+        worker.close()
+
+
 def run_face_groups(settings, report, cancel, *, rebuild=False):
     worker = SimilaritySession(worker_module="face_groups")
     try:
