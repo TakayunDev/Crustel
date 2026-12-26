@@ -53,6 +53,8 @@ Choose **Similarity** to rank groups by the similarity of their average face fea
 
 Use the gear in the face list to set the merge warning threshold (default: fewer than three distinct photos per group). You can also hide groups below the threshold from the strip. Both settings persist across restarts.
 
+Right-click a face box in single-image view to rename its group inline or choose **Add to existing face group** to move just that detection. The same command in the face strip merges the entire group. Search by name or `#groupID`, use the arrow keys to select a destination, and press Enter to confirm or Esc to cancel.
+
 If an avatar appears in several groups, Ctrl-click those groups and choose **Merge faces** from the filter bar or context menu. Select the group whose name and ID you want to keep. This permanent change includes filtered-out photos. Photos and individual face IDs stay intact.
 
 Scroll horizontally to browse faces or collapse the strip using its heading. The selected analysis options and collapsed state are saved on exit. Select faces and a category to combine them. Click a filter to remove it or **Clear** to remove all filters. Ctrl-click groups to find photos containing all of them. Use the count field to filter by detected faces, clearing group selection to find zero-face photos. In single-photo view, toggle **Faces** to show subtle corner marks. Hover over a face to see its outline, name and face ID. This preference persists across restarts. Click inside a face box to clear filters and see all photos in that group. Detection counts can differ from actual headcounts.

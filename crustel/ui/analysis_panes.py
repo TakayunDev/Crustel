@@ -12,11 +12,11 @@ from math import ceil
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QSortFilterProxyModel, QStringListModel, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
-    QLineEdit, QMessageBox, QProgressBar, QSizePolicy,
+    QLineEdit, QListView, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
 
@@ -451,6 +451,87 @@ class MergeFacesDialog(QDialog):
                              button(t("faces.merge"), self.accept, True)))
 
 
+class FaceTargetDialog(QDialog):
+    def __init__(self, pane, source, single):
+        super().__init__(pane)
+        self.setWindowTitle(t("faces.add"))
+        self.resize(410, 420)
+        layout = QVBoxLayout(self)
+        title = pane.face_title(source)
+        scope = t("faces.single") if single else t("viewer.count_suffix", count=len(pane.face_groups[source][1]))
+        layout.addWidget(label(f"{title}  ·  {scope}"))
+        self.query = QLineEdit()
+        self.query.setPlaceholderText(t("faces.search"))
+        self.query.setClearButtonEnabled(True)
+        self.query.installEventFilter(self)
+        layout.addWidget(self.query)
+        albums = pane.face_groups
+        self.groups = sorted((g for g in albums if g != source),
+                             key=lambda g: (not albums[g][0], albums[g][0].casefold(), g))
+        self.proxy = QSortFilterProxyModel(self)
+        names = [f"{pane.face_title(g)}   #{g}" for g in self.groups]
+        self.proxy.setSourceModel(QStringListModel(names, self))
+        self.proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self.targets = QListView()
+        self.targets.setEditTriggers(QListView.NoEditTriggers)
+        self.targets.setModel(self.proxy)
+        self.targets.doubleClicked.connect(self.accept)
+        layout.addWidget(self.targets)
+        self.empty = label(t("common.no_result"), muted=True)
+        layout.addWidget(self.empty)
+        self.confirm = button(t("faces.add") if single else t("faces.merge"), self.accept, True)
+        if not single:
+            threshold = pane.face_minimum.value()
+            caution = label()
+            caution.setWordWrap(True)
+            layout.addWidget(caution)
+            def warn():
+                group = self.target()
+                sparse = sum(len(albums[g][1]) < threshold for g in (source, group) if g is not None)
+                caution.setText(t("faces.sparse_warning", threshold=threshold, count=sparse))
+                caution.setVisible(bool(group and sparse))
+            self.targets.selectionModel().currentChanged.connect(warn)
+            warning = label(t("faces.merge_warning"), muted=True)
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
+        layout.addWidget(row(None, button(t("common.cancel"), self.reject), self.confirm))
+        self.query.textChanged.connect(self.filter_targets)
+        self.query.returnPressed.connect(self.accept)
+        self.filter_targets("")
+        self.query.setFocus()
+
+    def filter_targets(self, text):
+        text = text.strip()
+        self.proxy.setFilterFixedString(text)
+        index = self.proxy.index(0, 0)
+        if text.startswith("#"):
+            for row_number in range(self.proxy.rowCount()):
+                candidate = self.proxy.index(row_number, 0)
+                if candidate.data().endswith(" " + text):
+                    index = candidate
+                    break
+        self.targets.setCurrentIndex(index)
+        self.empty.setVisible(not self.proxy.rowCount())
+        self.confirm.setEnabled(bool(self.proxy.rowCount()))
+
+    def eventFilter(self, watched, event):
+        if watched is self.query and event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Up, Qt.Key_Down):
+            step = 1 if event.key() == Qt.Key_Down else -1
+            row_number = self.targets.currentIndex().row() + step
+            if 0 <= row_number < self.proxy.rowCount():
+                self.targets.setCurrentIndex(self.proxy.index(row_number, 0))
+            return True
+        return super().eventFilter(watched, event)
+
+    def target(self):
+        index = self.proxy.mapToSource(self.targets.currentIndex())
+        return self.groups[index.row()] if index.isValid() else None
+
+    def accept(self):
+        if self.target() is not None:
+            super().accept()
+
+
 class ClassifierPane(WorkerPane):
     classified = Signal()
     tags_ready = Signal(object, object)
@@ -529,6 +610,7 @@ class ClassifierPane(WorkerPane):
         self.merge_btn = button("", self.merge_faces)
         self.merge_btn.hide()
         self.face_strip.mergeRequested.connect(self.merge_faces)
+        self.face_strip.addRequested.connect(lambda row: self.add_to_group(self.face_keys[row]))
         self.filter_row = row(self.filters, self.merge_btn, self.clear_btn)
         self.filter_row.hide()
         self.replacing = False
@@ -840,6 +922,51 @@ class ClassifierPane(WorkerPane):
             target = dialog.targets.currentItem().data(Qt.UserRole)
         finally:
             dialog.deleteLater()
+        self.commit_merge(groups, target)
+
+    def add_to_group(self, group, path=None, face=None):
+        albums = self.face_groups
+        if not self.run_btn.isEnabled() or group not in albums:
+            return
+        if face is not None and face not in albums.faces.get(path, ()):
+            return
+        dialog = FaceTargetDialog(self, group, face is not None)
+        try:
+            if dialog.exec() != QDialog.Accepted or albums is not self.face_groups or not self.run_btn.isEnabled():
+                return
+            target = dialog.target()
+            if target not in albums:
+                return
+        finally:
+            dialog.deleteLater()
+        if face is None:
+            self.commit_merge([group, target], target)
+            return
+        try:
+            face_groups.move_face(self.settings, face, target)
+        except Exception as error:
+            self.face_error(error)
+            return
+        selected = self.chosen_faces()
+        albums.move_face(path, face, target)
+        self.face_generation += 1
+        self.sort_timer.stop()
+        self.similar_faces.setEnabled(True)
+        self.similar_faces.setText(t("faces.similar"))
+        self.replacing = True
+        self.populate_strip(self.visible_face_keys())
+        for key in selected:
+            if key in self.face_keys:
+                index = self.face_strip.images.index(self.face_keys.index(key))
+                self.face_strip.selectionModel().select(index, QItemSelectionModel.Select)
+        self.replacing = False
+        self.toggle_faces()
+        self.update_filters()
+        if self.similar_faces.isChecked():
+            self.sort_faces()
+
+    def commit_merge(self, groups, target):
+        albums = self.face_groups
         try:
             face_groups.merge(self.settings, groups, target)
         except Exception as error:
@@ -852,7 +979,8 @@ class ClassifierPane(WorkerPane):
         self.display_faces()
         self.replacing = True
         self.face_count.setValue(count)
-        self.face_strip.select(self.face_keys.index(target))
+        if target in self.face_keys:
+            self.face_strip.select(self.face_keys.index(target))
         self.replacing = False
         if by_similarity and len(self.face_keys) > 1:
             self.similar_faces.setChecked(True)
@@ -860,13 +988,22 @@ class ClassifierPane(WorkerPane):
         self.apply_filters()
 
     def rename_face(self, number, name):
-        group = self.face_keys[number]
+        self.rename_group(self.face_keys[number], name)
+
+    def rename_group(self, group, name, *, keep_photo=False):
+        if group not in self.face_groups or not self.run_btn.isEnabled():
+            return
+        name = name.strip()
         try:
             face_groups.rename(self.settings, group, name)
         except Exception as error:
             self.face_error(error)
             return
         self.face_groups[group] = name, self.face_groups[group][1]
+        if group not in self.face_keys:
+            self.faces_changed.emit()
+            return
+        number = self.face_keys.index(group)
         model = self.face_strip.images
         model.names[number] = name
         model.items[number] = (self.face_caption(group), model.items[number][1])
@@ -874,7 +1011,10 @@ class ClassifierPane(WorkerPane):
         model.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.EditRole])
         self.faces_changed.emit()
         if group in self.chosen_faces():
-            self.apply_filters()
+            if keep_photo:
+                self.update_filters()
+            else:
+                self.apply_filters()
 
     def classify_faces(self, rebuild=False, *, continuing=False):
         settings = self.settings

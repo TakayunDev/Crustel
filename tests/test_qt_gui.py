@@ -1332,6 +1332,77 @@ class QtGuiTests(TestCase):
         self.assertEqual(index.data(), pane.face_caption(group))
         self.assertEqual(pane.face_groups[group][0], ("Long name " * 7).strip())
 
+    def test_face_menu_rename_and_keyboard_assignment(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import FaceTargetDialog
+        from crustel.ui.ui_panes import FaceNameEdit
+        pane = self.win.classifier
+        view = self.viewer
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((10, 10, 80, 80), .9, np.array([1, 0, 0]))
+        b = av.Detection((150, 10, 220, 80), .9, np.array([0, 1, 0]))
+        c = av.Detection((10, 10, 80, 80), .9, np.array([0, 0, 1]))
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a, b], [a], [c]])):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        for group in (2, 3):
+            fg.rename(self.settings, group, "ミナ")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        view.open_at(0)
+        photo = view.photo
+        self.wait_for(lambda: len(photo.face_labels) == 2)
+        photo.turn(90)
+        point = photo.viewport().mapToGlobal(next(photo.face_rects())[0].center())
+        actions = view.face_actions(self.files[0], point)
+        self.assertEqual([title for title, _ in actions], [t("faces.rename"), t("faces.add")])
+        def rename(menu, pos):
+            self.assertEqual(menu.actions()[0].text(), t("faces.rename"))
+            self.assertEqual(menu.actions()[1].text(), t("faces.add"))
+            menu.actions()[0].trigger()
+
+        from PySide6.QtWidgets import QMenu
+
+        class TestMenu(QMenu):
+            exec = rename
+
+        with patch("crustel.ui.qt_support.QMenu", TestMenu):
+            view.context(0, point)
+        editor = photo.viewport().findChild(FaceNameEdit)
+        editor.setText("カナ")
+        QTest.keyClick(editor, Qt.Key_Return)
+        self.assertEqual(fg.albums(self.settings)[1][0], "カナ")
+        self.assertIn("カナ", photo.face_labels[0][1])
+        before = list(pane.face_groups.faces[self.files[0]])
+
+        def choose(dialog):
+            dialog.query.setText("なし")
+            QTest.keyClick(dialog.query, Qt.Key_Return)
+            self.assertIsNone(dialog.target())
+            self.assertFalse(dialog.confirm.isEnabled())
+            dialog.query.setText("ミナ")
+            self.assertEqual(dialog.target(), 2)
+            QTest.keyClick(dialog.query, Qt.Key_Down)
+            self.assertEqual(dialog.target(), 3)
+            dialog.query.setText("#2")
+            QTest.keyClick(dialog.query, Qt.Key_Return)
+            return dialog.result()
+
+        with patch.object(FaceTargetDialog, "exec", choose):
+            actions[1][1]()
+        saved = fg.albums(self.settings)
+        self.assertEqual(saved.faces[self.files[0]], [before[0]._replace(group=2), before[1]])
+        self.assertEqual(saved[1], ("カナ", self.files[1:2]))
+        self.assertEqual(saved[2], ("ミナ", self.files[:1]))
+        self.assertEqual(pane.face_groups, saved)
+        self.assertEqual([label[2] for label in photo.face_labels], [2, 2])
+        self.assertEqual(view.mode, "single")
+        with self.assertRaises(ValueError):
+            fg.move_face(self.settings, before[0], 3)
+        with patch.object(FaceTargetDialog, "exec", choose):
+            pane.face_strip.addRequested.emit(pane.face_keys.index(1))
+        self.assertNotIn(1, fg.albums(self.settings))
+        self.assertCountEqual(pane.face_groups[2][1], self.files[:2])
+
     def test_multiple_faces_count_filter_and_overlay(self):
         from crustel.analysis import avatar_features, face_groups
         from PySide6.QtCore import QItemSelectionModel

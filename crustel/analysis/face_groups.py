@@ -84,6 +84,23 @@ class Albums(dict):
         self.stamps = {}
         self.vectors = None
 
+    def move_face(self, path, face, target):
+        source = face.group
+        rows = self.faces[path]
+        rows[rows.index(face)] = face._replace(group=target)
+        if not any(f.group == source for f in rows):
+            self[source][1].remove(path)
+            if not self[source][1]:
+                del self[source]
+        cover = (path, face.box)
+        self.covers[source].remove(cover)
+        if not self.covers[source]:
+            del self.covers[source]
+        if path not in self[target][1]:
+            self[target][1].append(path)
+        self.covers.setdefault(target, []).append(cover)
+        self.vectors = None
+
     def combine(self, groups, target):
         """Mirror a committed merge without rescanning all image files."""
         ordered = [target, *(group for group in groups if group != target)]
@@ -316,6 +333,25 @@ def similarity_scores(vectors, anchor):
     reference = reference / max(np.linalg.norm(reference), 1e-8)
     return {group: float(np.clip(np.dot(vector, reference) / max(np.linalg.norm(vector), 1e-8), -1, 1))
             for group, vector in vectors.items()}
+
+
+def move_face(settings, face, target):
+    """Reassign just one detection, rejecting a stale selection or another model."""
+    model = _face_model(settings)
+    with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        exists = db.execute("SELECT 1 FROM faces JOIN images ON image_id=images.id "
+                            "WHERE model=? AND group_id=? UNION ALL "
+                            "SELECT 1 FROM members WHERE model=? AND group_id=? LIMIT 1",
+                            (model, target, model, target)).fetchone()
+        if not exists or target == face.group:
+            raise ValueError("Invalid destination face group")
+        changed = db.execute("UPDATE faces SET group_id=? WHERE id=? AND image_id=? AND group_id=? "
+                             "AND x0=? AND y0=? AND x1=? AND y1=? "
+                             "AND image_id IN (SELECT id FROM images WHERE model=?)",
+                             (target, face.id, face.image_id, face.group, *face.box, model))
+        if not changed.rowcount:
+            raise ValueError("Face changed. Reload the library and try again.")
 
 
 def merge(settings, groups, target):

@@ -154,6 +154,24 @@ class TagNames(QStringListModel):
         return original
 
 
+class FaceNameEdit(QLineEdit):
+    def event(self, event):
+        if event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.deleteLater()
+
+
 class ViewerPane(QGroupBox):
     semantic_progress = Signal(object, object)
     similar = Signal(object)
@@ -983,6 +1001,40 @@ class ViewerPane(QGroupBox):
             self.go("grid", paths, paths.index(path), folder=(self.collection.world_name(world),))
             self.grid.setFocus()
 
+    def face_actions(self, path, pos):
+        pane = self.classifier
+        if pos is None or not self.photo.face_labels or self.mode != "single" or not pane.run_btn.isEnabled():
+            return ()
+        albums = pane.face_groups
+        faces = getattr(albums, "faces", {}).get(path, ())
+        viewport = self.photo.viewport()
+        point = viewport.mapFromGlobal(pos)
+        for face, (rect, _, group) in reversed(list(zip(faces, self.photo.face_rects()))):
+            if face.group != group or not rect.contains(point):
+                continue
+
+            def rename():
+                if albums is not pane.face_groups or group not in albums:
+                    return
+                editor = FaceNameEdit(albums[group][0], viewport)
+                editor.setAttribute(Qt.WA_DeleteOnClose)
+                editor.setMaxLength(80)
+                editor.setAccessibleName(t("faces.name"))
+                editor.setPlaceholderText(t("faces.name"))
+                editor.resize(min(220, viewport.width()), editor.sizeHint().height())
+                editor.move(max(0, min(rect.left(), viewport.width() - editor.width())),
+                            max(0, min(rect.top(), viewport.height() - editor.height())))
+                editor.returnPressed.connect(lambda: pane.rename_group(group, editor.text(), keep_photo=True)
+                                             if albums is pane.face_groups else None)
+                editor.returnPressed.connect(editor.close)
+                editor.show()
+                editor.selectAll()
+                editor.setFocus()
+
+            return [(t("faces.rename"), rename),
+                    (t("faces.add"), partial(pane.add_to_group, group, path, face))]
+        return ()
+
     def context(self, number, pos):
         if self.mode in CARD_MODES and not self.is_photo_card(number):
             menu = QMenu(self)
@@ -998,7 +1050,7 @@ class ViewerPane(QGroupBox):
                 cover = (t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path))
             image_menu(self, pos, path, self.similar.emit, extra, trash=self.trash_image,
                        open_viewer=(lambda: self.open_at(number)) if self.is_photo_card(number) else None,
-                       file_action=cover)
+                       file_action=cover, face_actions=self.face_actions(path, pos))
 
     def is_photo_card(self, number):
         return (self.mode == "favorites" and 0 <= number < len(self.cards)

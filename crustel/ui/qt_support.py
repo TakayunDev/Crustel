@@ -377,8 +377,12 @@ def open_default(path):
 
 
 def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None,
-               open_viewer=None, file_action=None):
+               open_viewer=None, file_action=None, face_actions=()):
     menu = QMenu(parent)
+    for title, callback in face_actions:
+        menu.addAction(title, callback)
+    if face_actions:
+        menu.addSeparator()
     menu.addAction(t("viewer.copy_image"), lambda: parent.tasks.run(
         partial(decode, path), QGuiApplication.clipboard().setImage))
     menu.addAction(t("viewer.ctx_find_similar"), lambda: similar(path))
