@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 import re
 from threading import Event
+from time import monotonic
 
 from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
@@ -30,7 +31,7 @@ from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
 from crustel.core.tag_aliases import japanese_terms
-from crustel.ui.qt_support import IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
+from crustel.ui.qt_support import AnalysisLog, LogButton, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -154,7 +155,7 @@ class TagNames(QStringListModel):
 
 
 class ViewerPane(QGroupBox):
-    semantic_progress = Signal(object, int, int)
+    semantic_progress = Signal(object, object)
     similar = Signal(object)
     explored = Signal()
     indexing = Signal(int, int)
@@ -201,7 +202,13 @@ class ViewerPane(QGroupBox):
         self.semantic_progress.connect(self.update_semantic_progress)
         self.semantic_status = button("", self.cancel_semantic)
         self.semantic_status.hide()
+        self.semantic_log = AnalysisLog()
+        self.semantic_log_btn = LogButton()
+        self.semantic_log_btn.hide()
+        self.semantic_log_btn.toggled.connect(self.semantic_log.setVisible)
+        self.semantic_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.tag_input = QLineEdit()
+        self.tag_input.setMinimumWidth(84)
         self.tag_input.setClearButtonEnabled(True)
         self.tag_names = TagNames(self)
         self.tag_candidates = QCompleter(self.tag_names, self)
@@ -377,10 +384,14 @@ class ViewerPane(QGroupBox):
         layout = QVBoxLayout(self)
         toolbar = row(self.back_btn, self.next_btn, self.combo, self.semantic_mode, self.tag_input,
                       self.tag_button, self.date_btn, self.toggle)
+        toolbar.layout().setSpacing(3)
         toolbar.layout().setStretchFactor(self.combo, 2)
         toolbar.layout().setStretchFactor(self.tag_input, 3)
         layout.addWidget(toolbar)
-        layout.addWidget(self.semantic_status)
+        self.semantic_row = row(self.semantic_status, self.semantic_log_btn)
+        self.semantic_row.hide()
+        layout.addWidget(self.semantic_row)
+        layout.addWidget(self.semantic_log)
         layout.addWidget(self.tag_feedback)
         body = QHBoxLayout()
         sidebar = QVBoxLayout()
@@ -443,6 +454,7 @@ class ViewerPane(QGroupBox):
         self.rotate_right.describe("viewer.rotate_right")
         self.favorite_btn.setToolTip(t("memory.favorites"))
         self.favorite_btn.setAccessibleName(t("memory.favorites"))
+        self.semantic_log_btn.refresh_language()
         self.semantic_mode.setText(t("viewer.semantic"))
         self.world_input.setPlaceholderText(t("viewer.world_search"))
         self.world_input.setAccessibleName(t("viewer.world_search"))
@@ -1132,6 +1144,11 @@ class ViewerPane(QGroupBox):
 
     def search_mode_changed(self):
         semantic = self.semantic_mode.isChecked()
+        if not semantic:
+            self.semantic_log_btn.setChecked(False)
+            self.semantic_row.hide()
+        elif not self.semantic_log.document().isEmpty():
+            self.semantic_row.show()
         self.tag_input.setCompleter(None if semantic else self.tag_candidates)
         self.tag_input.setPlaceholderText(t("viewer.sentence" if semantic else "viewer.tag_keyword"))
         key = "viewer.semantic" if semantic else "viewer.tag_search"
@@ -1144,9 +1161,22 @@ class ViewerPane(QGroupBox):
             self.semantic_stop.set()
             self.semantic_status.setText(t("classifier.stopping"))
 
-    def update_semantic_progress(self, stop, count, total):
-        if stop is self.semantic_stop and not stop.is_set():
-            self.semantic_status.setText(f"SigLIP 2   {count:,} / {total:,}    ·    {t('classifier.stop')}")
+    def update_semantic_progress(self, stop, info):
+        if stop is not self.semantic_stop or stop.is_set():
+            return
+        summary = f"{t(info.stage)}  {info.count:,} / {info.total:,}"
+        if info.rate:
+            left = round((info.total - info.count) / info.rate)
+            minutes, seconds = divmod(left, 60)
+            summary += f"  ·  {info.rate:.1f} {t('worker.unit')}/s"
+            if left:
+                summary += f"  ·  {t('worker.remaining')} {minutes:02d}:{seconds:02d}"
+        details = f"{info.device}  ·  {summary}"
+        if info.skipped:
+            details += f"  ·  {t('worker.skip')} {info.skipped:,}"
+        self.semantic_log.appendPlainText(details, info.stage)
+        self.semantic_status.setToolTip(details)
+        self.semantic_status.setText(f"{summary}  ·  {t('classifier.stop')}")
 
     def search_sentence(self, query):
         from crustel.analysis.semantic import search
@@ -1162,6 +1192,12 @@ class ViewerPane(QGroupBox):
         roots, directory = self.collection.roots, self.collection.file.parent
         self.tag_feedback.hide()
         self.semantic_status.setText(f"SigLIP 2  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
+        started = monotonic()
+        self.semantic_log.clear()
+        self.semantic_log.appendPlainText(f"SigLIP 2  ·  {t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
+        self.semantic_status.setToolTip(self.semantic_status.text())
+        self.semantic_row.show()
+        self.semantic_log_btn.show()
         self.semantic_status.show()
         for control in (self.tag_button, self.tag_input, self.semantic_mode):
             control.setEnabled(False)
@@ -1171,6 +1207,11 @@ class ViewerPane(QGroupBox):
                           partial(self.semantic_progress.emit, stop))
 
         def finish(items, error=None):
+            result = "common.cancel" if stop.is_set() else "common.error" if error else "common.done"
+            self.semantic_log.appendPlainText(f"{t(result)}  ·  {t('worker.elapsed')} {monotonic() - started:.1f} s")
+            if error and not stop.is_set():
+                self.semantic_log.appendPlainText(str(error))
+                self.semantic_log_btn.setChecked(True)
             self.semantic_stop = None
             self.semantic_status.hide()
             for control in (self.tag_button, self.tag_input, self.semantic_mode):

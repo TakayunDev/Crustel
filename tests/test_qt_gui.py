@@ -1712,6 +1712,8 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.image_files, self.files[2:])
         view.semantic_mode.click()
         self.assertIs(view.tag_input.completer(), view.tag_candidates)
+        self.assertIn(t("worker.elapsed"), view.semantic_log.toPlainText())
+        self.assertTrue(view.semantic_row.isHidden())
 
     def test_japanese_tag_search_and_live_completion(self):
         view = self.viewer
@@ -1783,7 +1785,7 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: view.collection.ready)
         view.setFixedWidth(480)
         self.app.processEvents()
-        controls = [view.back_btn, view.next_btn, view.combo, view.tag_input,
+        controls = [view.back_btn, view.next_btn, view.combo, view.semantic_mode, view.tag_input,
                     view.tag_button, view.date_btn, view.toggle]
         for left, right in zip(controls, controls[1:]):
             self.assertLess(left.geometry().right(), right.geometry().left())
@@ -1879,7 +1881,7 @@ class QtGuiTests(TestCase):
         self.assertTrue(guide.log.isVisible())
         self.assertTrue(guide.log.isReadOnly())
         self.assertFalse(guide.preview.isVisible())
-        self.assertEqual(guide.log.toPlainText(), "準備中")
+        self.assertRegex(guide.log.toPlainText(), r"^\d{2}:\d{2}:\d{2}   準備中$")
         for n in range(60):
             pane.on_line(f"画像 {n}", 2)
         self.app.processEvents()
@@ -2014,7 +2016,10 @@ class QtGuiTests(TestCase):
         pane = self.win.classifier
         pane.run_btn.setEnabled(False)
         pane.state_changed.emit()
+        pane.on_line("タグ抽出: 5%|  | 1/20 [03:20<1:03:22, 200.1s/枚]", 3)
         pane.on_line("タグ抽出: 10%|█ | 2/20 [06:40<1:00:02, 200.1s/枚]", 3)
+        self.assertEqual(pane.log.toPlainText().count("タグ抽出"), 1)
+        self.assertIn("2/20", pane.log.toPlainText())
         expected = t("worker.remaining") + " 1:00:02"
         self.assertEqual(pane.remaining.text(), expected)
         self.assertEqual(self.viewer.analysis_remaining.text(), expected)

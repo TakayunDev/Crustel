@@ -2,9 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Local sentence-to-image retrieval, independent of the WD tag vocabulary."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from functools import lru_cache
+from time import monotonic
+from typing import NamedTuple
 from itertools import islice
 from pathlib import Path
+import os
 import sqlite3
 
 import numpy as np
@@ -43,8 +48,34 @@ class Encoder:
                 out = self.model.get_text_features(torch.tensor([ids], device=self.device))
             else:
                 pixels = torch.from_numpy(np.stack(images)).to(self.device).permute(0, 3, 1, 2)
-                out = self.model.get_image_features(pixels.float() / 127.5 - 1)
+                with torch.amp.autocast("cuda", enabled=self.device.type == "cuda"):
+                    out = self.model.get_image_features(pixels.float() / 127.5 - 1)
             return torch.nn.functional.normalize(out.pooler_output.float()).cpu().numpy()
+
+
+@lru_cache(maxsize=1)
+def get_encoder(cache):
+    return Encoder(cache)
+
+
+class Progress(NamedTuple):
+    stage: str
+    count: int
+    total: int
+    cached: int
+    skipped: int
+    device: str
+    rate: float = 0.0
+
+
+def prepare(path):
+    try:
+        with Image.open(path) as src:
+            image = ImageOps.exif_transpose(src) if src.getexif().get(274, 1) != 1 else src
+            rgb = image if image.mode == "RGB" else image.convert("RGB")
+            return np.asarray(rgb.resize((224, 224), Image.Resampling.BILINEAR))
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
 
 
 def search(query, files, roots, directory, stopped, progress):
@@ -54,40 +85,75 @@ def search(query, files, roots, directory, stopped, progress):
         raise OSError(path)
     if stopped():
         return []
-    encoder = Encoder(directory / "models")
+    encoder = get_encoder(directory / "models")
     if stopped():
         return []
+    device = str(encoder.device).upper()
     text = encoder.embed(query=query)[0]
-    results = []
+    scores = np.full(len(files), -np.inf, dtype=np.float32)
+    progress(Progress("worker.load", 0, len(files), 0, 0, device))
+    pending = {}
+    last = monotonic()
+    for i, key in image_keys(files, roots):
+        if stopped():
+            return []
+        pending[key[0]] = (i, key)
+        if monotonic() - last >= .25:
+            progress(Progress("worker.load", i + 1, len(files), 0, 0, device))
+            last = monotonic()
+    skipped = len(files) - len(pending)
+    cached = 0
     with closing(sqlite3.connect(path)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS vectors (version TEXT, path TEXT, size INTEGER, "
                    "stamp INTEGER, vector BLOB, PRIMARY KEY(version,path))")
-        keys = image_keys(files, roots)
-        while batch := list(islice(keys, encoder.size)):
-            pending, images = [], []
-            for i, key in batch:
-                if stopped():
-                    return []
-                row = db.execute("SELECT vector FROM vectors WHERE version=? AND path=? AND size=? AND stamp=?",
-                                 (REVISION, *key)).fetchone()
-                if row and len(row[0]) == text.size * 2:
-                    vector = np.frombuffer(row[0], dtype="<f2")
-                    results.append((float(vector @ text), files[i]))
-                    continue
-                try:
-                    with Image.open(files[i]) as src:
-                        rgb = ImageOps.exif_transpose(src).convert("RGB")
-                        images.append(np.asarray(rgb.resize((224, 224), Image.Resampling.BILINEAR)))
-                    pending.append((i, key))
-                except (OSError, ValueError, Image.DecompressionBombError):
-                    continue
-            if images:
-                vectors = encoder.embed(images=images).astype("<f2")
-                with db:
-                    for (i, key), vector in zip(pending, vectors, strict=True):
-                        db.execute("INSERT OR REPLACE INTO vectors VALUES (?,?,?,?,?)",
-                                   (REVISION, *key, vector.tobytes()))
-                        results.append((float(vector @ text), files[i]))
-            progress(batch[-1][0] + 1, len(files))
-    results.sort(key=lambda pair: pair[0], reverse=True)
-    return [(f"[{rank}]", path) for rank, (_, path) in enumerate(results[:200], 1)]
+        cursor = db.execute("SELECT path,size,stamp,vector FROM vectors WHERE version=?", (REVISION,))
+        while rows := cursor.fetchmany(1024):
+            if stopped():
+                return []
+            indices, blobs = [], []
+            for name, size, stamp, blob in rows:
+                item = pending.get(name)
+                if item and item[1][1:] == (size, stamp) and blob and len(blob) == text.size * 2:
+                    indices.append(item[0])
+                    blobs.append(blob)
+                    del pending[name]
+            if indices:
+                matrix = np.frombuffer(b"".join(blobs), dtype="<f2").reshape(len(indices), -1)
+                scores[indices] = matrix.astype(np.float32) @ text
+                cached += len(indices)
+        total = len(pending)
+        progress(Progress("worker.cached", cached, len(files), cached, skipped, device))
+        if total:
+            workers = limits.worker_count(min(8, os.process_cpu_count() or 1))
+            start = monotonic()
+            count = 0
+
+            def decode(item):
+                i, key = item
+                return i, key, None if stopped() else prepare(files[i])
+
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                decoded = pool.map(decode, pending.values(), buffersize=workers * 2)
+                while batch := list(islice(decoded, encoder.size)):
+                    if stopped():
+                        return []
+                    valid = [item for item in batch if item[2] is not None]
+                    skipped += len(batch) - len(valid)
+                    if valid:
+                        indices, keys, images = zip(*valid)
+                        vectors = encoder.embed(images=images).astype("<f2")
+                        scores[list(indices)] = vectors.astype(np.float32) @ text
+                        with db:
+                            db.executemany("INSERT OR REPLACE INTO vectors VALUES (?,?,?,?,?)",
+                                           ((REVISION, *key, v.tobytes())
+                                            for key, v in zip(keys, vectors, strict=True)))
+                    count += len(batch)
+                    now = monotonic()
+                    if count == total or now - last >= .25:
+                        progress(Progress("worker.features", count, total, cached, skipped, device,
+                                          count / max(now - start, .001)))
+                        last = now
+    if stopped():
+        return []
+    order = np.argsort(-scores, kind="stable")[:200]
+    return [(f"[{rank}]", files[i]) for rank, i in enumerate(order, 1) if np.isfinite(scores[i])]

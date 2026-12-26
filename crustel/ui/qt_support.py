@@ -3,12 +3,14 @@
 
 """Shared UI helpers and a GUI-thread dispatcher for background work."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from functools import partial
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Signal, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter, QPen
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter, QPen, QTextCursor
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
 from crustel.core.i18n_manager import t
@@ -259,6 +261,41 @@ class ThumbnailZoom(QWidget):
         for btn, key in ((self.less, "common.zoom_out"), (self.more, "common.zoom_in")):
             btn.setToolTip(t(key))
             btn.setAccessibleName(t(key))
+
+
+class AnalysisLog(QPlainTextEdit):
+    """Keep stage changes and errors, replacing only consecutive progress lines."""
+    def __init__(self):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setMaximumBlockCount(1200)
+        self.setMaximumHeight(104)
+        self.setMinimumHeight(55)
+        self.hide()
+        self.stage = None
+
+    def appendPlainText(self, text, stage=None):
+        text = text.strip()
+        if not text:
+            return
+        if stage is None:
+            text = re.sub(r"\[[=>. -]+\]\s*(?=\d+(?:\.\d+)?%)", "", text)
+            match = re.match(r"^(.*?)\s*\d+(?:\.\d+)?%\s*(?:\||\([\d,]+/)", text)
+            if match:
+                stage = match[1]
+                text = re.sub(r"%\s*\|[^|]*\|", "%  ", text, count=1)
+        scroll = self.verticalScrollBar()
+        position = scroll.value()
+        follow = position == scroll.maximum()
+        line = f"{datetime.now():%H:%M:%S}   {text}"
+        if stage is not None and self.stage == stage and not self.document().isEmpty():
+            cursor = QTextCursor(self.document().lastBlock())
+            cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+            cursor.insertText(line)
+        else:
+            super().appendPlainText(line)
+        self.stage = stage
+        scroll.setValue(scroll.maximum() if follow else position)
 
 
 class LogButton(QPushButton):

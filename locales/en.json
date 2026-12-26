@@ -212,7 +212,7 @@
   "faces.first": "Run category analysis first.",
   "classifier.categories": "Categories",
   "viewer.world_search": "Search by world name",
-  "viewer.semantic": "Text search",
+  "viewer.semantic": "Natural language search",
   "viewer.sentence": "Describe a scene",
   "viewer.semantic_loading": "Preparing model (first download ~1.1 GB)",
   "viewer.tag_keyword": "Enter a tag keyword",

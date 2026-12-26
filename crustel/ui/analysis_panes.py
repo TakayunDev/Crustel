@@ -16,7 +16,7 @@ from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QTimer, Q
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
-    QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
+    QLineEdit, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
 
@@ -31,7 +31,7 @@ from crustel.ui.image_grid import FaceStrip, ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import IconButton, show_popup, ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import AnalysisLog, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -181,12 +181,7 @@ class WorkerPane(QGroupBox):
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
         self.state_changed.connect(self.refresh_stop)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(1200)
-        self.log.setMaximumHeight(104)
-        self.log.setMinimumHeight(55)
-        self.log.hide()
+        self.log = AnalysisLog()
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.log_btn = IconButton("log") if icon_controls else LogButton(compact=True)

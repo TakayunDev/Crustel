@@ -80,6 +80,8 @@ def _cache_files(settings: LauncherSettings):
 
 
 def clear_cache(settings: LauncherSettings) -> bool:
+    from crustel.analysis.semantic import get_encoder
+    get_encoder.cache_clear()
     success = True
     try:
         for path in _cache_files(settings):

@@ -34,10 +34,18 @@ class SentenceSearch(TestCase):
             factory.return_value.size = 1
             factory.return_value.embed.side_effect = embed
             args = ("赤い空", files, (root,), root)
-            progress = lambda *_: None
+            self.addCleanup(semantic.get_encoder.cache_clear)
+            events = []
+            progress = events.append
             self.assertEqual(semantic.search(*args, lambda: bool(encoded), progress), [])
             self.assertEqual(semantic.search(*args, lambda: False, progress)[0][1], files[1])
             self.assertEqual(len(encoded), 2)
+            self.assertEqual(events[-1].cached, 1)
+            self.assertEqual(events[-1].count, 1)
+            semantic.search(*args, lambda: False, progress)
+            self.assertEqual(events[-1].cached, 2)
+            self.assertEqual(len(encoded), 2)
+            factory.assert_called_once()
             Image.new("RGB", (50, 50), "white").save(files[1])
             semantic.search(*args, lambda: False, progress)
             self.assertEqual(len(encoded), 3)
