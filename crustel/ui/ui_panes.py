@@ -23,6 +23,7 @@ from crustel.collection.memory_collection import Card, Collection, scan_library
 from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
 from crustel.collection.discoveries import combo, discover, level
 from crustel.core.app_logic import scan_images_and_groups
+from crustel.core.library_cache import local_stat
 from crustel.core.i18n_manager import folder_title, get_language, t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
@@ -175,8 +176,13 @@ class ViewerPane(QGroupBox):
         self.current_idx = -1
         self.history = []
         self.forward = []
-        self.scan_id = self.detail_id = self.metadata_id = 0
+        self.scan_id = self.metadata_id = 0
         self.photo_job = self.metadata_job = None
+        self.photo_requests = {}
+        self.photo_key = None
+        self.prefetch_timer = QTimer(self)
+        self.prefetch_timer.setSingleShot(True)
+        self.prefetch_timer.timeout.connect(self.prefetch_photos)
         self.callbacks = []
         self.back_btn = IconButton("back", self.navigate_back)
         self.next_btn = IconButton("forward", self.navigate_forward)
@@ -503,7 +509,7 @@ class ViewerPane(QGroupBox):
                     return self.tasks.closed or self.scan_id != scan_id
 
                 progress = partial(self.indexing.emit, scan_id)
-                self.tasks.run(partial(scan_library, files, cache, stop, progress), indexed, failed)
+                self.tasks.run(partial(scan_library, files, cache, stop, progress, self.tasks.limits.headers), indexed, failed)
             missing = [str(path) for path in roots if not path.is_dir()]
             if missing:
                 self.status.setText(t("common.folder_not_found", path=", ".join(missing)))
@@ -1225,38 +1231,113 @@ class ViewerPane(QGroupBox):
         self.metadata.setFocus()
         self.load_metadata(self.image_files[self.current_idx], expanded=True)
 
+    def reset_prefetch(self):
+        self.prefetch_timer.stop()
+        if self.mode == "single" and self.current_idx >= 0:
+            self.retain_photos([self.image_files[self.current_idx]])
+            self.prefetch_timer.start(70)
+        else:
+            self.retain_photos(())
+
+    def retain_photos(self, paths):
+        for key in list(self.photo_requests):
+            if key[0] not in paths:
+                _, job = self.photo_requests.pop(key)
+                job.cancel()
+
+    def prefetch_photos(self):
+        if self.tasks.closed or self.mode != "single" or self.current_idx < 0:
+            return
+        if not self.tasks.limits.prefetch_pixels:
+            return
+        for distance in range(1, self.tasks.limits.radius + 1):
+            for number in (self.current_idx + distance, self.current_idx - distance):
+                if 0 <= number < len(self.image_files):
+                    self.request_photo(self.image_files[number], preload=True)
+
+    def request_photo(self, path, *, preload=False):
+        stat = local_stat(path)
+        if preload and stat is None:
+            return
+        key = (path, stat.st_mtime_ns, stat.st_size) if stat else (path, None, None)
+        for previous in list(self.photo_requests):
+            if previous[0] == path and previous != key:
+                self.photo_requests.pop(previous)[1].cancel()
+        if not preload:
+            self.photo_key = key
+        existing = self.photo_requests.get(key)
+        if existing:
+            _, job = existing
+            if preload:
+                return
+            self.photo_job = job
+            if not job.done():
+                self.photo.show_status()
+                return
+            if not job.cancelled() and not job.exception() and job.result() is not None:
+                self.show_decoded(path, job.result())
+                return
+            self.photo_requests.pop(key)
+
+        ticket = object()
+
+        def complete(image, error=None):
+            entry = self.photo_requests.get(key)
+            if entry is None or entry[0] is not ticket:
+                return
+            if image is None or image.width() * image.height() > self.tasks.limits.prefetch_pixels:
+                self.photo_requests.pop(key)
+            if key != self.photo_key or self.mode != "single":
+                return
+            if error is not None:
+                self.photo.show_status(failed=True)
+                self.summary.setText(t("viewer.load_error", name=path.name, err=error))
+            elif image is None:
+                self.request_photo(path)
+            elif self.photo.status == "loading":
+                self.show_decoded(path, image)
+
+        if not preload:
+            self.photo.show_status()
+        work = partial(decode, path, max_pixels=self.tasks.limits.prefetch_pixels) if preload else partial(decode, path)
+        job = self.tasks.run(work, complete, partial(complete, None), executor=self.tasks.photos)
+        if job:
+            self.photo_requests[key] = (ticket, job)
+            if not preload:
+                self.photo_job = job
+
+    def show_decoded(self, path, image):
+        self.photo.show_image(image, self.classifier.face_labels(path))
+        # Avoid starting speculative reads while the user holds an arrow key.
+        self.prefetch_timer.start(70)
+
     def update_details(self):
         self.metadata_popup.hide()
         self.refresh_category()
         self.metadata_id += 1
-        for job in (self.photo_job, self.metadata_job):
-            if job:
-                job.cancel()
-        self.detail_id += 1
-        token = self.detail_id
+        if self.metadata_job:
+            self.metadata_job.cancel()
+        self.prefetch_timer.stop()
+        self.photo_key = None
+        self.photo_job = None
+        single = self.mode == "single" and self.current_idx >= 0
+        radius = self.tasks.limits.radius if self.tasks.limits.prefetch_pixels else 0
+        start = max(0, self.current_idx - radius)
+        self.retain_photos(self.image_files[start:self.current_idx + radius + 1] if single else ())
         visible = self.mode not in CARD_MODES and self.current_idx >= 0
         self.details.setVisible(visible)
         if not visible:
             return
         self.refresh_photo_favorite()
         path = self.image_files[self.current_idx]
-        if self.mode == "single" and str(path) not in self.collection.seen:
+        if single:
+            self.grid.images.cancel_pending()
+            self.request_photo(path)
+        if single and str(path) not in self.collection.seen:
             self.collection.seen.add(str(path))
             self.collection.save()
         self.refresh_tags()
         self.load_metadata(path, expanded=False)
-        if self.mode == "single":
-            def photo_failed(exc):
-                if token == self.detail_id:
-                    self.photo.show_status(failed=True)
-                    self.summary.setText(t("viewer.load_error", name=path.name, err=exc))
-
-            self.photo.show_status()
-            self.photo_job = self.tasks.run(
-                partial(decode, path),
-                lambda image: self.photo.show_image(image, self.classifier.face_labels(path))
-                if token == self.detail_id else None,
-                photo_failed)
 
     def load_metadata(self, path, *, expanded):
         if expanded:

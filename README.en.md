@@ -29,6 +29,10 @@ For faster CPU tagging, select **WD ViT v3 · CPU Lite (INT8)** under **File →
 
 If you just want to browse, you can skip classification for now.
 
+Choose **File → Settings → Viewer loading** to switch between Eco, Standard (auto), Fast and Custom. Standard uses available CPU threads and free memory at startup and when switching modes. Fast raises the limits, but Standard may perform better depending on storage and image size.
+
+Open **Details** to see the effective settings. Custom lets you change thumbnail and metadata worker counts, prefetch distance in each direction, the prefetch memory budget and thumbnail cache size. Set either prefetch value to zero to disable prefetching. Metadata worker changes apply on the next folder scan.
+
 ## Find similar images
 
 1. Click **Run Classifier**. Connect to the internet for the first run so Crustel can download what it needs.

@@ -162,16 +162,29 @@ class ThemedComboBox(QComboBox):
 class Tasks(QObject):
     completed = Signal(object, object, object)
 
-    def __init__(self, parent):
+    def __init__(self, parent, limits):
         super().__init__(parent)
         self.pool = ThreadPoolExecutor(max_workers=4)
+        self.configure(limits)
+        # A visible photo must not wait behind the thumbnail and library queues.
+        self.photos = ThreadPoolExecutor(max_workers=3, thread_name_prefix="photo")
         self.closed = False
         self.completed.connect(self._deliver, Qt.QueuedConnection)
 
-    def run(self, work, done, failed=None):
+    def configure(self, limits):
+        self.limits = limits
+        if getattr(self, "thumbnail_workers", None) != limits.thumbnails:
+            previous = getattr(self, "thumbnails", None)
+            self.thumbnail_workers = limits.thumbnails
+            self.thumbnails = ThreadPoolExecutor(max_workers=limits.thumbnails, thread_name_prefix="thumb")
+            if previous:
+                # Queued thumbnail callbacks still own entries in ImageList.pending.
+                previous.shutdown(wait=False)
+
+    def run(self, work, done, failed=None, *, executor=None):
         if self.closed:
             return
-        future = self.pool.submit(work)
+        future = (executor or self.pool).submit(work)
         future.add_done_callback(partial(self._finish, done, failed))
         return future
 
@@ -193,6 +206,8 @@ class Tasks(QObject):
 
     def stop(self):
         self.closed = True
+        self.thumbnails.shutdown(wait=False, cancel_futures=True)
+        self.photos.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=False, cancel_futures=True)
 
 

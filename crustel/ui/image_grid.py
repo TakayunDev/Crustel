@@ -5,6 +5,7 @@
 from collections import OrderedDict
 from functools import partial
 from random import shuffle
+from time import monotonic
 
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
@@ -36,7 +37,7 @@ def draw_status(painter, rect, palette, failed, selected=False):
     painter.restore()
 
 
-def decode(path, size=None):
+def decode(path, size=None, *, max_pixels=None):
     if isinstance(path, tuple):
         photo, box = path
         with Image.open(photo) as source:
@@ -45,10 +46,15 @@ def decode(path, size=None):
                 crop.thumbnail((size, size))
             return ImageQt(crop.convert("RGBA")).copy()
     with Image.open(path) as source:
+        if max_pixels is not None and source.width * source.height > max_pixels:
+            return None
         if size:
             source.draft("RGB", (size, size))
             source.thumbnail((size, size))
-        return ImageQt(ImageOps.exif_transpose(source).convert("RGBA")).copy()
+        # Avoid a full-resolution copy when there is no EXIF rotation.
+        if source.getexif().get(274, 1) != 1:
+            source = ImageOps.exif_transpose(source)
+        return ImageQt(source.convert("RGBA")).copy()
 
 
 class ImageList(QAbstractListModel):
@@ -60,6 +66,17 @@ class ImageList(QAbstractListModel):
         self.folders = self.cards = None
         self.pending = {}
         self.icons = OrderedDict()
+        self.ready_rows = set()
+        self.scroll_idle = QTimer(self)
+        self.scroll_idle.setSingleShot(True)
+        self.scroll_idle.timeout.connect(self.finish_scroll)
+        self.scroll_start = 0
+        self.preview_after = 0
+        self.preview_slots = 0
+        self.scroll_distance = 0
+        self.repaint_timer = QTimer(self)
+        self.repaint_timer.setSingleShot(True)
+        self.repaint_timer.timeout.connect(self.publish_thumbnails)
         self.placeholder = QPixmap(size, icon_height)
         self.placeholder.fill(Qt.transparent)
 
@@ -77,6 +94,10 @@ class ImageList(QAbstractListModel):
 
     def replace(self, items, *, cards=None):
         self.cancel_pending()
+        self.scroll_idle.stop()
+        self.scroll_distance = 0
+        self.repaint_timer.stop()
+        self.ready_rows.clear()
         self.beginResetModel()
         self.items = items
         self.cards = cards
@@ -124,10 +145,46 @@ class ImageList(QAbstractListModel):
         if path in self.icons:
             self.icons.move_to_end(path)
         elif path not in self.pending and not self.tasks.closed:
+            # Short jumps skip intermediate rows. During a sustained scroll, let
+            # a few previews through without queuing a whole viewport at once.
+            if self.scroll_idle.isActive():
+                if not self.preview_slots or len(self.pending) >= 3:
+                    return
+                self.preview_slots -= 1
             token = self.items
             done = partial(self._loaded, token, self.size, index.row(), path)
-            job = self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None))
+            job = self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None),
+                                 executor=self.tasks.thumbnails)
             self.pending[path] = (index.row(), job)
+
+    def scrolling(self, view, distance):
+        # Small trackpad deltas can add up to a fast fling. Keep slow browsing live.
+        now = monotonic()
+        if now - self.scroll_start > .055:
+            if self.scroll_idle.isActive() and self.scroll_distance < 72:
+                self.scroll_idle.stop()
+                self.finish_scroll()
+            self.scroll_start = now
+            self.scroll_distance = 0
+        self.scroll_distance += distance
+        if self.scroll_idle.isActive():
+            if now >= self.preview_after:
+                self.preview_slots = 3
+                self.preview_after = now + .08
+            self.scroll_idle.start(65)
+            return
+        if self.scroll_distance >= 72:
+            self.preview_slots = 0
+            self.preview_after = now + .08
+            self.scroll_idle.start(65)
+        if self.pending:
+            self.cancel_outside(view)
+
+    def finish_scroll(self):
+        view = self.parent()
+        self.cancel_outside(view)
+        # Paint requests only the cells in the final viewport.
+        view.viewport().update()
 
     def cancel_outside(self, view):
         viewport = view.viewport().rect()
@@ -140,10 +197,38 @@ class ImageList(QAbstractListModel):
             return
         self.pending.pop(path, None)
         self.icons[path] = QIcon(QPixmap.fromImage(image)) if image else QIcon()
-        if len(self.icons) > 384:
+        self.trim_icons()
+        # Publish completed cells together, without waiting for earlier slow files.
+        self.ready_rows.add(number)
+        if not self.pending:
+            self.publish_thumbnails()
+        elif not self.repaint_timer.isActive():
+            self.repaint_timer.start(16)
+
+    def trim_icons(self):
+        # Limit the pixel footprint when zooming beyond normal thumbnail size.
+        count = self.tasks.limits.icons
+        capacity = min(count, max(64, count * 192**2 // self.size**2))
+        while len(self.icons) > capacity:
             self.icons.popitem(last=False)
-        index = self.index(number)
-        self.dataChanged.emit(index, index, [Qt.DecorationRole])
+
+    def publish_thumbnails(self):
+        self.repaint_timer.stop()
+        if not self.ready_rows:
+            return
+        rows = self.ready_rows
+        self.ready_rows = set()
+        view = self.parent()
+        viewport = view.viewport().rect()
+        if self.scroll_idle.isActive():
+            for number in rows:
+                rect = view.visualRect(self.index(number))
+                if viewport.intersects(rect):
+                    view.viewport().update(rect)
+            return
+        visible = [r for r in rows if viewport.intersects(view.visualRect(self.index(r)))]
+        if visible:
+            self.dataChanged.emit(self.index(min(visible)), self.index(max(visible)), [Qt.DecorationRole])
 
 
 class ThumbnailDelegate(QStyledItemDelegate):
@@ -158,6 +243,11 @@ class ThumbnailDelegate(QStyledItemDelegate):
         model = index.model()
         path = model.items[index.row()][1]
         icon = model.icons.get(path)
+        if icon is None and model.scroll_idle.isActive():
+            area = option.rect.adjusted(6, 4, -6, 0)
+            area.setHeight(option.decorationSize.height())
+            painter.fillRect(area, option.palette.alternateBase())
+            return
         if icon is None or icon.isNull():
             rect = option.rect
             area = QRect(rect.left(), rect.top(), rect.width(), option.decorationSize.height())
@@ -588,7 +678,8 @@ class ImageGrid(_ImageKeys, QListView):
 
     def scrollContentsBy(self, dx, dy):
         super().scrollContentsBy(dx, dy)
-        self.images.cancel_outside(self)
+        if dx or dy:
+            self.images.scrolling(self, abs(dx) + abs(dy))
 
     def action_rect(self, rect):
         size = min(23, (rect.height() - 17) // 2) if self.reserve_heart else 23

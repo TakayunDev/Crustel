@@ -14,10 +14,11 @@ from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
-    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSplitter,
+    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
     QVBoxLayout, QWidget,
 )
 
+from crustel.core.viewer_limits import PROFILES, RANGES, ViewerLimits, resolve_limits
 from crustel.core.runtime import MANIFEST, Runtimes, recommended
 from crustel.ui.runtime_setup import configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
@@ -87,6 +88,36 @@ def _get_commit_id() -> str:
         return "unknown"
 
 
+class ViewerPerformanceDialog(QDialog):
+    def __init__(self, parent, profile, limits):
+        super().__init__(parent)
+        self.setWindowTitle(t("performance.title"))
+        self.setMinimumWidth(360)
+        form = QFormLayout(self)
+        form.addRow(label(t("performance." + profile)))
+        self.fields = {}
+        for name, bounds in RANGES.items():
+            field = QSpinBox()
+            field.setRange(*bounds)
+            field.setValue(getattr(limits, name))
+            field.setReadOnly(profile != "custom")
+            if profile != "custom":
+                field.setButtonSymbols(QSpinBox.NoButtons)
+            if name == "memory":
+                field.setSuffix(" MiB")
+            form.addRow(t("performance." + name), field)
+            self.fields[name] = field
+        note = label(t("performance.hint"), muted=True)
+        note.setWordWrap(True)
+        form.addRow(note)
+        actions = [button(t("common.cancel"), self.reject)] if profile == "custom" else []
+        actions.append(button(t("common.save") if profile == "custom" else "OK", self.accept, True))
+        form.addRow(row(None, *actions))
+
+    def values(self):
+        return ViewerLimits(**{name: field.value() for name, field in self.fields.items()})
+
+
 class SettingsDialog(QDialog):
     def __init__(self, parent, settings, launcher=None):
         super().__init__(parent)
@@ -146,8 +177,25 @@ class SettingsDialog(QDialog):
         limits_hint = label(t("settings.limits_hint"), muted=True)
         limits_hint.setWordWrap(True)
         form.addRow(limits_hint)
+        self.viewer_profile = ThemedComboBox()
+        self.viewer_custom = settings.viewer_custom
+        for mode in PROFILES:
+            self.viewer_profile.addItem(t("performance." + mode), mode)
+        self.viewer_profile.setCurrentIndex(self.viewer_profile.findData(settings.viewer_profile))
+        form.addRow(t("performance.title"), row(self.viewer_profile,
+                    button(t("performance.details"), self.viewer_details)))
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+
+    def viewer_details(self):
+        profile = self.viewer_profile.currentData()
+        limits = resolve_limits(profile, self.viewer_custom)
+        if profile == self.settings.viewer_profile and profile != "custom":
+            limits = self.launcher.tasks.limits
+        dialog = ViewerPerformanceDialog(self, profile, limits)
+        if dialog.exec() == QDialog.Accepted and profile == "custom":
+            self.viewer_custom = dialog.values()
+        dialog.deleteLater()
 
     @staticmethod
     def limit_slider(key, minimum, value):
@@ -234,6 +282,7 @@ class SettingsDialog(QDialog):
         return replace(self.settings, img_dir=self.folders.item(0).text(), cache_dir=self.cache.text(),
                        extra_img_dirs=tuple(self.folders.item(i).text() for i in range(1, self.folders.count())),
                        auto_analyze=self.auto_analyze.isChecked(),
+                       viewer_profile=self.viewer_profile.currentData(), viewer_custom=self.viewer_custom,
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
@@ -250,7 +299,7 @@ class SingleWindowLauncher(QMainWindow):
         self.apply_current_theme()
         set_language(self.settings.lang)
         self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
-        self.tasks = Tasks(self)
+        self.tasks = Tasks(self, resolve_limits(self.settings.viewer_profile, self.settings.viewer_custom))
         self.tag_generation = 0
         self.classifier = ClassifierPane(self.tasks)
         self.viewer = ViewerPane(self.tasks, self.classifier)
@@ -633,10 +682,19 @@ class SingleWindowLauncher(QMainWindow):
         if dialog.exec() == QDialog.Accepted:
             updated = dialog.values()
             if updated != self.settings:
-                if replace(self.settings, cpu_percent=updated.cpu_percent, gpu_limit=updated.gpu_limit) == updated:
+                if (updated.viewer_profile, updated.viewer_custom) != (self.settings.viewer_profile,
+                                                                      self.settings.viewer_custom):
+                    self.tasks.configure(resolve_limits(updated.viewer_profile, updated.viewer_custom))
+                    self.viewer.reset_prefetch()
+                    for grid in (self.viewer.grid, self.picker.grid, self.classifier.categories,
+                                 self.classifier.face_strip):
+                        grid.images.trim_icons()
+                limits = {name: getattr(updated, name) for name in
+                          ("cpu_percent", "gpu_limit", "viewer_profile", "viewer_custom")}
+                if replace(self.settings, **limits) == updated:
                     # Keep results from a running worker valid when only limits change.
-                    self.settings.cpu_percent = updated.cpu_percent
-                    self.settings.gpu_limit = updated.gpu_limit
+                    for name, value in limits.items():
+                        setattr(self.settings, name, value)
                 else:
                     self.settings = updated
                     self.classifier.result_key = None

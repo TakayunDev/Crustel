@@ -7,7 +7,8 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from crustel.core.viewer_limits import PROFILES, ViewerLimits
 from pathlib import Path
 
 
@@ -132,6 +133,8 @@ class LauncherSettings:
     cpu_percent: int = 50
     gpu_limit: int = 50
     extra_img_dirs: tuple[str, ...] = ()
+    viewer_profile: str = "standard"
+    viewer_custom: ViewerLimits = ViewerLimits()
 
     @property
     def image_roots(self) -> tuple[Path, ...]:
@@ -163,11 +166,13 @@ class LauncherSettings:
             dark_theme=self.dark_theme if self.dark_theme in THEMES else "system",
             tag_model=self.tag_model if self.tag_model in TAG_MODELS else DEFAULT_TAG_MODEL,
             auto_analyze=self.auto_analyze,
+            viewer_profile=self.viewer_profile if self.viewer_profile in PROFILES else "standard",
+            viewer_custom=ViewerLimits.from_dict(asdict(self.viewer_custom)),
             cpu_percent=min(100, max(1, self.cpu_percent)) if type(self.cpu_percent) is int else 50,
             gpu_limit=min(100, max(0, self.gpu_limit)) if type(self.gpu_limit) is int else 50,
         )
 
-    def to_dict(self) -> dict[str, str | bool | int | list[str]]:
+    def to_dict(self) -> dict[str, str | bool | int | list[str] | dict[str, int]]:
         """Describe the purpose of this function."""
         n = self.normalized()
         return {
@@ -183,6 +188,8 @@ class LauncherSettings:
             "auto_analyze": n.auto_analyze,
             "cpu_percent": n.cpu_percent,
             "gpu_limit": n.gpu_limit,
+            "viewer_profile": n.viewer_profile,
+            "viewer_custom": asdict(n.viewer_custom),
         }
 
     def cache_path(self) -> Path:
@@ -251,6 +258,8 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
             capacity = cpu_capacity()
             d.cpu_percent = (100 * count + capacity - 1) // capacity if count else 100
         d.gpu_limit = data.get("gpu_limit", d.gpu_limit)
+        d.viewer_profile = data.get("viewer_profile", "standard")
+        d.viewer_custom = ViewerLimits.from_dict(data.get("viewer_custom"))
         d.theme = data.get("theme", "system")
         d.light_theme = data.get("light_theme", "system")
         d.dark_theme = data.get("dark_theme", "system")

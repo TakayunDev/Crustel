@@ -405,6 +405,63 @@ class QtGuiTests(TestCase):
         self.assertEqual(view.image_files, self.files)
         self.assertEqual(view.combo.currentData(), ".")
 
+    def test_viewer_presets_and_live_custom_limits(self):
+        from crustel.core.config_manager import load_settings, save_settings
+        from crustel.core.viewer_limits import ViewerLimits, resolve_limits
+        from crustel.ui.launcher import ViewerPerformanceDialog
+
+        with patch("os.process_cpu_count", return_value=24), \
+                patch("crustel.core.viewer_limits.available_mib", return_value=12288):
+            self.assertEqual(resolve_limits("standard", None), ViewerLimits(16, 8, 3, 512, 2048))
+            self.assertEqual(resolve_limits("fast", None).thumbnails, 24)
+            self.assertEqual(resolve_limits("eco", None).thumbnails, 4)
+        with patch("crustel.core.viewer_limits.available_mib", return_value=500):
+            self.assertEqual(resolve_limits("standard", None).radius, 0)
+        config = self.root / "viewer.json"
+        dialog = SettingsDialog(self.win, self.settings)
+        self.assertEqual(dialog.viewer_profile.currentData(), "standard")
+        details = ViewerPerformanceDialog(dialog, "standard", ViewerLimits())
+        self.assertTrue(all(box.isReadOnly() for box in details.fields.values()))
+        dialog.viewer_profile.setCurrentIndex(dialog.viewer_profile.findData("custom"))
+        expected = ViewerLimits(3, 2, 0, 64, 128)
+
+        def customize(details):
+            for key, field in details.fields.items():
+                self.assertFalse(field.isReadOnly())
+                field.setValue(getattr(expected, key))
+            return details.DialogCode.Accepted
+
+        with patch.object(ViewerPerformanceDialog, "exec", customize):
+            dialog.viewer_details()
+        with (patch("crustel.ui.launcher.SettingsDialog", return_value=dialog),
+              patch.object(dialog, "exec", return_value=dialog.DialogCode.Accepted),
+              patch("crustel.ui.launcher.save_settings", side_effect=lambda s: save_settings(s, config)),
+              patch.object(self.win, "reload") as reload):
+            self.win.edit_settings()
+            reload.assert_not_called()
+        self.assertEqual(load_settings(config).viewer_custom, expected)
+        self.assertEqual(load_settings(config).viewer_profile, "custom")
+        self.assertEqual(self.win.tasks.limits, expected)
+        self.assertEqual(self.win.tasks.thumbnail_workers, 3)
+        self.viewer.open_at(1)
+        self.wait_for(lambda: self.viewer.photo.status is None)
+        self.viewer.prefetch_photos()
+        self.assertFalse(self.viewer.photo_requests)
+
+    def test_prefetch_three_in_each_direction(self):
+        from crustel.core.viewer_limits import ViewerLimits
+
+        self.win.tasks.configure(ViewerLimits())
+        paths = [self.root / f"near{i}.png" for i in range(9)]
+        for path in paths:
+            path.write_bytes(self.files[0].read_bytes())
+        self.viewer.go("single", paths, 4)
+        self.wait_for(lambda: len(self.viewer.photo_requests) == 7)
+        self.assertEqual({key[0] for key in self.viewer.photo_requests}, set(paths[1:8]))
+        self.viewer.move_image(1)
+        self.wait_for(lambda: len(self.viewer.photo_requests) == 7)
+        self.assertEqual({key[0] for key in self.viewer.photo_requests}, set(paths[2:9]))
+
     def test_resource_limits_saved_without_restarting_analysis(self):
         from crustel.core.config_manager import load_settings, save_settings
         from crustel.core.app_logic import _build_child_env
@@ -796,6 +853,8 @@ class QtGuiTests(TestCase):
         with patch("crustel.ui.launcher.stop_child_processes"):
             self.win.close()
         self.win.tasks.pool.shutdown(wait=True)
+        self.win.tasks.photos.shutdown(wait=True)
+        self.win.tasks.thumbnails.shutdown(wait=True)
         self.win.deleteLater()
         self.app.processEvents()
 
@@ -864,6 +923,60 @@ class QtGuiTests(TestCase):
         QTest.qWait(50)
         self.assertEqual(bar.value(), 0)
 
+    def test_thumbnail_queue_publishes_ready_cells_before_slow_first_image(self):
+        from crustel.ui.image_grid import decode
+
+        model = self.viewer.grid.images
+        self.wait_for(lambda: len(model.icons) == 3)
+        first, release = Event(), Event()
+        notifications = []
+        model.dataChanged.connect(lambda a, b, roles: notifications.append((a.row(), b.row())))
+
+        def read(path, size):
+            if path == self.files[0]:
+                first.set()
+                release.wait(10)
+            return decode(path, size)
+
+        for _ in range(4):
+            self.win.tasks.pool.submit(release.wait, 10)
+        try:
+            with patch("crustel.ui.image_grid.decode", read):
+                model.icons.clear()
+                model.replace([(p.name, p) for p in self.files])
+                self.viewer.grid.grab()
+                self.wait_for(lambda: first.is_set() and bool(notifications))
+                self.assertIn(self.files[0], model.pending)
+                self.assertTrue(any(p in model.icons for p in self.files[1:]))
+                self.assertTrue(all(start > 0 for start, end in notifications))
+        finally:
+            release.set()
+        self.wait_for(lambda: self.files[0] in model.icons)
+        self.assertEqual(notifications[-1], (0, 0))
+
+    def test_fast_scroll_defers_intermediate_rows_and_fills_final_viewport(self):
+        from crustel.ui.image_grid import decode
+
+        grid = self.viewer.grid
+        model = grid.images
+        paths = [self.root / f"jump-{i}.png" for i in range(500)]
+        image = decode(self.files[0], 128)
+        with patch("crustel.ui.image_grid.decode", return_value=image) as reader:
+            model.replace([(p.name, p) for p in paths])
+            self.wait_for_grid_layout(grid)
+            self.wait_for(lambda: paths[0] in model.icons)
+            reader.reset_mock()
+            bar = grid.verticalScrollBar()
+            bar.setValue(bar.maximum() // 2)
+            grid.grab()
+            self.assertTrue(model.scroll_idle.isActive())
+            self.assertFalse(model.pending)
+            grid.scrollToBottom()
+            self.wait_for(lambda: paths[-1] in model.icons)
+            self.assertFalse(model.scroll_idle.isActive())
+            self.assertTrue(all(paths.index(call.args[0]) > 400 for call in reader.call_args_list))
+            self.assertFalse(model.icons[paths[-1]].isNull())
+
     def test_scroll_skips_queued_thumbnails_and_reloads_on_return(self):
         grid = self.viewer.grid
         model = grid.images
@@ -873,9 +986,9 @@ class QtGuiTests(TestCase):
         for path in paths:
             path.write_bytes(png)
         release = Event()
-        # Keep the shared workers busy while the first viewport queues its images.
-        for _ in range(4):
-            self.win.tasks.pool.submit(release.wait, 10)
+        # Keep the thumbnail workers busy while the first viewport queues its images.
+        for _ in range(self.win.tasks.thumbnail_workers):
+            self.win.tasks.thumbnails.submit(release.wait, 10)
         try:
             model.replace([(p.name, p) for p in paths])
             self.wait_for(lambda: paths[0] in model.pending)
@@ -893,6 +1006,74 @@ class QtGuiTests(TestCase):
         grid.scrollToTop()
         self.wait_for(lambda: paths[0] in model.icons)
         self.assertFalse(model.icons[paths[0]].isNull())
+
+    def test_photo_queue_prefetch_and_changed_file(self):
+        from crustel.ui.image_grid import decode
+
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        release = Event()
+        for _ in range(4):
+            self.win.tasks.pool.submit(release.wait, 10)
+        try:
+            with patch("crustel.ui.ui_panes.decode", wraps=decode) as reader:
+                view.open_at(1)
+                self.wait_for(lambda: len(view.photo_requests) == 3 and
+                              all(job.done() for _, job in view.photo_requests.values()))
+                view.move_image(1)
+                self.assertIsNone(view.photo.status)
+                view.move_image(-1)
+                self.assertIsNone(view.photo.status)
+                self.assertEqual(reader.call_count, 3)
+                Image.new("RGB", (111, 75)).save(self.files[2])
+                view.move_image(1)
+                self.wait_for(lambda: view.photo.status is None)
+                self.assertEqual(view.photo.sceneRect().width(), 111)
+                self.assertEqual(reader.call_count, 4)
+                view.switch_mode()
+                self.assertFalse(view.photo_requests)
+        finally:
+            release.set()
+
+    def test_slow_photo_never_replaces_newer_selection(self):
+        from crustel.ui.image_grid import decode
+
+        view = self.viewer
+        Image.new("RGB", (105, 60)).save(self.files[1])
+        started, release = Event(), Event()
+
+        def slow(path, **kwargs):
+            if path == self.files[0]:
+                started.set()
+                release.wait(10)
+            return decode(path, **kwargs)
+
+        with patch("crustel.ui.ui_panes.decode", slow):
+            view.open_at(0)
+            first = view.photo_job
+            try:
+                self.wait_for(started.is_set)
+                view.move_image(1)
+                self.wait_for(lambda: view.photo.status is None)
+            finally:
+                release.set()
+            self.wait_for(first.done)
+            self.app.processEvents()
+            self.assertEqual(view.photo.sceneRect().width(), 105)
+
+    def test_prefetch_limit_does_not_limit_requested_photo(self):
+        view = self.viewer
+        from dataclasses import replace
+        view.tasks.configure(replace(view.tasks.limits, radius=1, memory=1))
+        Image.new("RGB", (512, 512)).save(self.files[0])
+        Image.new("RGB", (512, 512)).save(self.files[1])
+        view.open_at(0)
+        self.wait_for(lambda: view.photo.status is None)
+        view.prefetch_photos()
+        self.wait_for(lambda: not view.photo_requests)
+        view.move_image(1)
+        self.wait_for(lambda: view.photo.status is None)
+        self.assertEqual(view.photo.sceneRect().width(), 512)
 
     def test_photo_rotation_controls_and_shortcuts(self):
         view = self.viewer

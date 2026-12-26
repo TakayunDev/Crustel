@@ -3,6 +3,7 @@
 
 """Local collections based on photo dates, embedded world IDs and existing tags."""
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime
 import json
@@ -120,7 +121,7 @@ def photo_info(path, modified):
     return day, world, name
 
 
-def scan_library(files, cache, stopped, progress):
+def scan_library(files, cache, stopped, progress, workers=4):
     """Reuse unchanged headers. Commit in batches so closing the UI cancels promptly."""
     db = None
     result = {}
@@ -133,29 +134,51 @@ def scan_library(files, cache, stopped, progress):
             if db:
                 db.close()
             db = None
-        for i, path in enumerate(files):
-            if stopped():
-                break
-            if i % 250 == 0:
-                progress(i)
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            stamp = f"{stat.st_mtime_ns}:{stat.st_size}"
-            row = db.execute("SELECT day, world, name FROM photos WHERE path=? AND stamp=?",
-                             (str(path), stamp)).fetchone() if db else None
-            if row:
-                result[path] = (date.fromisoformat(row[0]), row[1], row[2])
-            else:
-                day, world, name = result[path] = photo_info(path, stat.st_mtime)
+        def read_header(item):
+            path, stamp, modified = item
+            if not stopped():
+                return path, stamp, photo_info(path, modified)
+
+        # Keep SQLite on the scanning thread. Only cache misses need parallel I/O.
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="headers") as pool:
+            for start in range(0, len(files), 100):
+                if stopped():
+                    break
+                chunk = files[start:start+100]
+                cached = {}
                 if db:
-                    db.execute("INSERT OR REPLACE INTO photos VALUES (?,?,?,?,?)",
-                               (str(path), stamp, day.isoformat(), world, name))
-            if db and i % 100 == 99:
-                db.commit()
-        if db:
-            db.commit()
+                    marks = ",".join("?" for _ in chunk)
+                    cached = {path: (stamp, day, world, name) for path, stamp, day, world, name in
+                              db.execute(f"SELECT path,stamp,day,world,name FROM photos WHERE path IN ({marks})",
+                                         tuple(map(str, chunk)))}
+                pending = []
+                found = {}
+                for i, path in enumerate(chunk, start):
+                    if stopped():
+                        break
+                    if i % 250 == 0:
+                        progress(i)
+                    try:
+                        stat = path.stat()
+                    except OSError:
+                        continue
+                    stamp = f"{stat.st_mtime_ns}:{stat.st_size}"
+                    row = cached.get(str(path))
+                    if row and row[0] == stamp:
+                        found[path] = (date.fromisoformat(row[1]), row[2], row[3])
+                    else:
+                        pending.append((path, stamp, stat.st_mtime))
+                updates = []
+                for item in pool.map(read_header, pending):
+                    if item is None:
+                        continue
+                    path, stamp, info = item
+                    day, world, name = found[path] = info
+                    updates.append((str(path), stamp, day.isoformat(), world, name))
+                if db and updates:
+                    with db:
+                        db.executemany("INSERT OR REPLACE INTO photos VALUES (?,?,?,?,?)", updates)
+                result.update((p, found[p]) for p in chunk if p in found)
     finally:
         if db:
             db.close()
