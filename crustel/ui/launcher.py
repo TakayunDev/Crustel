@@ -366,6 +366,8 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.face_check.setChecked(store.value("analysis/faces", False, type=bool))
         self.classifier.category_check.setChecked(store.value("analysis/categories", True, type=bool))
         self.classifier.faces.setChecked(store.value("analysis/expanded", True, type=bool))
+        self.classifier.face_minimum.setValue(store.value("analysis/minimumPhotos", 3, type=int))
+        self.classifier.hide_sparse.setChecked(store.value("analysis/hideSparse", False, type=bool))
         self.classifier.toggle_faces()
         self.viewer.face_toggle.setChecked(store.value("viewer/face_boxes", True, type=bool))
         geometry = store.value("main")
@@ -385,6 +387,8 @@ class SingleWindowLauncher(QMainWindow):
         store.setValue("analysis/categories", self.classifier.category_check.isChecked())
         store.setValue("analysis/faces", self.classifier.face_check.isChecked())
         store.setValue("analysis/expanded", self.classifier.faces.isChecked())
+        store.setValue("analysis/minimumPhotos", self.classifier.face_minimum.value())
+        store.setValue("analysis/hideSparse", self.classifier.hide_sparse.isChecked())
         store.setValue("viewer/face_boxes", self.viewer.face_toggle.isChecked())
         for key, grid in self.thumbnail_grids.items():
             store.setValue(key, grid.zoom_level)

@@ -1383,6 +1383,83 @@ class QtGuiTests(TestCase):
         self.viewer.navigate_back()
         self.assertEqual(self.viewer.mode, "single")
 
+    def test_small_face_warning_and_visibility(self):
+        from crustel.analysis.face_groups import Albums
+        from crustel.ui.analysis_panes import MergeFacesDialog
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_groups = Albums()
+        pane.face_groups.update({1: ("A", self.files), 2: ("B", self.files[:2]), 3: ("C", self.files[:1])})
+        pane.display_faces()
+        self.assertEqual(pane.face_minimum.value(), 3)
+        dialog = MergeFacesDialog(pane, [1, 2])
+        self.assertEqual(dialog.caution.text(), t("faces.sparse_warning", threshold=3, count=1))
+        self.assertNotIn("⚠", dialog.targets.item(0).text())
+        self.assertIn("⚠", dialog.targets.item(1).text())
+        pane.face_minimum.setValue(2)
+        self.assertFalse(hasattr(MergeFacesDialog(pane, [1, 2]), "caution"))
+        pane.face_strip.select(2)
+        pane.hide_sparse.click()
+        self.assertEqual(pane.face_keys, [1, 2])
+        self.assertFalse(pane.chosen_faces())
+        self.assertEqual(self.viewer.image_files, self.viewer.all_image_files)
+        pane.face_minimum.setValue(4)
+        self.assertFalse(pane.face_keys)
+        self.assertTrue(pane.face_options_btn.isVisible())
+        self.assertTrue(pane.empty_faces.isVisible())
+        pane.open_face(3)
+        self.assertEqual(self.viewer.image_files, self.files[:1])
+        pane.hide_sparse.click()
+        self.assertEqual(pane.face_keys, [1, 2, 3])
+
+    def test_similar_face_order_keeps_selection_and_ranks_again_after_merge(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import MergeFacesDialog
+        from PySide6.QtCore import QItemSelectionModel
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        def face(x, vector):
+            return av.Detection((x, 5, x+40, 45), .9, np.array(vector))
+        a = face(0, [1, 0])
+        b = face(50, [0, 1])
+        c = face(100, [.8, .6])
+        rows = [[a, b], [a], [c]]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 3)
+        grid = pane.face_strip
+        self.assertEqual(pane.face_keys, [1, 2, 3])
+        grid.select(1)
+        with patch.object(av, "make_encoder", side_effect=AssertionError("unexpected inference")), \
+                patch.object(fg, "group_vectors", wraps=fg.group_vectors) as read:
+            pane.similar_faces.click()
+            self.wait_for(lambda: pane.face_anchor == 2)
+            self.assertEqual(pane.face_keys, [2, 3, 1])
+            self.assertEqual(pane.chosen_faces(), [2])
+            self.assertIn("60%", grid.images.index(1).data())
+            self.assertEqual(self.viewer.image_files, self.files[:1])
+            grid.select(2)
+            self.wait_for(lambda: pane.face_anchor == 1)
+            self.assertEqual(pane.face_keys, [1, 3, 2])
+            grid.selectionModel().select(grid.images.index(1), QItemSelectionModel.Select)
+            self.app.processEvents()
+            self.assertEqual(pane.face_keys, [1, 3, 2])
+            self.assertCountEqual(pane.chosen_faces(), [1, 3])
+            with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Accepted):
+                pane.merge_btn.click()
+            self.assertEqual(pane.face_keys, [1, 2])
+            self.assertEqual(pane.face_anchor, 1)
+            self.assertAlmostEqual(pane.face_scores[2], .6 / np.hypot(2.8, .6), places=3)
+            self.assertEqual(pane.chosen_faces(), [1])
+            self.assertCountEqual(self.viewer.image_files, self.files)
+            pane.similar_faces.click()
+            self.assertFalse(pane.face_scores)
+            self.assertEqual(pane.chosen_faces(), [1])
+            read.assert_called_once()
+
     def test_merge_face_groups_keeps_target_and_individual_faces(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.analysis_panes import MergeFacesDialog
@@ -1468,7 +1545,11 @@ class QtGuiTests(TestCase):
         self.assertTrue(pane.face_check.isChecked())
         pane.faces.click()
         self.viewer.face_toggle.setChecked(False)
+        pane.face_minimum.setValue(7)
+        pane.hide_sparse.setChecked(True)
         pane = self.restart_window().classifier
+        self.assertEqual(pane.face_minimum.value(), 7)
+        self.assertTrue(pane.hide_sparse.isChecked())
         self.assertFalse(self.viewer.face_toggle.isChecked())
         self.assertFalse(pane.faces.isChecked())
         self.assertTrue(pane.face_check.isChecked())

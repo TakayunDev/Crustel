@@ -81,6 +81,8 @@ class Albums(dict):
         super().__init__()
         self.faces = {}
         self.covers = {}
+        self.stamps = {}
+        self.vectors = None
 
     def combine(self, groups, target):
         """Mirror a committed merge without rescanning all image files."""
@@ -92,6 +94,10 @@ class Albums(dict):
             if path in self.faces:
                 self.faces[path] = [face._replace(group=target) if face.group in sources else face
                                     for face in self.faces[path]]
+        if self.vectors is not None:
+            parts = [self.vectors.pop(g) for g in ordered if g in self.vectors]
+            if parts:
+                self.vectors[target] = np.sum(parts, axis=0)
         for group in sources:
             del self[group]
             self.covers.pop(group, None)
@@ -197,6 +203,8 @@ def albums(settings):
         photo = files[i]
         if key in images:
             faces = result.faces[photo] = detections.get(images[key], [])
+            if faces:
+                result.stamps[photo] = (key[2], key[1])
             for face in faces:
                 result.covers.setdefault(face.group, []).append((photo, face.box))
             groups = dict.fromkeys(face.group for face in faces)
@@ -205,6 +213,42 @@ def albums(settings):
         for group in groups:
             result.setdefault(group, (names.get(group, ""), []))[1].append(photo)
     return result
+
+
+def group_vectors(settings, albums):
+    """Read existing embeddings only. Match by box, never by photo alone."""
+    from crustel.analysis.avatar_features import cache_version, unpack
+
+    path = settings.cache_path() / "avatar_features.sqlite3"
+    if not path.is_file() or path.is_symlink():
+        return {}
+    version = cache_version(settings.tag_model)
+    totals = {}
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+        for photo, (stamp, size) in albums.stamps.items():
+            row = db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
+                             (version, str(photo), stamp, size)).fetchone()
+            if not row or not row[0]:
+                continue
+            groups = {face.box: face.group for face in albums.faces[photo]}
+            for detection in unpack(row[0]):
+                group = groups.get(detection.box)
+                if group is None:
+                    continue
+                if group not in totals:
+                    totals[group] = detection.vector.astype(np.float32)
+                else:
+                    totals[group] += detection.vector
+    return totals
+
+
+def similarity_scores(vectors, anchor):
+    if anchor not in vectors:
+        return {}
+    reference = vectors[anchor]
+    reference = reference / max(np.linalg.norm(reference), 1e-8)
+    return {group: float(np.clip(np.dot(vector, reference) / max(np.linalg.norm(vector), 1e-8), -1, 1))
+            for group, vector in vectors.items()}
 
 
 def merge(settings, groups, target):

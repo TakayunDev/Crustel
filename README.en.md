@@ -47,6 +47,10 @@ In **Image analysis**, select **Faces** and click **Start analysis**. Select bot
 
 Run **Faces** once to upgrade existing albums. The first detected candidate inherits the old group. Each image has an ID and a detection count. Each detection has its own face ID, bounding box, eye/hair evidence score and group ID. The same avatar in different photos has distinct face IDs.
 
+Choose **Similarity** to rank groups by the similarity of their average face features to the selected group. With no selection, the largest group with cached features is used. Percentages indicate similarity, not classification accuracy. Click again to return to photo count order.
+
+Use the gear in the face list to set the merge warning threshold (default: fewer than three distinct photos per group). You can also hide groups below the threshold from the strip. Both settings persist across restarts.
+
 If an avatar appears in several groups, Ctrl-click those groups and choose **Merge faces** from the filter bar or context menu. Select the group whose name and ID you want to keep. This permanent change includes filtered-out photos. Photos and individual face IDs stay intact.
 
 Scroll horizontally to browse faces or collapse the strip using its heading. The selected analysis options and collapsed state are saved on exit. Select faces and a category to combine them. Click a filter to remove it or **Clear** to remove all filters. Ctrl-click groups to find photos containing all of them. Use the count field to filter by detected faces, clearing group selection to find zero-face photos. In single-photo view, toggle **Faces** to show or hide boxes, names and face IDs. This preference persists across restarts. Click inside a face box to clear filters and see all photos in that group. Detection counts can differ from actual headcounts.

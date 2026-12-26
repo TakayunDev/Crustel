@@ -197,12 +197,16 @@ def extract(pending, model_id, directory, db, rows):
             del valid, batch
 
 
+def cache_version(model_id):
+    return "v2:" + model_id
+
+
 def load_detections(files, directory, model_id, *, rebuild=False):
     """Commit each batch so a cancelled first search can resume without redoing it."""
     cache = directory / "avatar_features.sqlite3"
     if cache.is_symlink():
         raise OSError(cache)
-    version = "v2:" + model_id
+    version = cache_version(model_id)
     pending, rows = [], {}
     with closing(sqlite3.connect(cache, timeout=5)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS avatar_features "
