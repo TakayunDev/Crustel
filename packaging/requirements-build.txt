@@ -11,3 +11,4 @@ torch
 torchvision
 huggingface_hub
 tqdm
+transformers>=5,<6

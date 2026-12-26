@@ -65,6 +65,7 @@ The first search may take a while as Crustel checks the colors and shapes in you
 
 Click the calendar icon beside tag search and choose a day to see its photos. Dots mark days with photos. Enable **Date range** and select two dates to include both endpoints. Choose **Today** for today’s photos. Select **All** to see the entire library. Dates come from VRChat filenames or, if unavailable, file modification dates.
 
+- Enable **Text search**, describe a scene in Japanese or English and press Enter. The viewer ranks up to 200 images from all folders by similarity, including potentially weak matches. The first search downloads [Google SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) (~1.1 GB) and computes embeddings locally. Click the progress bar to stop. Subsequent searches reuse `semantic.sqlite3` and process only new, changed or unfinished images.
 - **Search by tag** — Type an English tag or a Japanese term such as 桜, 猫耳 or 青髪. The suggestions show Japanese aliases for tags in the built-in dictionary.
 - **Filter by tag** — Click a tag above the image. Hold Ctrl and click another tag to find images that match both.
 - **Check when a photo was taken** — Select an image and click the info icon (ⓘ) above the grid to see the date and camera name if recorded.

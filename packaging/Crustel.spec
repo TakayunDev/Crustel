@@ -51,6 +51,7 @@ for package in (
     'numpy',
     'pandas',
     'timm',
+    'tokenizers',
     'huggingface_hub',
     'tqdm',
     'torch',

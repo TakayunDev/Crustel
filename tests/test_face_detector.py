@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -156,9 +157,9 @@ class ClassifyMigrationTests(TestCase):
         self.classify([[old], [old]])
         fg.rename(self.settings, 1, "Mina")
         # Simulate a database written by the old detector: no version row.
-        with sqlite3.connect(self.root / "face_groups.sqlite3") as db:
+        with closing(sqlite3.connect(self.root / "face_groups.sqlite3")) as db, db:
             db.execute("DELETE FROM meta")
-        with sqlite3.connect(self.root / "avatar_features.sqlite3") as db:
+        with closing(sqlite3.connect(self.root / "avatar_features.sqlite3")) as db, db:
             db.execute("UPDATE avatar_features SET model='v2:model'")
         new = av.Detection((120, 60, 200, 140), 0.8, np.array([1.0, 0.0]))
         # No rebuild flag: the stale version alone must trigger the update.
@@ -184,7 +185,7 @@ class ClassifyMigrationTests(TestCase):
         albums.faces[path] = [fg.Face(1, 1, box, 0.9, 7)]
         albums.stamps[path] = (stat.st_mtime_ns, stat.st_size)
         blob = av.pack([av.Detection(box, 0.9, np.array([3.0, 4.0]))])
-        with sqlite3.connect(self.root / "avatar_features.sqlite3") as db:
+        with closing(sqlite3.connect(self.root / "avatar_features.sqlite3")) as db, db:
             db.execute("CREATE TABLE avatar_features "
                        "(model TEXT, path TEXT, stamp INTEGER, size INTEGER, vector BLOB)")
             db.execute("INSERT INTO avatar_features VALUES (?,?,?,?,?)",

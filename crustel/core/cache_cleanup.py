@@ -33,7 +33,7 @@ def _model_files(root: Path, model: str):
             continue
         for revision in folder.iterdir():
             if _directory(revision) and re.fullmatch("[a-f0-9]{40}", revision.name):
-                for name in ("config.json", "selected_tags.csv", "model.safetensors", "pytorch_model.bin"):
+                for name in ("config.json", "tokenizer.json", "selected_tags.csv", "model.safetensors", "pytorch_model.bin"):
                     yield revision / name
 
 
@@ -41,6 +41,8 @@ def _cache_files(settings: LauncherSettings):
     root = settings.cache_path()
     if not _directory(root):
         return
+    from crustel.analysis.semantic import MODEL
+    yield from _model_files(root / "models", MODEL)
     archives = {root / "visual_features.npz": {"files.npy", "V.npy"}}
     for model in set(TAG_MODELS) | {LEGACY_TAG_MODEL}:
         path = Path(replace(settings, tag_model=model).db_path())
@@ -62,6 +64,7 @@ def _cache_files(settings: LauncherSettings):
             yield path
 
     for table, filename, expected in (
+        ("vectors", "semantic.sqlite3", ["version", "path", "size", "stamp", "vector"]),
         ("photos", "collection.sqlite3", ["path", "stamp", "day", "world", "name"]),
         ("avatar_features", "avatar_features.sqlite3", ["model", "path", "stamp", "size", "vector"]),
     ):

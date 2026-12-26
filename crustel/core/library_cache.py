@@ -3,6 +3,7 @@
 
 """Reconcile cached image rows with a completed library scan."""
 
+import re
 import sqlite3
 import stat
 from contextlib import closing
@@ -99,6 +100,19 @@ def prune_library(db, roots, files):
     with _cleanup_lock:
         prune_archive(db, roots, present, "X")
         prune_archive(db.with_name("visual_features.npz"), roots, present, "V")
+        cache = db.with_name("semantic.sqlite3")
+        if cache.is_file() and not cache.is_symlink():
+            with closing(sqlite3.connect(cache)) as conn:
+                removed = []
+                for key, in conn.execute("SELECT DISTINCT path FROM vectors"):
+                    prefix, _, relative = key.partition("/")
+                    if not re.fullmatch(r"@[0-9]+", prefix) or int(prefix[1:]) >= len(roots):
+                        continue
+                    path = roots[int(prefix[1:])] / relative
+                    if path not in present and confirmed_missing(path, roots):
+                        removed.append((key,))
+                with conn:
+                    conn.executemany("DELETE FROM vectors WHERE path=?", removed)
         cache = db.with_name("avatar_features.sqlite3")
         if cache.is_file() and not cache.is_symlink():
             with closing(sqlite3.connect(cache)) as conn:

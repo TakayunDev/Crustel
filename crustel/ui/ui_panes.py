@@ -8,6 +8,7 @@ from functools import partial
 from html import escape
 from pathlib import Path
 import re
+from threading import Event
 
 from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
@@ -153,6 +154,7 @@ class TagNames(QStringListModel):
 
 
 class ViewerPane(QGroupBox):
+    semantic_progress = Signal(object, int, int)
     similar = Signal(object)
     explored = Signal()
     indexing = Signal(int, int)
@@ -193,6 +195,12 @@ class ViewerPane(QGroupBox):
         self.combo.currentTextChanged.connect(self.combo.setToolTip)
         self.combo.activated.connect(self._on_folder_filter_changed)
         self.toggle = IconButton("view", self.switch_mode)
+        self.semantic_stop = None
+        self.semantic_mode = QCheckBox()
+        self.semantic_mode.toggled.connect(self.search_mode_changed)
+        self.semantic_progress.connect(self.update_semantic_progress)
+        self.semantic_status = button("", self.cancel_semantic)
+        self.semantic_status.hide()
         self.tag_input = QLineEdit()
         self.tag_input.setClearButtonEnabled(True)
         self.tag_names = TagNames(self)
@@ -367,11 +375,12 @@ class ViewerPane(QGroupBox):
         self.next_image = button("›", lambda: self.move_image(1))
         self.find_btn = button("", self.find)
         layout = QVBoxLayout(self)
-        toolbar = row(self.back_btn, self.next_btn, self.combo, self.tag_input,
+        toolbar = row(self.back_btn, self.next_btn, self.combo, self.semantic_mode, self.tag_input,
                       self.tag_button, self.date_btn, self.toggle)
         toolbar.layout().setStretchFactor(self.combo, 2)
         toolbar.layout().setStretchFactor(self.tag_input, 3)
         layout.addWidget(toolbar)
+        layout.addWidget(self.semantic_status)
         layout.addWidget(self.tag_feedback)
         body = QHBoxLayout()
         sidebar = QVBoxLayout()
@@ -434,11 +443,10 @@ class ViewerPane(QGroupBox):
         self.rotate_right.describe("viewer.rotate_right")
         self.favorite_btn.setToolTip(t("memory.favorites"))
         self.favorite_btn.setAccessibleName(t("memory.favorites"))
-        self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
+        self.semantic_mode.setText(t("viewer.semantic"))
         self.world_input.setPlaceholderText(t("viewer.world_search"))
         self.world_input.setAccessibleName(t("viewer.world_search"))
-        self.tag_button.describe("viewer.tag_search")
-        self.tag_input.setAccessibleName(t("viewer.tag_search"))
+        self.search_mode_changed()
         self.date_btn.setAccessibleName(t("viewer.dates"))
         self.all_dates.setText(t("common.all"))
         self.range_btn.setText(t("viewer.date_range"))
@@ -461,6 +469,7 @@ class ViewerPane(QGroupBox):
             self.combo.addItem(f"{folder_title(name)} ({len(files):,})", name)
 
     def reload(self, root, cache):
+        self.cancel_semantic()
         self.date_popup.hide()
         self.date_btn.setEnabled(False)
         self.scan_id += 1
@@ -1121,9 +1130,69 @@ class ViewerPane(QGroupBox):
         self.tag_feedback.hide()
         self.refresh_tags()
 
+    def search_mode_changed(self):
+        semantic = self.semantic_mode.isChecked()
+        self.tag_input.setCompleter(None if semantic else self.tag_candidates)
+        self.tag_input.setPlaceholderText(t("viewer.sentence" if semantic else "viewer.tag_keyword"))
+        key = "viewer.semantic" if semantic else "viewer.tag_search"
+        self.tag_button.describe(key)
+        self.tag_input.setAccessibleName(t(key))
+        self.tag_feedback.hide()
+
+    def cancel_semantic(self):
+        if self.semantic_stop:
+            self.semantic_stop.set()
+            self.semantic_status.setText(t("classifier.stopping"))
+
+    def update_semantic_progress(self, stop, count, total):
+        if stop is self.semantic_stop and not stop.is_set():
+            self.semantic_status.setText(f"SigLIP 2   {count:,} / {total:,}    ·    {t('classifier.stop')}")
+
+    def search_sentence(self, query):
+        from crustel.analysis.semantic import search
+
+        if self.semantic_stop:
+            return
+        if not self.all_image_files or not self.collection:
+            self.tag_feedback.setText(t("common.no_result"))
+            self.tag_feedback.show()
+            return
+        stop = self.semantic_stop = Event()
+        files = list(self.all_image_files)
+        roots, directory = self.collection.roots, self.collection.file.parent
+        self.tag_feedback.hide()
+        self.semantic_status.setText(f"SigLIP 2  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
+        self.semantic_status.show()
+        for control in (self.tag_button, self.tag_input, self.semantic_mode):
+            control.setEnabled(False)
+
+        def work():
+            return search(query, files, roots, directory, lambda: stop.is_set() or self.tasks.closed,
+                          partial(self.semantic_progress.emit, stop))
+
+        def finish(items, error=None):
+            self.semantic_stop = None
+            self.semantic_status.hide()
+            for control in (self.tag_button, self.tag_input, self.semantic_mode):
+                control.setEnabled(True)
+            if stop.is_set():
+                return
+            if error:
+                QMessageBox.warning(self, t("common.error"), str(error))
+            elif items:
+                self.show_search_results(items)
+            else:
+                self.tag_feedback.setText(t("common.no_result"))
+                self.tag_feedback.show()
+
+        self.tasks.run(work, finish, partial(finish, None))
+
     def search_tag(self, keyword=None):
         query = (keyword or self.tag_input.text()).strip()
         if not query:
+            return
+        if self.semantic_mode.isChecked():
+            self.search_sentence(query)
             return
         self.tag_candidates.setCompletionPrefix(query)
         model = self.tag_candidates.completionModel()

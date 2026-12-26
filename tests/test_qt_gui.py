@@ -1699,6 +1699,20 @@ class QtGuiTests(TestCase):
         self.assertEqual(self.viewer.status.toolTip(), str(self.files[0]))
         self.assertIn(self.files[0].name, self.viewer.status.text())
 
+    def test_sentence_search(self):
+        view = self.viewer
+        view.semantic_mode.click()
+        self.assertIsNone(view.tag_input.completer())
+        query = "夕暮れの街で手を振っている二人"
+        view.tag_input.setText(query)
+        with patch("crustel.analysis.semantic.search", return_value=[("[1]", self.files[2])]) as search:
+            QTest.keyClick(view.tag_input, Qt.Key_Return)
+            self.wait_for(lambda: view.semantic_stop is None)
+            self.assertEqual(search.call_args.args[0], query)
+            self.assertEqual(view.image_files, self.files[2:])
+        view.semantic_mode.click()
+        self.assertIs(view.tag_input.completer(), view.tag_candidates)
+
     def test_japanese_tag_search_and_live_completion(self):
         view = self.viewer
         view.tag_input.setText("月")
