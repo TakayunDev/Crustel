@@ -157,7 +157,7 @@ def cache_version(model_id, detector=None):
     return f"v3:{detector or face_detector.selected_detector()}:{model_id}"
 
 
-def load_detections(files, directory, model_id, *, rebuild=False):
+def load_detections(files, directory, model_id, *, rebuild=False, refresh=()):
     """Commit each batch so a cancelled first search can resume without redoing it."""
     cache = directory / "avatar_features.sqlite3"
     if cache.is_symlink():
@@ -172,7 +172,7 @@ def load_detections(files, directory, model_id, *, rebuild=False):
             if stat is None:
                 continue
             key = (version, str(path), stat.st_mtime_ns, stat.st_size)
-            row = None if rebuild else db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
+            row = None if rebuild or i in refresh else db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
                              key).fetchone()
             if row is None:
                 pending.append((i, path, key))

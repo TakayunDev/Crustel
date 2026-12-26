@@ -10,11 +10,11 @@ import sys
 
 from dataclasses import replace
 
-from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QLocale, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
-    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
+    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -516,6 +516,7 @@ class SingleWindowLauncher(QMainWindow):
             group.hovered.connect(lambda action, key=field: self.queue_theme_preview(key, action))
             group.triggered.connect(lambda action, key=field: self.change_theme(key, action))
         self.help_menu = self.menuBar().addMenu("")
+        self.cache_menu = QMenu(self.file_menu)
         self.actions_by_key = {}
         for menu, key, callback, shortcut in (
             (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
@@ -523,6 +524,9 @@ class SingleWindowLauncher(QMainWindow):
             (self.file_menu, "common.reload_images", self.reload, "F5"),
             (self.file_menu, "transfer.export", self.export_records, ""),
             (self.file_menu, "transfer.import", self.import_records, ""),
+            (self.cache_menu, "cache.models", lambda: self.delete_cache("models"), ""),
+            (self.cache_menu, "cache.results", lambda: self.delete_cache("results"), ""),
+            (self.cache_menu, "cache.faces", lambda: self.delete_cache("faces"), ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
@@ -535,6 +539,58 @@ class SingleWindowLauncher(QMainWindow):
             if shortcut:
                 action.setShortcut(shortcut)
             self.actions_by_key[key] = action
+
+        self.file_menu.insertMenu(self.actions_by_key["menu.reset_layout"], self.cache_menu)
+
+    def cache_busy(self, kind):
+        if (not self.classifier.run_btn.isEnabled() or not self.picker.run_btn.isEnabled()
+                or self.viewer.semantic_stop is not None):
+            return True
+        cleanup = getattr(self, "cleanup_job", None)
+        return kind == "results" and ((cleanup is not None and not cleanup.done())
+                                      or (bool(self.viewer.all_image_files) and not self.viewer.collection.ready))
+
+    def delete_cache(self, kind):
+        from crustel.core.cache_cleanup import cache_summary, clear_cache
+
+        title = t("cache." + kind)
+        settings = self.settings
+        if self.cache_busy(kind):
+            QMessageBox.information(self, title, t("cache.busy"))
+            return
+        try:
+            count, size = cache_summary(settings, kind)
+        except OSError as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        if not count:
+            QMessageBox.information(self, title, t("cache.empty"))
+            return
+        root = settings.cache_path().absolute()
+        prompt = t("cache." + kind + "_prompt") + "\n\n" + t(
+            "cache.confirm", count=count, size=QLocale().formattedDataSize(size),
+            path=root / "models" if kind == "models" else root)
+        if YesNoDialog.ask(self, title, prompt) != QMessageBox.Yes:
+            return
+        if settings is not self.settings or self.cache_busy(kind):
+            QMessageBox.information(self, title, t("cache.busy"))
+            return
+        if kind in ("results", "faces"):
+            self.picker.search_session.close()
+        success = clear_cache(settings, kind=kind)
+        if kind == "faces" and success:
+            self.classifier.clear_face_data()
+            self.picker.reset_searches()
+        if kind == "results":
+            # Refresh without triggering automatic analysis or recreating the header cache.
+            self.picker.reset_searches()
+            self.classifier.refresh_categories()
+            self.viewer.clear_analysis_results()
+            self.reload_tags()
+        if success:
+            QMessageBox.information(self, title, t("common.done"))
+        else:
+            QMessageBox.warning(self, title, t("uninstall.failed"))
 
     def export_records(self):
         title = t("transfer.export")
@@ -668,6 +724,7 @@ class SingleWindowLauncher(QMainWindow):
     def refresh_language(self):
         self.setWindowTitle(t("app.title"))
         self.file_menu.setTitle(t("menu.file"))
+        self.cache_menu.setTitle(t("cache.title"))
         self.theme_menu.setTitle(t("menu.theme"))
         self.refresh_theme_labels()
         self.help_menu.setTitle(t("menu.help"))

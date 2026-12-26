@@ -152,6 +152,44 @@ class ClassifyMigrationTests(TestCase):
                 patch.object(av, "ThreadPoolExecutor", Pool):
             fg.classify(self.files, self.root, "model", (self.root,), **kwargs)
 
+    def test_deleted_detection_is_eligible_again_and_survivors_keep_ids(self):
+        a = av.Detection((0, 0, 60, 60), .8, np.array([1., 0., 0.]))
+        b = av.Detection((80, 0, 140, 60), .9, np.array([0., 1., 0.]))
+        c = av.Detection((180, 0, 240, 60), .7, np.array([0., 0., 1.]))
+        self.classify([[a, b], [a]])
+        path = self.files[0]
+        removed, kept = fg.albums(self.settings).faces[path]
+        fg.rename(self.settings, kept.group, "Mina")
+        fg.delete_faces(self.settings, removed.group, removed)
+        self.assertEqual(fg.albums(self.settings).faces[path], [kept])
+        with patch.object(av, "decode", return_value=(None, None)):
+            self.classify([])
+        self.assertEqual(fg.albums(self.settings).faces[path], [kept])
+        # Only the modified image is re-encoded. A missed face must survive.
+        self.classify([[c, a]])
+        groups = fg.albums(self.settings)
+        self.assertEqual(groups[kept.group][0], "Mina")
+        again = groups.faces[path]
+        self.assertEqual(again[0], kept)
+        self.assertEqual([f.box for f in again], [b.box, c.box, a.box])
+        self.assertNotEqual(again[2].id, removed.id)
+        self.assertEqual(again[2].group, removed.group)
+        with patch.object(av, "make_encoder", side_effect=AssertionError("duplicate scan")):
+            fg.classify(self.files, self.root, "model", (self.root,))
+        self.classify([[a, b, c], [a]], rebuild=True)
+        self.assertEqual(fg.albums(self.settings).faces[path], again)
+        fg.delete_faces(self.settings, removed.group)
+        saved = fg.albums(self.settings)
+        self.assertNotIn(removed.group, saved)
+        self.assertEqual(saved.faces[path], again[:2])
+        self.assertEqual(saved.faces[self.files[1]], [])
+        with closing(sqlite3.connect(fg.database(self.root))) as db:
+            self.assertEqual(db.execute("SELECT face_count FROM images ORDER BY id").fetchall(), [(2,), (0,)])
+        self.classify([[b, a], [a]])
+        redetected = fg.albums(self.settings)
+        self.assertEqual(redetected.faces[path][0], kept)
+        self.assertEqual(len(redetected.faces[self.files[1]]), 1)
+
     def test_plain_analysis_migrates_boxes_and_keeps_names(self):
         old = av.Detection((0, 0, 300, 240), 0.5, np.array([1.0, 0.0]))
         self.classify([[old], [old]])

@@ -45,7 +45,7 @@ Settings lets you choose models for tagging, face detection, face embeddings and
 
 **Avatar** detects up to eight faces per image with an anime face-detection model (DeepGHS `deepghs/anime_face_detection`, MIT; downloaded on first use) and compares the closest pair of head crops with the WD model. It compares cropped features and hair and eye tags with a default tag weight of 20%. Small or occluded faces can still be missed or duplicated. Searches fall back to tags when the query has no detectable face. Clearing the cache removes the saved features in `avatar_features.sqlite3`.
 
-In **Image analysis**, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face and choose **Rename**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory and survive cache cleanup.
+In **Image analysis**, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face and choose **Rename**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory until you explicitly delete **Face group data**.
 
 Run **Faces** once to upgrade existing albums. Face positions are re-detected with the new model, and names and merged groups are inherited from the nearest previous face in each photo. Each image has an ID and a detection count. Each detection has its own face ID, bounding box, face-detection confidence score and group ID. The same avatar in different photos has distinct face IDs.
 
@@ -54,6 +54,10 @@ Choose **Similarity** to rank groups by the similarity of their average face fea
 Use the gear in the face list to set the merge warning threshold (default: fewer than three distinct photos per group). You can also hide groups below the threshold from the strip. Both settings persist across restarts.
 
 Right-click a face box in single-image view to rename its group inline or choose **Add to existing face group** to move just that detection. The same command in the face strip merges the entire group. Search by name or `#groupID`, use the arrow keys to select a destination, and press Enter to confirm or Esc to cancel.
+
+Hover over a face box or a face thumbnail and press **F2** to rename the group. Press Enter to save or Esc to cancel.
+
+Right-click a face box to **Delete this face detection**, or a thumbnail in the face strip to **Delete face group**. Photos stay intact. The next face analysis rechecks affected photos even without a full rebuild. Faces you kept retain their IDs and assignments. Deleted faces are eligible for detection again and receive new face IDs if detected.
 
 If an avatar appears in several groups, Ctrl-click those groups and choose **Merge faces** from the filter bar or context menu. Select the group whose name and ID you want to keep. This permanent change includes filtered-out photos. Photos and individual face IDs stay intact.
 
@@ -89,6 +93,16 @@ Click the calendar icon beside tag search and choose a day to see its photos. Do
 | View the previous or next image in single-image view | ← / → |
 | Rotate the single-image view by 90° without changing the file | Use the rotation buttons, R for clockwise or Shift + R for counterclockwise |
 | Return to the grid from single-image view | Esc |
+
+## Clear cache
+
+Choose **File → Clear cache** and review the folder, file count and size before confirming. Wait for active analysis and searches to finish.
+
+- **Downloaded models** keeps analysis results. Models download again when needed.
+- **Analysis results** removes tags, categories, search embeddings and cached image metadata across models. Downloaded models stay on disk. Start analysis again to rebuild tags and categories.
+- **Face group data** permanently deletes face boxes, IDs, group names, manual assignments and merges for all models.
+
+All options keep original photos, achievements and favorites. Clearing models or analysis results also keeps face groups and names.
 
 ## Move achievements and favorites to another PC
 

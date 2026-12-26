@@ -611,6 +611,7 @@ class ClassifierPane(WorkerPane):
         self.merge_btn.hide()
         self.face_strip.mergeRequested.connect(self.merge_faces)
         self.face_strip.addRequested.connect(lambda row: self.add_to_group(self.face_keys[row]))
+        self.face_strip.deleteGroupRequested.connect(lambda row: self.delete_face(self.face_keys[row]))
         self.filter_row = row(self.filters, self.merge_btn, self.clear_btn)
         self.filter_row.hide()
         self.replacing = False
@@ -949,6 +950,41 @@ class ClassifierPane(WorkerPane):
             return
         selected = self.chosen_faces()
         albums.move_face(path, face, target)
+        self.refresh_edited_faces(selected)
+
+    def clear_face_data(self):
+        filtered = bool(self.chosen_faces()) or self.face_count.value() >= 0
+        self.face_generation += 1
+        self.face_groups = face_groups.Albums()
+        self.display_faces()
+        if filtered:
+            self.apply_filters()
+
+    def delete_face(self, group, path=None, face=None):
+        albums = self.face_groups
+        if not self.run_btn.isEnabled() or group not in albums:
+            return
+        if face is not None and face not in albums.faces.get(path, ()):
+            return
+        key = "faces.delete_one" if face is not None else "faces.delete_group"
+        title = f"{self.face_title(group)}  #{group}"
+        prompt = t(key + "_prompt", name=title, count=len(albums[group][1]))
+        if YesNoDialog.ask(self, t(key), prompt) != QMessageBox.Yes:
+            return
+        if albums is not self.face_groups or not self.run_btn.isEnabled():
+            return
+        try:
+            face_groups.delete_faces(self.settings, group, face)
+        except Exception as error:
+            self.face_error(error)
+            return
+        selected = self.chosen_faces()
+        albums.remove_faces(group, path, face)
+        self.refresh_edited_faces(selected)
+        if face is None and (group in selected or self.face_count.value() >= 0):
+            self.apply_filters()
+
+    def refresh_edited_faces(self, selected):
         self.face_generation += 1
         self.sort_timer.stop()
         self.similar_faces.setEnabled(True)

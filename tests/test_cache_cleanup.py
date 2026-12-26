@@ -33,6 +33,37 @@ class CacheCleanupTests(unittest.TestCase):
             launcher.confirm_cache_cleanup()
             clear.assert_called_once_with(self.settings)
 
+    def test_separate_models_and_results(self):
+        from crustel.core.cache_cleanup import cache_summary
+        from crustel.core.config_manager import FACE_DETECTORS
+        root = self.root
+        models = root / "models"
+        face = models / "models--deepghs--anime_face_detection" / "snapshots" / ("a" * 40)
+        weights = [face / name for name in FACE_DETECTORS]
+        weights.append(models / "models--google--siglip2-base-patch16-384" / "blobs" / ("a" * 64 + ".1234abcd.incomplete"))
+        for path in weights:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"abc")
+        archive = root / "visual_features.npz"
+        with ZipFile(archive, "w") as data:
+            data.writestr("files.npy", b"")
+            data.writestr("V.npy", b"")
+        saved = [root / "face_groups.sqlite3", root / "collection-state.json", root / "semantic.sqlite3",
+                 face / "notes.txt", root / "custom.npz.12345678"]
+        for path in saved:
+            path.write_bytes(b"keep")
+        self.assertEqual(cache_summary(self.settings, "models"), (len(weights), 3 * len(weights)))
+        self.assertEqual(cache_summary(self.settings, "results")[0], 1)
+        with patch("crustel.analysis.semantic.get_encoder.cache_clear") as release:
+            self.assertTrue(clear_cache(self.settings, kind="results"))
+            release.assert_not_called()
+            self.assertFalse(archive.exists())
+            self.assertTrue(all(path.exists() for path in weights))
+            self.assertTrue(clear_cache(self.settings, kind="models"))
+            release.assert_called_once()
+        self.assertFalse(any(path.exists() for path in weights))
+        self.assertTrue(all(path.read_bytes() == b"keep" for path in saved))
+
     def test_shared_cache(self):
         root = self.root
         db = Path(self.settings.db_path())

@@ -364,6 +364,10 @@ class ViewerPane(QGroupBox):
         self.notice = CollectionNotice()
         self.level_toast = LevelToast()
         self.photo = Photo()
+        self.rename_hover = QShortcut(QKeySequence("F2"), self.photo)
+        self.rename_hover.setAutoRepeat(False)
+        self.rename_hover.setEnabled(False)
+        self.rename_hover.activated.connect(self.rename_hovered_face)
         self.classifier.faces_changed.connect(self.refresh_face_labels)
         self.rotate_left = IconButton("rotate_left", lambda: self.photo.turn(-90))
         self.rotate_right = IconButton("rotate_right", lambda: self.photo.turn(90))
@@ -437,6 +441,9 @@ class ViewerPane(QGroupBox):
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide) and watched is self.photo.viewport():
+            self.rename_hover.setEnabled(kind == QEvent.MouseMove and
+                                         self.photo.face_at(event.position().toPoint()) is not None)
         if kind == QEvent.Resize and watched is self.tags.viewport():
             self.layout_tags()
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
@@ -1001,39 +1008,55 @@ class ViewerPane(QGroupBox):
             self.go("grid", paths, paths.index(path), folder=(self.collection.world_name(world),))
             self.grid.setFocus()
 
-    def face_actions(self, path, pos):
+    def rename_hovered_face(self):
+        pointer = self.photo.face_pointer
+        if pointer is None or self.current_idx < 0 or isinstance(QApplication.focusWidget(), FaceNameEdit):
+            return
+        hit = self.face_hit(self.image_files[self.current_idx], pointer)
+        if hit:
+            face, rect = hit
+            self.edit_face_name(self.classifier.face_groups, face.group, rect)
+
+    def face_hit(self, path, point):
         pane = self.classifier
-        if pos is None or not self.photo.face_labels or self.mode != "single" or not pane.run_btn.isEnabled():
-            return ()
-        albums = pane.face_groups
-        faces = getattr(albums, "faces", {}).get(path, ())
-        viewport = self.photo.viewport()
-        point = viewport.mapFromGlobal(pos)
+        if not self.photo.face_labels or self.mode != "single" or not pane.run_btn.isEnabled():
+            return None
+        faces = getattr(pane.face_groups, "faces", {}).get(path, ())
         for face, (rect, _, group) in reversed(list(zip(faces, self.photo.face_rects()))):
-            if face.group != group or not rect.contains(point):
-                continue
+            if face.group == group and rect.contains(point):
+                return face, rect
 
-            def rename():
-                if albums is not pane.face_groups or group not in albums:
-                    return
-                editor = FaceNameEdit(albums[group][0], viewport)
-                editor.setAttribute(Qt.WA_DeleteOnClose)
-                editor.setMaxLength(80)
-                editor.setAccessibleName(t("faces.name"))
-                editor.setPlaceholderText(t("faces.name"))
-                editor.resize(min(220, viewport.width()), editor.sizeHint().height())
-                editor.move(max(0, min(rect.left(), viewport.width() - editor.width())),
-                            max(0, min(rect.top(), viewport.height() - editor.height())))
-                editor.returnPressed.connect(lambda: pane.rename_group(group, editor.text(), keep_photo=True)
-                                             if albums is pane.face_groups else None)
-                editor.returnPressed.connect(editor.close)
-                editor.show()
-                editor.selectAll()
-                editor.setFocus()
+    def edit_face_name(self, albums, group, rect):
+        pane = self.classifier
+        if albums is not pane.face_groups or group not in albums or not pane.run_btn.isEnabled():
+            return
+        viewport = self.photo.viewport()
+        editor = FaceNameEdit(albums[group][0], viewport)
+        editor.setAttribute(Qt.WA_DeleteOnClose)
+        editor.setMaxLength(80)
+        editor.setAccessibleName(t("faces.name"))
+        editor.setPlaceholderText(t("faces.name"))
+        editor.resize(min(220, viewport.width()), editor.sizeHint().height())
+        editor.move(max(0, min(rect.left(), viewport.width() - editor.width())),
+                    max(0, min(rect.top(), viewport.height() - editor.height())))
+        editor.returnPressed.connect(lambda: pane.rename_group(group, editor.text(), keep_photo=True)
+                                     if albums is pane.face_groups else None)
+        editor.returnPressed.connect(editor.close)
+        editor.show()
+        editor.selectAll()
+        editor.setFocus()
 
-            return [(t("faces.rename"), rename),
-                    (t("faces.add"), partial(pane.add_to_group, group, path, face))]
-        return ()
+    def face_actions(self, path, pos):
+        if pos is None:
+            return ()
+        hit = self.face_hit(path, self.photo.viewport().mapFromGlobal(pos))
+        if not hit:
+            return ()
+        face, rect = hit
+        pane = self.classifier
+        return [(t("faces.rename"), partial(self.edit_face_name, pane.face_groups, face.group, rect)),
+                (t("faces.add"), partial(pane.add_to_group, face.group, path, face)),
+                (t("faces.delete_one"), partial(pane.delete_face, face.group, path, face))]
 
     def context(self, number, pos):
         if self.mode in CARD_MODES and not self.is_photo_card(number):
@@ -1188,6 +1211,16 @@ class ViewerPane(QGroupBox):
         if self.mode not in CARD_MODES and self.current_idx >= 0:
             if self.image_files[self.current_idx].absolute() in index:
                 self.refresh_tags()
+
+    def clear_analysis_results(self):
+        self.set_tag_index({})
+        self.history.clear()
+        self.forward.clear()
+        if self._search_result_badges or (self.mode in ("single", "grid") and isinstance(self.folder, tuple)):
+            self.apply(("grid", None, self.all_image_files, 0 if self.all_image_files else -1, {}, ()))
+        else:
+            self.back_btn.setEnabled(False)
+            self.next_btn.setEnabled(False)
 
     def set_tag_index(self, index):
         self.analysis_timer.stop()

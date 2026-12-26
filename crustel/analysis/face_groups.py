@@ -84,6 +84,23 @@ class Albums(dict):
         self.stamps = {}
         self.vectors = None
 
+    def remove_faces(self, group, path=None, face=None):
+        paths = self[group][1]
+        for photo in paths if face is None else [path]:
+            if photo in self.faces:
+                self.faces[photo] = [f for f in self.faces[photo]
+                                     if f.group != group or (face is not None and f.id != face.id)]
+                if not self.faces[photo]:
+                    self.stamps.pop(photo, None)
+        if face is not None:
+            self.covers[group].remove((path, face.box))
+            if not any(f.group == group for f in self.faces[path]):
+                paths.remove(path)
+        if face is None or not paths:
+            del self[group]
+            self.covers.pop(group, None)
+        self.vectors = None
+
     def move_face(self, path, face, target):
         source = face.group
         rows = self.faces[path]
@@ -129,6 +146,8 @@ def schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS names (group_id INTEGER PRIMARY KEY, name TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS images (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                "model TEXT, path TEXT, size INTEGER, stamp INTEGER, face_count INTEGER, UNIQUE(model,path))")
+    db.execute("CREATE TABLE IF NOT EXISTS face_rescans (image_id INTEGER PRIMARY KEY "
+               "REFERENCES images(id) ON DELETE CASCADE)")
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS faces (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                "image_id INTEGER REFERENCES images(id) ON DELETE CASCADE, ordinal INTEGER, "
@@ -140,7 +159,7 @@ def records(db, model):
         "SELECT id,path,size,stamp FROM images WHERE model=?", (model,))}
 
 
-def match_prior(prior, boxes):
+def match_prior(prior, boxes, *, strict=False):
     """Inherit groups for new boxes from one image's previous faces.
 
     prior is [(box, group)], boxes are the new detection boxes. Matching is
@@ -168,6 +187,8 @@ def match_prior(prior, boxes):
                        * max(0, min(box[3], old_box[3]) - max(box[1], old_box[1])))
             union = ((box[2] - box[0]) * (box[3] - box[1])
                      + (old_box[2] - old_box[0]) * (old_box[3] - old_box[1]) - overlap)
+            if strict and overlap < 0.4 * union:
+                continue
             if distance <= 0.75 * reach or inside or overlap >= 0.1 * union:
                 pairs.append((distance / reach, old_index, new_index))
     result = [None] * len(boxes)
@@ -223,55 +244,71 @@ def classify(files, directory, model, roots, *, rebuild=False):
         row = db.execute("SELECT value FROM meta WHERE key=?",
                          (f"detector:{model}",)).fetchone()
         stale = row is None or row[0] != version
-        if not rebuild and not stale and all(key in old for key in indexed.values()):
+        pending = {row[0] for row in db.execute("SELECT image_id FROM face_rescans")}
+        refresh = {i for i, key in indexed.items() if old.get(key) in pending}
+        if not refresh and not rebuild and not stale and all(key in old for key in indexed.values()):
             return
 
         # A missing row means decode failed. An empty row is a completed zero-face scan.
-        rows = load_detections(files, directory, model, rebuild=rebuild)
+        rows = load_detections(files, directory, model, rebuild=rebuild, refresh=refresh)
         db.execute("BEGIN IMMEDIATE")
         old = records(db, model)
         legacy = memberships(db, model)
         prior = {}
-        for image, x, y, r, b, group in db.execute(
-                "SELECT image_id,x0,y0,x1,y1,group_id FROM faces "
+        for image, x, y, r, b, group, fid, ordinal in db.execute(
+                "SELECT image_id,x0,y0,x1,y1,group_id,faces.id,ordinal FROM faces "
                 "JOIN images ON images.id=image_id WHERE model=? ORDER BY image_id,ordinal",
                 (model,)):
-            prior.setdefault(image, []).append(((x, y, r, b), group))
+            prior.setdefault(image, []).append(((x, y, r, b), (group, fid, ordinal)))
         start = db.execute("SELECT coalesce(max(group_id),0)+1 FROM "
                            "(SELECT group_id FROM members UNION ALL SELECT group_id FROM names "
                            "UNION ALL SELECT group_id FROM faces)").fetchone()[0]
         entries = [(i, n, face) for i in indexed for n, face in enumerate(rows.get(i, ()))]
-        inherited = {}
-        for i in indexed:
-            key = indexed[i]
+        matches = {}
+        for i, key in indexed.items():
             boxes = [face.box for face in rows.get(i, ())]
-            if key in old and prior.get(old[key]):
-                inherited[i] = match_prior(prior[old[key]], boxes)
-            elif boxes:
-                # The previous single-head detector chose the top-ranked window.
-                inherited[i] = [legacy.get(key)] + [None] * (len(boxes) - 1)
-            else:
-                inherited[i] = []
-        previous = [inherited[i][n] for i, n, _ in entries]
+            matches[i] = match_prior(prior.get(old.get(key), ()), boxes, strict=i in refresh)
+        previous = []
+        for i, n, _ in entries:
+            match = matches[i][n]
+            # Legacy single-head classification predates the per-detection table.
+            legacy_group = legacy.get(indexed[i]) if n == 0 and indexed[i] not in old else None
+            previous.append(match[0] if match else legacy_group)
         groups = {}
         if entries:
             vectors = np.stack([face.vector for _, _, face in entries]).astype(np.float32)
             groups = {(i, n): group for (i, n, _), group in zip(entries, assign(vectors, previous, start))}
         for i, key in indexed.items():
-            if i not in rows or (key in old and not rebuild and not stale):
+            if i not in rows or (key in old and i not in refresh and not rebuild and not stale):
                 continue
             if key in old:
                 image_id = old[key]
-                db.execute("UPDATE images SET face_count=? WHERE id=?", (len(rows[i]), image_id))
-                db.execute("DELETE FROM faces WHERE image_id=? AND ordinal>=?", (image_id, len(rows[i])))
             else:
                 db.execute("DELETE FROM images WHERE model=? AND path=?", (model, key[0]))
                 image_id = db.execute("INSERT INTO images(model,path,size,stamp,face_count) VALUES (?,?,?,?,?)",
                                       (model, *key, len(rows[i]))).lastrowid
-            db.executemany("INSERT INTO faces(image_id,ordinal,x0,y0,x1,y1,score,group_id) VALUES (?,?,?,?,?,?,?,?) "
-                           "ON CONFLICT(image_id,ordinal) DO UPDATE SET x0=excluded.x0,y0=excluded.y0,"
-                           "x1=excluded.x1,y1=excluded.y1,score=excluded.score,group_id=excluded.group_id",
-                           ((image_id, n, *face.box, face.score, groups[i, n]) for n, face in enumerate(rows[i])))
+            # A detection's ordinal is not its identity. Keep IDs even if the
+            # detector returns faces in a different order on a later rebuild.
+            existing = prior.get(image_id, ())
+            ordinal = max((data[2] for _, data in existing), default=-1) + 1
+            if existing and i not in refresh:
+                kept = {match[1] for match in matches[i] if match}
+                db.executemany("DELETE FROM faces WHERE id=?",
+                               ((fid,) for _, (_, fid, _) in existing if fid not in kept))
+            for n, face in enumerate(rows[i]):
+                match = matches[i][n]
+                if match:
+                    if i not in refresh:
+                        db.execute("UPDATE faces SET x0=?,y0=?,x1=?,y1=?,score=? WHERE id=?",
+                                   (*face.box, face.score, match[1]))
+                else:
+                    db.execute("INSERT INTO faces(image_id,ordinal,x0,y0,x1,y1,score,group_id) "
+                               "VALUES (?,?,?,?,?,?,?,?)", (image_id, ordinal, *face.box, face.score, groups[i, n]))
+                    ordinal += 1
+            if key in old:
+                recount(db, image_id)
+            if i in refresh:
+                db.execute("DELETE FROM face_rescans WHERE image_id=?", (image_id,))
         db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"detector:{model}", version))
 
 
@@ -361,6 +398,39 @@ def similarity_scores(vectors, anchor):
     reference = reference / max(np.linalg.norm(reference), 1e-8)
     return {group: float(np.clip(np.dot(vector, reference) / max(np.linalg.norm(vector), 1e-8), -1, 1))
             for group, vector in vectors.items()}
+
+
+def recount(db, image_id):
+    db.execute("UPDATE images SET face_count=(SELECT count(*) FROM faces WHERE image_id=?) WHERE id=?",
+               (image_id, image_id))
+
+
+def delete_faces(settings, group, face=None):
+    """Delete one detection or a whole group, scheduling a fresh detection pass."""
+    model = _face_model(settings)
+    with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("BEGIN IMMEDIATE")
+        schema(db)
+        sql = ("DELETE FROM faces WHERE group_id=? AND image_id IN "
+               "(SELECT id FROM images WHERE model=?)")
+        params = (group, model)
+        if face is not None:
+            sql += " AND id=? AND image_id=? AND x0=? AND y0=? AND x1=? AND y1=?"
+            params += (face.id, face.image_id, *face.box)
+        affected = {row[0] for row in db.execute(sql + " RETURNING image_id", params)}
+        if face is not None and not affected:
+            raise ValueError("Face changed. Reload the library and try again.")
+        if face is None:
+            db.execute("DELETE FROM members WHERE model=? AND group_id=?", (model, group))
+        for image_id in affected:
+            recount(db, image_id)
+            db.execute("INSERT OR IGNORE INTO face_rescans VALUES (?)", (image_id,))
+            db.execute("DELETE FROM members WHERE model=? AND path=(SELECT path FROM images WHERE id=?)",
+                       (model, image_id))
+        db.execute("DELETE FROM names WHERE group_id=? AND NOT EXISTS "
+                   "(SELECT 1 FROM faces WHERE group_id=?) AND NOT EXISTS "
+                   "(SELECT 1 FROM members WHERE group_id=?)", (group, group, group))
 
 
 def move_face(settings, face, target):

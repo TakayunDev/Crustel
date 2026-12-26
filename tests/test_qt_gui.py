@@ -1332,6 +1332,28 @@ class QtGuiTests(TestCase):
         self.assertEqual(index.data(), pane.face_caption(group))
         self.assertEqual(pane.face_groups[group][0], ("Long name " * 7).strip())
 
+    def test_face_strip_hover_rename(self):
+        from crustel.analysis import face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = fg.Albums()
+        pane.face_groups.update({1: ("One", self.files[:2]), 2: ("Two", self.files[2:])})
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        grid.select(0)
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        pos = grid.visualRect(grid.images.index(1)).center()
+        self.app.sendEvent(grid.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, grid.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.keyClick(self.win, Qt.Key_F2)
+        editor = grid.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        self.assertEqual(editor.text(), "Two")
+        QTest.keyClick(editor, Qt.Key_Escape)
+
     def test_face_menu_rename_and_keyboard_assignment(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.analysis_panes import FaceTargetDialog
@@ -1354,7 +1376,7 @@ class QtGuiTests(TestCase):
         photo.turn(90)
         point = photo.viewport().mapToGlobal(next(photo.face_rects())[0].center())
         actions = view.face_actions(self.files[0], point)
-        self.assertEqual([title for title, _ in actions], [t("faces.rename"), t("faces.add")])
+        self.assertEqual([title for title, _ in actions], [t("faces.rename"), t("faces.add"), t("faces.delete_one")])
         def rename(menu, pos):
             self.assertEqual(menu.actions()[0].text(), t("faces.rename"))
             self.assertEqual(menu.actions()[1].text(), t("faces.add"))
@@ -1372,6 +1394,20 @@ class QtGuiTests(TestCase):
         QTest.keyClick(editor, Qt.Key_Return)
         self.assertEqual(fg.albums(self.settings)[1][0], "カナ")
         self.assertIn("カナ", photo.face_labels[0][1])
+        self.app.processEvents()
+        self.app.setActiveWindow(self.win)
+        pos = list(photo.face_rects())[1][0].center()
+        self.app.sendEvent(photo.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, photo.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.keyClick(view, Qt.Key_F2)
+        hovered = next(e for e in photo.viewport().findChildren(FaceNameEdit) if e.isVisible())
+        self.assertEqual(hovered.text(), "ミナ")
+        hovered.setText("キャンセル")
+        QTest.keyClick(hovered, Qt.Key_Escape)
+        self.assertEqual(pane.face_groups[2][0], "ミナ")
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.No):
+            actions[2][1]()
+        self.assertEqual(len(photo.face_labels), 2)
         before = list(pane.face_groups.faces[self.files[0]])
 
         def choose(dialog):
@@ -1398,10 +1434,24 @@ class QtGuiTests(TestCase):
         self.assertEqual(view.mode, "single")
         with self.assertRaises(ValueError):
             fg.move_face(self.settings, before[0], 3)
+        point = photo.viewport().mapToGlobal(next(photo.face_rects())[0].center())
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.Yes):
+            view.face_actions(self.files[0], point)[2][1]()
+        self.assertEqual(fg.albums(self.settings).faces[self.files[0]], [before[1]])
+        self.assertEqual(len(photo.face_labels), 1)
         with patch.object(FaceTargetDialog, "exec", choose):
             pane.face_strip.addRequested.emit(pane.face_keys.index(1))
         self.assertNotIn(1, fg.albums(self.settings))
         self.assertCountEqual(pane.face_groups[2][1], self.files[:2])
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.Yes):
+            pane.face_strip.deleteGroupRequested.emit(pane.face_keys.index(2))
+            self.assertNotIn(2, pane.face_groups)
+            self.assertNotIn(2, fg.albums(self.settings))
+            with patch.object(QMessageBox, "information"):
+                self.win.actions_by_key["cache.faces"].trigger()
+        self.assertFalse(pane.face_groups)
+        self.assertFalse(fg.database(self.root).exists())
+        self.assertTrue(Path(self.settings.db_path()).exists())
 
     def test_multiple_faces_count_filter_and_overlay(self):
         from crustel.analysis import avatar_features, face_groups
@@ -1676,6 +1726,8 @@ class QtGuiTests(TestCase):
         self.assertIsNotNone(editor)
         self.assertEqual(editor.text(), "")
         editor.setText("  ミナ  ")
+        grid.images.dataChanged.emit(grid.currentIndex(), grid.currentIndex(), [Qt.DecorationRole])
+        self.assertEqual(editor.text(), "  ミナ  ")
         QTest.keyClick(editor, Qt.Key_Return)
         self.wait_for(lambda: self.viewer.folder[-1] == "ミナ")
         self.assertEqual(self.viewer.folder[-1], "ミナ")
@@ -1769,6 +1821,35 @@ class QtGuiTests(TestCase):
         self.assertEqual(thumbnail_caption(Path("summer_trip.jpg")), "summer_trip.jpg")
         self.assertEqual(self.viewer.status.toolTip(), str(self.files[0]))
         self.assertIn(self.files[0].name, self.viewer.status.text())
+
+    def test_separate_cache_menus(self):
+        self.wait_for(lambda: self.viewer.collection.ready and not self.win.cache_busy("results"))
+        db = Path(self.settings.db_path())
+        model = self.root / "models" / ("models--" + self.settings.tag_model.replace("/", "--")) / "snapshots" / ("b" * 40) / "model.safetensors"
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b"weights")
+        with patch("crustel.ui.launcher.YesNoDialog.ask", return_value=QMessageBox.No) as ask, \
+                patch.object(QMessageBox, "information"), patch.object(self.win.classifier, "start") as start:
+            self.win.actions_by_key["cache.models"].trigger()
+            self.assertTrue(model.exists())
+            self.assertIn(str(self.root / "models"), ask.call_args.args[2])
+            ask.return_value = QMessageBox.Yes
+            self.win.actions_by_key["cache.models"].trigger()
+            self.assertFalse(model.exists())
+            self.assertTrue(db.exists())
+            self.assertTrue(self.viewer._tag_index)
+            model.touch()
+            self.viewer.semantic_stop = Event()
+            self.win.actions_by_key["cache.results"].trigger()
+            self.assertTrue(db.exists())
+            self.viewer.semantic_stop = None
+            self.settings.auto_analyze = True
+            self.win.actions_by_key["cache.results"].trigger()
+            self.assertTrue(model.exists())
+            self.assertFalse(db.exists())
+            self.assertFalse(self.viewer._tag_index)
+            self.assertFalse(self.win.classifier.locations)
+            start.assert_not_called()
 
     def test_model_choices_round_trip(self):
         from crustel.core.config_manager import load_settings, save_settings

@@ -10,7 +10,7 @@ from time import monotonic
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QLineEdit, QMenu, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
@@ -763,6 +763,12 @@ class FaceList(ImageList):
 
 
 class FaceDelegate(PreviewDelegate):
+    def setEditorData(self, editor, index):
+        # Qt also calls this when a background thumbnail finishes loading.
+        if not editor.property("nameInitialized"):
+            super().setEditorData(editor, index)
+            editor.setProperty("nameInitialized", True)
+
     def createEditor(self, parent, option, index):
         self.dismiss()
         editor = QLineEdit(parent)
@@ -812,6 +818,7 @@ class FaceDelegate(PreviewDelegate):
 class FaceStrip(ImageGrid):
     mergeRequested = Signal()
     addRequested = Signal(int)
+    deleteGroupRequested = Signal(int)
     model_class = FaceList
 
     def __init__(self, tasks):
@@ -828,6 +835,26 @@ class FaceStrip(ImageGrid):
         self.setItemDelegate(FaceDelegate(self))
         self.horizontalScrollBar().valueChanged.connect(self.itemDelegate().dismiss)
         self.expand(False)
+        self.rename_hover = QShortcut(QKeySequence("F2"), self)
+        self.rename_hover.setAutoRepeat(False)
+        self.rename_hover.setEnabled(False)
+        self.rename_hover.activated.connect(self.edit_hovered)
+        self.hover_point = None
+        self.setMouseTracking(True)
+
+    def viewportEvent(self, event):
+        if hasattr(self, "rename_hover") and event.type() in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide):
+            self.hover_point = event.position().toPoint() if event.type() == QEvent.MouseMove else None
+            self.rename_hover.setEnabled(self.hover_point is not None and self.indexAt(self.hover_point).isValid())
+        return super().viewportEvent(event)
+
+    def edit_hovered(self):
+        if self.hover_point is not None and self.images.editable and self.state() != QAbstractItemView.EditingState:
+            index = self.indexAt(self.hover_point)
+            if index.isValid():
+                self.setFocus()
+                self.setCurrentIndex(index)
+                self.edit(index)
 
     def context_menu(self, number, position):
         index = self.images.index(number)
@@ -847,6 +874,12 @@ class FaceStrip(ImageGrid):
                 self.addRequested.emit(number)
 
         menu.addAction(t("faces.add"), add_to_group)
+
+        def delete_group():
+            if items is self.images.items and self.images.editable:
+                self.deleteGroupRequested.emit(number)
+
+        menu.addAction(t("faces.delete_group"), delete_group)
         if self.selectionModel().isSelected(index) and len(self.selectedIndexes()) > 1:
             menu.addAction(t("faces.merge")).triggered.connect(lambda: self.mergeRequested.emit())
         menu.aboutToHide.connect(menu.deleteLater)
