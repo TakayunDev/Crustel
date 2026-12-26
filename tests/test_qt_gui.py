@@ -1779,6 +1779,35 @@ class QtGuiTests(TestCase):
         view.tag_button.click()
         self.assertEqual(view.image_files, self.files[:2])
 
+    def test_toggle_tags_preserves_grid_and_tag_scroll(self):
+        view = self.viewer
+        paths = [self.root / f"scroll-{i}.png" for i in range(500)]
+        view._tag_index[paths[0]] = {f"long_tag_{i}": .8 for i in range(100)}
+        view.go("grid", paths)
+        self.wait_for_grid_layout(view.grid)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.wait_for_grid_layout(view.grid)
+        grid = view.grid.verticalScrollBar()
+        tags = view.tags.verticalScrollBar()
+        grid.setValue(4201)
+        tags.setValue(65)
+        self.assertEqual(tags.value(), 65)
+        for expanded in (False, True):
+            view.tag_more.click()
+            self.app.processEvents()
+            self.wait_for_grid_layout(view.grid)
+            self.assertEqual(grid.value(), 4201)
+            self.assertEqual(tags.value(), 65 if expanded else 0)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.wait_for_grid_layout(view.grid)
+        view._tag_index[paths[1]] = view._tag_index[paths[0]]
+        view.grid.select(1)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.assertEqual(tags.value(), 0)
+
     def test_tags_expand_only_when_needed(self):
         view = self.viewer
         self.wait_for(lambda: view._visible_tags)

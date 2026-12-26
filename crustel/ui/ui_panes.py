@@ -281,6 +281,7 @@ class ViewerPane(QGroupBox):
         self.tag_more.setCursor(Qt.PointingHandCursor)
         self.tag_more.hide()
         self.tags_expanded = False
+        self.tag_scroll = 0
         self.tag_width = 0
         self.tags.setOpenLinks(False)
         self.tags.anchorClicked.connect(lambda url: self._open_tag(
@@ -1286,8 +1287,16 @@ class ViewerPane(QGroupBox):
             )
 
     def toggle_tags(self):
+        if self.mode == "grid":
+            # Resizing the grid briefly limits its scroll range to the first batch.
+            self.cancel_reveal()
+            self.grid.keep_scroll(self.grid.verticalScrollBar().value())
+        if self.tags_expanded:
+            self.tag_scroll = self.tags.verticalScrollBar().value()
         self.tags_expanded = not self.tags_expanded
         self.layout_tags()
+        if self.tags_expanded:
+            self.tags.verticalScrollBar().setValue(self.tag_scroll)
 
     def layout_tags(self):
         # Measure the full column, including space occupied by the toggle.
@@ -1309,6 +1318,7 @@ class ViewerPane(QGroupBox):
             self.tags.verticalScrollBar().setValue(0)
 
     def measure_tags(self):
+        self.tag_scroll = 0
         self.tags_expanded = False
         self.tags.setLineWrapMode(QTextBrowser.NoWrap)
         self.tag_width = self.tags.document().idealWidth()
