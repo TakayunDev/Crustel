@@ -352,6 +352,34 @@ class QtGuiTests(TestCase):
         self.assertEqual(picker.items, [("[91%]", self.files[2])])
         self.assertNotIn(self.files[1], self.viewer.image_files)
 
+    def test_category_modes_reuse_viewer_tags(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: len(pane.locations) == 3)
+        saved = pane.locations
+        first, second, third = self.files
+        self.viewer.set_tag_index({
+            first: {"solo": .9, "portrait": .8, "kimono": .9, "beach": .9},
+            second: {"1girl": .9, "1boy": .8, "beach": .8},
+            third: {"no_humans": .9, "forest": .9},
+        })
+        with patch("crustel.ui.analysis_panes.run_classify_process") as run:
+            pane.category_mode.setCurrentIndex(pane.category_mode.findData("people"))
+            self.wait_for(lambda: len(pane.locations) == 3)
+            self.assertEqual(pane.locations[second][0], t("category.pair"))
+            pane.category_mode.setCurrentIndex(pane.category_mode.findData("place"))
+            self.wait_for(lambda: len(pane.locations) == 3)
+            self.assertEqual(pane.keys[0], t("category.water"))
+            pane.choose(pane.categories.images.index(0))
+            self.assertCountEqual(self.viewer.image_files, [first, second])
+            pane.category_mode.setCurrentIndex(pane.category_mode.findData("outfit"))
+            self.wait_for(lambda: len(pane.locations) == 3)
+            self.assertEqual(pane.locations[first][0], t("category.japanese"))
+            pane.open_category(first)
+            self.assertEqual(self.viewer.image_files, [first])
+            pane.category_mode.setCurrentIndex(0)
+            self.assertIs(pane.locations, saved)
+            run.assert_not_called()
+
     def test_multiple_image_folders(self):
         from crustel.core.config_manager import load_settings, save_settings
 

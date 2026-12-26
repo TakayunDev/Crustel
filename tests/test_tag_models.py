@@ -16,6 +16,36 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_category_evidence(self):
+        def classify(**scores):
+            tags = {name: i for i, name in enumerate(scores)}
+            row = np.array(list(scores.values()), dtype=np.float32)
+            subject = classifier.classify_subject(row, tags)
+            return subject, classifier.classify_event_or_clothing(row, tags, subject)
+
+        self.assertEqual(classify(no_humans=.9, solo=.3, forest=.9, night=.8),
+                         ("01_scenery_or_other", "scenery_nature"))
+        self.assertEqual(classify(**{"4boys": .8, "indoors": .8, "smile": .9}),
+                         ("00_character", "other_outfit"))
+        self.assertEqual(classify(solo=.9, beach=.4, kimono=.94)[1], "kimono_wafuku")
+        self.assertEqual(classify(solo=.9, christmas_tree=.93, hoodie=.55)[1],
+                         "event_christmas_tree_decor")
+        self.assertEqual(classify(solo=.9, cat_ears=.92, bed=.9, indoors=.95)[1][:4], "cat_")
+
+    def test_category_views(self):
+        from crustel.core.category_views import category_pair
+        for scores, expected in [
+            ({"1girl": .9, "1boy": .9}, "pair"),
+            ({"3boys": .8, "2boys": .5}, "many"),
+            ({"1girl": .8, "multiple_boys": .85}, "multiple"),
+            ({"no_humans": .9, "solo": .45}, "none"),
+            ({"solo": .34}, "unknown"),
+        ]:
+            self.assertEqual(category_pair("people", scores)[0], expected)
+        self.assertEqual(category_pair("place", {"outdoors": .9, "beach": .75, "sunset": .8}),
+                         ("water", "sunset"))
+        self.assertEqual(category_pair("outfit", {"shirt": .9, "maid": .8}), ("costume", "maid"))
+
     def test_cloud_file_attributes(self):
         from crustel.core.library_cache import is_local_file
         path = Path("photo.png")

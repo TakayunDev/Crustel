@@ -337,6 +337,8 @@ class SingleWindowLauncher(QMainWindow):
         self.default_geometry()
         self.classifier.face_check.setChecked(store.value("analysis/faces", False, type=bool))
         self.classifier.category_check.setChecked(store.value("analysis/categories", True, type=bool))
+        mode = self.classifier.category_mode
+        mode.setCurrentIndex(max(0, mode.findData(store.value("analysis/categoryView", "standard"))))
         self.classifier.faces.setChecked(store.value("analysis/expanded", True, type=bool))
         self.classifier.face_minimum.setValue(store.value("analysis/minimumPhotos", 3, type=int))
         self.classifier.hide_sparse.setChecked(store.value("analysis/hideSparse", False, type=bool))
@@ -357,6 +359,7 @@ class SingleWindowLauncher(QMainWindow):
         store = self.layout_store
         store.setValue("main", self.saveGeometry())
         store.setValue("analysis/categories", self.classifier.category_check.isChecked())
+        store.setValue("analysis/categoryView", self.classifier.category_mode.currentData())
         store.setValue("analysis/faces", self.classifier.face_check.isChecked())
         store.setValue("analysis/expanded", self.classifier.faces.isChecked())
         store.setValue("analysis/minimumPhotos", self.classifier.face_minimum.value())

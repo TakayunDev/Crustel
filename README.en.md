@@ -37,6 +37,17 @@ Choose **File → Settings → Viewer loading** to switch between Eco, Standard 
 
 Open **Details** to see the effective settings. Custom lets you change thumbnail and metadata worker counts, prefetch distance in each direction, the prefetch memory budget and thumbnail cache size. Set either prefetch value to zero to disable prefetching. Metadata worker changes apply on the next folder scan.
 
+## Change how categories are grouped
+
+Use the selector beside the category list. Crustel remembers the selection on restart.
+
+- **Standard** uses saved categories. Analysis compares the main event and clothing tags and groups scenery by setting. Run ordinary category analysis to update existing labels using cached features.
+- **People & framing** estimates the number of people from tags, then groups by composition. The estimate can differ from the number of detected faces.
+- **Place & time** groups by setting, then by time of day.
+- **Outfit** groups by clothing style, then by garment.
+
+The three additional views use saved tags scoring at least 35%. No new inference is needed. Photos without enough evidence remain under **Unclassified**.
+
 ## Find similar images
 
 1. Click **Run Classifier**. Connect to the internet for the first run so Crustel can download what it needs.

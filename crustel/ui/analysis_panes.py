@@ -25,7 +25,8 @@ from crustel.core.app_logic import (
     run_classify_process, run_face_groups, run_similar_search_process,
 )
 from crustel.analysis import face_groups
-from crustel.core.i18n_manager import t
+from crustel.core.i18n_manager import get_language, t
+from crustel.core import category_views
 from crustel.core.live_tags import LiveTags, READY
 from crustel.ui.image_grid import FaceStrip, ImageGrid
 from crustel.collection.discoveries import combo, save_pair
@@ -556,6 +557,14 @@ class ClassifierPane(WorkerPane):
         self.up = button("↑", self.go_up)
         self.categories.backRequested.connect(self.up.click)
         self.location = label()
+        self.category_mode = ThemedComboBox()
+        for mode in category_views.MODES:
+            self.category_mode.addItem("", mode)
+        self.category_mode.currentIndexChanged.connect(self.switch_categories)
+        self.category_tags = {}
+        self.saved_categories = ({}, {})
+        self.view_generation = 0
+        self.category_language = get_language()
         self.location.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.groups = {}
         self.locations = {}
@@ -631,7 +640,7 @@ class ClassifierPane(WorkerPane):
         self.layout_box.addWidget(row(self.faces, None, self.face_count, self.similar_faces, self.expand_faces, self.face_options_btn))
         self.layout_box.addWidget(self.empty_faces)
         self.layout_box.addWidget(self.face_strip)
-        self.layout_box.addWidget(row(self.up, self.location))
+        self.layout_box.addWidget(row(self.up, self.location, self.category_mode))
         self.layout_box.addWidget(self.categories, 1)
         self.generation = 0
         self.refresh_language()
@@ -660,6 +669,14 @@ class ClassifierPane(WorkerPane):
         self.rebuild_btn.setText(t("classifier.rebuild"))
         self.refresh_stop()
         self.up.setToolTip(t("common.back"))
+        for i, mode in enumerate(category_views.MODES):
+            self.category_mode.setItemText(i, t("category." + mode))
+        self.category_mode.setAccessibleName(t("category.mode"))
+        self.category_mode.setToolTip(t("category.mode"))
+        if self.category_language != get_language():
+            self.category_language = get_language()
+            if self.category_mode.currentIndex():
+                self.switch_categories()
         self.update_location()
 
     def update_location(self):
@@ -1088,6 +1105,10 @@ class ClassifierPane(WorkerPane):
         self.update_location()
         groups = self.groups[level[0]] if level else self.groups
         self.keys = sorted(groups)
+        if self.category_mode.currentIndex():
+            def size(key):
+                return len(groups[key]) if level else sum(map(len, groups[key].values()))
+            self.keys.sort(key=lambda key: (key == t("category.unknown"), -size(key)))
         self.albums = []
         items = []
         for key in self.keys:
@@ -1128,8 +1149,44 @@ class ClassifierPane(WorkerPane):
         self.categories.select(self.keys.index(sub))
         self.selected.emit((top, sub), self.groups[top][sub], number)
 
+    def set_category_tags(self, index):
+        self.category_tags = index
+        if self.category_mode.currentIndex():
+            self.switch_categories()
+
+    def switch_categories(self):
+        self.view_generation += 1
+        generation = self.view_generation
+        mode = self.category_mode.currentData()
+        if self.category_filter:
+            self.category_filter = ()
+            self.apply_filters()
+
+        def display(result):
+            if generation != self.view_generation:
+                return
+            self.groups, self.locations = result
+            self.show_level(())
+            self.categories_changed.emit()
+
+        if mode == "standard":
+            display(self.saved_categories)
+            return
+        display(({}, {}))
+        paths = self.saved_categories[1]
+        if paths and self.category_tags:
+            self.location.setText(t("viewer.image_loading"))
+            work = partial(category_views.build_categories, mode, paths, self.category_tags, get_language())
+            def failed(error):
+                if generation == self.view_generation:
+                    self.update_location()
+                    self.log.appendPlainText(str(error))
+            self.tasks.run(work, display, failed)
+
     def refresh_categories(self):
         self.generation += 1
+        self.view_generation += 1
+        self.saved_categories = ({}, {})
         token = self.generation
         self.reset_filters()
         self.face_groups = {}
@@ -1147,9 +1204,8 @@ class ClassifierPane(WorkerPane):
         def loaded(result):
             if token != self.generation:
                 return
-            self.groups, self.locations = result
-            self.categories_changed.emit()
-            self.show_level(())
+            self.saved_categories = result
+            self.switch_categories()
 
         def failed(exc):
             if token == self.generation:

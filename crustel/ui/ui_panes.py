@@ -1232,6 +1232,7 @@ class ViewerPane(QGroupBox):
         self.analysis_timer.stop()
         self._changed_folders.clear()
         self._tag_index = index
+        self.classifier.set_category_tags(index)
         self.sync_analysis_count()
         names = {name for scores in index.values() for name in scores}
         self.tag_names.setStringList(sorted(names, key=str.casefold))
