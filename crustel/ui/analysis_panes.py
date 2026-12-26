@@ -976,9 +976,12 @@ class ClassifierPane(WorkerPane):
 
     def confirm_rebuild(self):
         settings = self.settings
+        models = [settings.tag_model] if self.category_check.isChecked() else []
+        if self.face_check.isChecked():
+            models.extend([settings.face_detector.split("/")[0], settings.face_encoder])
         answer = YesNoDialog.ask(
             self, t("classifier.rebuild"),
-            t("classifier.rebuild_prompt", folder="\n".join(map(str, settings.image_roots)), model=settings.tag_model),
+            t("classifier.rebuild_prompt", folder="\n".join(map(str, settings.image_roots)), model=" · ".join(dict.fromkeys(models))),
         )
         if answer == QMessageBox.Yes and settings is self.settings:
             self.start(no_cache=True)

@@ -18,25 +18,27 @@ from PIL import Image, ImageOps
 from crustel.analysis import resource_limits as limits
 from crustel.analysis.face_groups import image_keys
 
-MODEL = "google/siglip2-base-patch16-224"
-REVISION = "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2"
+from crustel.core.config_manager import DEFAULT_SEMANTIC_MODEL, SEMANTIC_MODELS
+
 DATABASE = "semantic.sqlite3"
 
 
 class Encoder:
-    def __init__(self, cache):
+    def __init__(self, cache, model):
         import torch
         from huggingface_hub import snapshot_download
         from tokenizers import Tokenizer
         from transformers.models.siglip.modeling_siglip import SiglipModel
 
-        directory = snapshot_download(MODEL, revision=REVISION, cache_dir=cache,
+        revision, size = SEMANTIC_MODELS[model]
+        directory = snapshot_download(model, revision=revision, cache_dir=cache,
                                       allow_patterns=["config.json", "tokenizer.json", "model.safetensors"])
         self.tokenizer = Tokenizer.from_file(str(Path(directory) / "tokenizer.json"))
         self.tokenizer.enable_truncation(max_length=64)
         self.tokenizer.enable_padding(length=64, pad_id=0, pad_token="<pad>")
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.size = limits.batch_size(32, self.device) if self.device.type == "cuda" else 8
+        gpu = self.device.type == "cuda"
+        self.size = limits.batch_size(32 if size == 224 else 8, self.device) if gpu else (8 if size == 224 else 4)
         self.model = SiglipModel.from_pretrained(directory, local_files_only=True,
                                                  use_safetensors=True).eval().to(self.device)
 
@@ -54,8 +56,8 @@ class Encoder:
 
 
 @lru_cache(maxsize=1)
-def get_encoder(cache):
-    return Encoder(cache)
+def get_encoder(cache, model):
+    return Encoder(cache, model)
 
 
 class Progress(NamedTuple):
@@ -68,24 +70,25 @@ class Progress(NamedTuple):
     rate: float = 0.0
 
 
-def prepare(path):
+def prepare(path, size):
     try:
         with Image.open(path) as src:
             image = ImageOps.exif_transpose(src) if src.getexif().get(274, 1) != 1 else src
             rgb = image if image.mode == "RGB" else image.convert("RGB")
-            return np.asarray(rgb.resize((224, 224), Image.Resampling.BILINEAR))
+            return np.asarray(rgb.resize((size, size), Image.Resampling.BILINEAR))
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
 
 
-def search(query, files, roots, directory, stopped, progress):
+def search(query, files, roots, directory, stopped, progress, model=DEFAULT_SEMANTIC_MODEL):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / DATABASE
     if path.is_symlink():
         raise OSError(path)
     if stopped():
         return []
-    encoder = get_encoder(directory / "models")
+    revision, resolution = SEMANTIC_MODELS[model]
+    encoder = get_encoder(directory / "models", model)
     if stopped():
         return []
     device = str(encoder.device).upper()
@@ -106,7 +109,7 @@ def search(query, files, roots, directory, stopped, progress):
     with closing(sqlite3.connect(path)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS vectors (version TEXT, path TEXT, size INTEGER, "
                    "stamp INTEGER, vector BLOB, PRIMARY KEY(version,path))")
-        cursor = db.execute("SELECT path,size,stamp,vector FROM vectors WHERE version=?", (REVISION,))
+        cursor = db.execute("SELECT path,size,stamp,vector FROM vectors WHERE version=?", (revision,))
         while rows := cursor.fetchmany(1024):
             if stopped():
                 return []
@@ -130,7 +133,7 @@ def search(query, files, roots, directory, stopped, progress):
 
             def decode(item):
                 i, key = item
-                return i, key, None if stopped() else prepare(files[i])
+                return i, key, None if stopped() else prepare(files[i], resolution)
 
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 decoded = pool.map(decode, pending.values(), buffersize=workers * 2)
@@ -145,7 +148,7 @@ def search(query, files, roots, directory, stopped, progress):
                         scores[list(indices)] = vectors.astype(np.float32) @ text
                         with db:
                             db.executemany("INSERT OR REPLACE INTO vectors VALUES (?,?,?,?,?)",
-                                           ((REVISION, *key, v.tobytes())
+                                           ((revision, *key, v.tobytes())
                                             for key, v in zip(keys, vectors, strict=True)))
                     count += len(batch)
                     now = monotonic()

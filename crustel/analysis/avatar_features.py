@@ -39,7 +39,9 @@ def make_encoder(model_id, cache):
     device = get_device(model_id)
     model, transform, names, general = load_wd_tagger(model_id, device, cache)
     transform = getattr(transform, "cpu", transform)
-    print(f"{t('worker.model')}: {face_detector.REPO_ID}/{face_detector.FILENAME}", flush=True)
+    filename = face_detector.selected_detector()
+    threshold = .278 if filename == "face_detect_v1.4_n/model.onnx" else face_detector.CONFIDENCE
+    print(f"{t('worker.model')}: {face_detector.REPO_ID}/{filename}", flush=True)
     detector = face_detector.load_detector(cache, device)
     eyes = [i for i, name in enumerate(names) if general[i] and name.endswith("_eyes")]
     hair = [i for i, name in enumerate(names) if general[i] and name.endswith("_hair")]
@@ -63,7 +65,7 @@ def make_encoder(model_id, cache):
         result = []
         for image, (_, scale), raw in zip(images, prepared, output):
             faces = []
-            for box, score in face_detector.decode(raw, scale, *image.size):
+            for box, score in face_detector.decode(raw, scale, *image.size, threshold=threshold):
                 # The stored box hugs the face (viewer frame, click target);
                 # the wider crop keeps hair, ears and accessories for WD.
                 faces.append((face_detector.expand(box, *image.size, 1.35, 0.06),
@@ -148,11 +150,11 @@ def extract(pending, model_id, directory, db, rows):
             del valid, batch
 
 
-def cache_version(model_id):
+def cache_version(model_id, detector=None):
     # v3: boxes come from the face detector, not WD window estimates, so
     # v2 rows must not be reused. Naming the detector keeps a future
     # detector change from silently reusing these rows either.
-    return f"v3:{face_detector.FILENAME}:{model_id}"
+    return f"v3:{detector or face_detector.selected_detector()}:{model_id}"
 
 
 def load_detections(files, directory, model_id, *, rebuild=False):

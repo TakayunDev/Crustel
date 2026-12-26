@@ -489,7 +489,7 @@ class SearchIndex:
             from crustel.analysis.avatar_features import load_avatars
             from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
 
-            model = os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
+            model = os.environ.get("CRUSTEL_FACE_MODEL") or os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
             cache = self.db.with_name("avatar_features.sqlite3")
             if self.avatar is None or self.avatar_version != _stamp(cache):
                 self.avatar, self.avatar_mask = load_avatars(
@@ -517,7 +517,7 @@ def serve(db, visual_db):
             from crustel.analysis.face_groups import classify
             from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
 
-            model = os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
+            model = os.environ.get("CRUSTEL_FACE_MODEL") or os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
             from crustel.core.app_logic import scan_images_and_groups
 
             roots = tuple(map(Path, args["faces"]))

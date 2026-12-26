@@ -1699,6 +1699,26 @@ class QtGuiTests(TestCase):
         self.assertEqual(self.viewer.status.toolTip(), str(self.files[0]))
         self.assertIn(self.files[0].name, self.viewer.status.text())
 
+    def test_model_choices_round_trip(self):
+        from crustel.core.config_manager import load_settings, save_settings
+        from crustel.core.app_logic import _build_child_env
+        dialog = SettingsDialog(self.win, self.settings)
+        self.assertEqual(dialog.values().face_encoder, self.settings.tag_model)
+        dialog.detector.setCurrentIndex(1)
+        dialog.face_model.setCurrentIndex(2)
+        dialog.semantic_model.setCurrentIndex(1)
+        selected = dialog.values()
+        self.assertEqual(selected.tag_model, self.settings.tag_model)
+        self.assertEqual(selected.face_encoder, TAG_MODELS[1])
+        self.assertIn("1.4_n", selected.face_detector)
+        self.assertTrue(selected.semantic_model.endswith("384"))
+        path = self.root / "model-settings.json"
+        save_settings(selected, path)
+        self.assertEqual(load_settings(path), selected)
+        env = _build_child_env(selected)
+        self.assertEqual(env["CRUSTEL_FACE_MODEL"], selected.face_encoder)
+        self.assertEqual(env["CRUSTEL_FACE_DETECTOR"], selected.face_detector)
+
     def test_sentence_search(self):
         view = self.viewer
         view.semantic_mode.click()
@@ -1709,6 +1729,7 @@ class QtGuiTests(TestCase):
             QTest.keyClick(view.tag_input, Qt.Key_Return)
             self.wait_for(lambda: view.semantic_stop is None)
             self.assertEqual(search.call_args.args[0], query)
+            self.assertEqual(search.call_args.kwargs["model"], self.settings.semantic_model)
             self.assertEqual(view.image_files, self.files[2:])
         view.semantic_mode.click()
         self.assertIs(view.tag_input.completer(), view.tag_candidates)

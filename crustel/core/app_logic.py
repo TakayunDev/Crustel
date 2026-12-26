@@ -188,6 +188,8 @@ def _build_child_env(settings: LauncherSettings | None = None, live=None) -> dic
         limits = settings.normalized()
         env["CRUSTEL_LANG"] = limits.lang
         env["CRUSTEL_TAG_MODEL"] = limits.tag_model
+        env["CRUSTEL_FACE_MODEL"] = limits.face_encoder
+        env["CRUSTEL_FACE_DETECTOR"] = limits.face_detector
         slots = cpu_slots(limits.cpu_percent) if limits.cpu_percent < 100 else 0
         env["CRUSTEL_CPU_LIMIT"] = str(slots)
         env["CRUSTEL_GPU_LIMIT"] = str(limits.gpu_limit)

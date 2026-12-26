@@ -11,11 +11,15 @@ weights straight out of the official ONNX file, which is downloaded from
 Hugging Face like the WD tagger. No new runtime dependency is added.
 """
 
+import os
+
 import numpy as np
 from PIL import Image
 
+from crustel.core.config_manager import DEFAULT_DETECTOR, FACE_DETECTORS
+
 REPO_ID = "deepghs/anime_face_detection"
-FILENAME = "face_detect_v1.4_s/model.onnx"
+FILENAME = DEFAULT_DETECTOR
 # Long side of the letterboxed input. 1024 keeps a ~200px face in a 4K
 # screenshot at ~53px, well inside the stride-8 detection scale, while a
 # rectangular canvas avoids the wasted padding of a square input.
@@ -306,13 +310,19 @@ def _net(base):
     return Net()
 
 
+def selected_detector():
+    name = os.environ.get("CRUSTEL_FACE_DETECTOR")
+    return name if name in FACE_DETECTORS else FILENAME
+
+
 def load_detector(cache, device):
     """Download (once) and build the detector on the given torch device."""
     import torch
     from huggingface_hub import hf_hub_download
     from pathlib import Path
 
-    path = hf_hub_download(repo_id=REPO_ID, filename=FILENAME, cache_dir=cache)
+    path = hf_hub_download(repo_id=REPO_ID, filename=selected_detector(), cache_dir=cache,
+                           revision="784dc4c0bb692351ddcdbe6131a050b17d3025d5")
     weights = initializers(Path(path).read_bytes())
     net = _net(weights["model.0.conv.weight"].shape[0])
     net.load_state_dict({name: torch.from_numpy(array)

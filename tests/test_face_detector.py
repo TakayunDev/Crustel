@@ -176,6 +176,9 @@ class ClassifyMigrationTests(TestCase):
     def test_cache_version_names_the_detector(self):
         self.assertIn(fd.FILENAME, av.cache_version("model"))
         self.assertNotEqual(av.cache_version("model"), "v2:model")
+        with patch.dict("os.environ", CRUSTEL_FACE_DETECTOR="face_detect_v1.4_n/model.onnx"):
+            self.assertIn("1.4_n", av.cache_version("model"))
+            self.assertNotEqual(av.cache_version("model"), av.cache_version("model", fd.FILENAME))
 
     def test_group_vectors_fall_back_to_v2_rows(self):
         path = self.files[0]

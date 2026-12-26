@@ -230,6 +230,10 @@ def classify(files, directory, model, roots, *, rebuild=False):
         db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"detector:{model}", version))
 
 
+def _face_model(settings):
+    return getattr(settings, "face_model", "") or settings.tag_model
+
+
 def albums(settings):
     archive = Path(settings.db_path())
     path = database(archive.parent)
@@ -237,16 +241,16 @@ def albums(settings):
     if not path.is_file():
         return result
     with closing(sqlite3.connect(path)) as db:
-        old = memberships(db, settings.tag_model)
+        old = memberships(db, _face_model(settings))
         names = dict(db.execute("SELECT group_id,name FROM names"))
         images = {}
         detections = {}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'").fetchone():
-            images = records(db, settings.tag_model)
+            images = records(db, _face_model(settings))
             for fid, iid, x, y, r, b, score, group in db.execute(
                     "SELECT faces.id,image_id,x0,y0,x1,y1,score,group_id FROM faces "
                     "JOIN images ON images.id=image_id WHERE model=? ORDER BY image_id,ordinal",
-                    (settings.tag_model,)):
+                    (_face_model(settings),)):
                 detections.setdefault(iid, []).append(Face(fid, iid, (x, y, r, b), score, group))
     # Face-only analysis can include photos that have no category archive yet.
     roots = settings.image_roots
@@ -281,7 +285,7 @@ def group_vectors(settings, albums):
     path = settings.cache_path() / "avatar_features.sqlite3"
     if not path.is_file() or path.is_symlink():
         return {}
-    version = cache_version(settings.tag_model)
+    version = cache_version(_face_model(settings), getattr(settings, "face_detector", None))
     totals = {}
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
         for photo, (stamp, size) in albums.stamps.items():
@@ -290,7 +294,7 @@ def group_vectors(settings, albums):
             if not row:
                 # Until faces are re-run, old boxes still match v2 cache rows.
                 row = db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
-                                 ("v2:" + settings.tag_model, str(photo), stamp, size)).fetchone()
+                                 ("v2:" + _face_model(settings), str(photo), stamp, size)).fetchone()
             if not row or not row[0]:
                 continue
             groups = {face.box: face.group for face in albums.faces[photo]}
@@ -319,7 +323,7 @@ def merge(settings, groups, target):
     chosen = set(groups)
     if target not in chosen or len(chosen) < 2:
         raise ValueError("Select at least two groups including the destination")
-    model = settings.tag_model
+    model = _face_model(settings)
     with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
         db.execute("BEGIN IMMEDIATE")
         schema(db)

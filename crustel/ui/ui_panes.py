@@ -1191,9 +1191,10 @@ class ViewerPane(QGroupBox):
         files = list(self.all_image_files)
         roots, directory = self.collection.roots, self.collection.file.parent
         self.tag_feedback.hide()
-        self.semantic_status.setText(f"SigLIP 2  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
+        model = self.classifier.settings.semantic_model
+        self.semantic_status.setText(f"{model}  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
         started = monotonic()
-        self.log.appendPlainText(f"SigLIP 2  ·  {t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
+        self.log.appendPlainText(f"{model}  ·  {t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
         self.semantic_status.setToolTip(self.semantic_status.text())
         self.semantic_status.show()
         for control in (self.tag_button, self.tag_input, self.semantic_mode):
@@ -1201,7 +1202,7 @@ class ViewerPane(QGroupBox):
 
         def work():
             return search(query, files, roots, directory, lambda: stop.is_set() or self.tasks.closed,
-                          partial(self.semantic_progress.emit, stop))
+                          partial(self.semantic_progress.emit, stop), model=model)
 
         def finish(items, error=None):
             result = "common.cancel" if stop.is_set() else "common.error" if error else "common.done"

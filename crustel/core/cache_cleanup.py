@@ -41,8 +41,9 @@ def _cache_files(settings: LauncherSettings):
     root = settings.cache_path()
     if not _directory(root):
         return
-    from crustel.analysis.semantic import MODEL
-    yield from _model_files(root / "models", MODEL)
+    from crustel.core.config_manager import SEMANTIC_MODELS
+    for repo in SEMANTIC_MODELS:
+        yield from _model_files(root / "models", repo)
     archives = {root / "visual_features.npz": {"files.npy", "V.npy"}}
     for model in set(TAG_MODELS) | {LEGACY_TAG_MODEL}:
         path = Path(replace(settings, tag_model=model).db_path())

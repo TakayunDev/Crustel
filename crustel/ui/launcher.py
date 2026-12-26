@@ -26,6 +26,7 @@ from crustel.collection.discoveries import level
 from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
+from crustel.core.config_manager import FACE_DETECTORS, SEMANTIC_MODELS
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
@@ -128,7 +129,7 @@ class SettingsDialog(QDialog):
         self.settings = settings
         form = QFormLayout(self)
         form.setContentsMargins(20, 20, 20, 20)
-        form.setVerticalSpacing(12)
+        form.setVerticalSpacing(7)
         self.folders = QListWidget()
         self.folders.setAccessibleName(t("settings.img_dir"))
         self.folders.addItems([str(path) for path in settings.image_roots])
@@ -158,6 +159,22 @@ class SettingsDialog(QDialog):
         self.download_btn = button(t("settings.redownload"), self.redownload)
         self.download_btn.setEnabled(self.launcher.classifier.run_btn.isEnabled())
         form.addRow(t("settings.tag_model"), row(self.model, self.download_btn))
+        self.detector = ThemedComboBox()
+        for filename, title in FACE_DETECTORS.items():
+            self.detector.addItem(title, filename)
+        self.detector.setCurrentIndex(self.detector.findData(settings.face_detector))
+        form.addRow(t("settings.face_detector"), self.detector)
+        self.face_model = ThemedComboBox()
+        self.face_model.addItem(t("settings.follow_tag"), "")
+        for i in range(self.model.count()):
+            self.face_model.addItem(self.model.itemText(i), self.model.itemData(i))
+        self.face_model.setCurrentIndex(self.face_model.findData(settings.face_model))
+        form.addRow(t("settings.face_model"), self.face_model)
+        self.semantic_model = ThemedComboBox()
+        for model, (_, size) in SEMANTIC_MODELS.items():
+            self.semantic_model.addItem(f"SigLIP 2 Base · {size} × {size}", model)
+        self.semantic_model.setCurrentIndex(self.semantic_model.findData(settings.semantic_model))
+        form.addRow(t("viewer.semantic"), self.semantic_model)
         hint = label(t("settings.tag_model_hint"), muted=True)
         hint.setWordWrap(True)
         form.addRow(hint)
@@ -284,6 +301,8 @@ class SettingsDialog(QDialog):
                        auto_analyze=self.auto_analyze.isChecked(),
                        viewer_profile=self.viewer_profile.currentData(), viewer_custom=self.viewer_custom,
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
+                       face_detector=self.detector.currentData(), face_model=self.face_model.currentData(),
+                       semantic_model=self.semantic_model.currentData(),
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
