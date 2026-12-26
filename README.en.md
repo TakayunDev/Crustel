@@ -37,9 +37,13 @@ If you just want to browse, you can skip classification for now.
 
 Open **Balanced** to choose a preset. Color emphasizes color distribution, Composition emphasizes brightness patterns and edges, Outfit emphasizes clothing tags, and Mood emphasizes lighting, weather and scenery tags. Choosing a preset adjusts the tag weight and reruns the current search. You can combine presets with the existing filters.
 
-**Avatar** estimates one head region per image with the WD model on first use. It compares cropped features and hair and eye tags with a default tag weight of 20%. Small faces and groups can lead to incorrect crops. Searches fall back to tags when the query has no detectable face. Clearing the cache removes the saved features in `avatar_features.sqlite3`.
+**Avatar** estimates up to eight head regions per image and compares the closest pair with the WD model on first use. It compares cropped features and hair and eye tags with a default tag weight of 20%. Small faces and groups can lead to incorrect crops. Searches fall back to tags when the query has no detectable face. Clearing the cache removes the saved features in `avatar_features.sqlite3`.
 
-In Categories, choose **Faces → Group faces** after analysis. Select a group, enter a name and click **Save**. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory and survive cache cleanup.
+In **Image analysis**, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face and choose **Rename**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory and survive cache cleanup.
+
+Run **Faces** once to upgrade existing albums. The first detected candidate inherits the old group. Each image has an ID and a detection count. Each detection has its own face ID, bounding box, eye/hair evidence score and group ID. The same avatar in different photos has distinct face IDs.
+
+Scroll horizontally to browse faces or collapse the strip using its heading. The selected analysis options and collapsed state are saved on exit. Select faces and a category to combine them. Click a filter to remove it or **Clear** to remove all filters. Ctrl-click groups to find photos containing all of them. Use the count field to filter by detected faces, clearing group selection to find zero-face photos. Open a single photo with Faces active to see boxes, names and face IDs. Detection counts can differ from actual headcounts.
 
 Use the stack icon at the right of the history strip to switch between one and two rows. Searching from a result shows the chain length beside the thumbnails.
 

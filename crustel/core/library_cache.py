@@ -24,11 +24,17 @@ _REQUIRES_DOWNLOAD = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000
 
 def is_local_file(path: Path) -> bool:
     """Check availability without opening the image."""
+    return local_stat(path) is not None
+
+
+def local_stat(path: Path):
     try:
         info = path.stat()
     except OSError:
-        return False
-    return stat.S_ISREG(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & _REQUIRES_DOWNLOAD)
+        return None
+    if stat.S_ISREG(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & _REQUIRES_DOWNLOAD):
+        return info
+    return None
 
 
 def confirmed_missing(path: Path, roots: tuple[Path, ...]) -> bool:

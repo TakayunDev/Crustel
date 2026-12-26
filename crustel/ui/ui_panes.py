@@ -326,6 +326,7 @@ class ViewerPane(QGroupBox):
         self.notice = CollectionNotice()
         self.level_toast = LevelToast()
         self.photo = Photo()
+        self.classifier.faces_changed.connect(self.refresh_face_labels)
         self.rotate_left = IconButton("rotate_left", lambda: self.photo.turn(-90))
         self.rotate_right = IconButton("rotate_right", lambda: self.photo.turn(90))
         self.rotation_controls = row(self.rotate_left, self.rotate_right)
@@ -581,8 +582,17 @@ class ViewerPane(QGroupBox):
             self.history.append(self.snapshot())
             self.apply(self.forward.pop())
 
+    def refresh_face_labels(self):
+        if self.mode == "single" and 0 <= self.current_idx < len(self.image_files):
+            path = self.image_files[self.current_idx]
+            self.photo.face_labels = self.classifier.face_labels(path)
+            self.photo.viewport().update()
+
     def show_category(self, level, paths, number):
-        self.go("grid", paths, max(0, number), folder=level)
+        if level:
+            self.go("grid", paths, max(0, number), folder=level)
+        else:
+            self.go("grid", self.all_image_files)
 
     def show_folders(self):
         if self.groups:
@@ -1244,7 +1254,8 @@ class ViewerPane(QGroupBox):
             self.photo.show_status()
             self.photo_job = self.tasks.run(
                 partial(decode, path),
-                lambda image: self.photo.show_image(image) if token == self.detail_id else None,
+                lambda image: self.photo.show_image(image, self.classifier.face_labels(path))
+                if token == self.detail_id else None,
                 photo_failed)
 
     def load_metadata(self, path, *, expanded):

@@ -313,11 +313,11 @@ class SimilaritySession:
                 raise
 
 
-def run_face_groups(settings, report, cancel):
+def run_face_groups(settings, report, cancel, *, rebuild=False):
     worker = SimilaritySession()
     try:
         return worker.request(Path(settings.db_path()), _build_child_env(settings),
-                              {"faces": list(map(str, settings.image_roots))}, report, cancel)
+                              {"faces": list(map(str, settings.image_roots)), "rebuild": rebuild}, report, cancel)
     finally:
         worker.close()
 

@@ -314,6 +314,10 @@ class SingleWindowLauncher(QMainWindow):
     def restore_layout(self):
         store = self.layout_store
         self.default_geometry()
+        self.classifier.face_check.setChecked(store.value("analysis/faces", False, type=bool))
+        self.classifier.category_check.setChecked(store.value("analysis/categories", True, type=bool))
+        self.classifier.faces.setChecked(store.value("analysis/expanded", True, type=bool))
+        self.classifier.toggle_faces()
         geometry = store.value("main")
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
@@ -328,6 +332,9 @@ class SingleWindowLauncher(QMainWindow):
     def save_layout(self):
         store = self.layout_store
         store.setValue("main", self.saveGeometry())
+        store.setValue("analysis/categories", self.classifier.category_check.isChecked())
+        store.setValue("analysis/faces", self.classifier.face_check.isChecked())
+        store.setValue("analysis/expanded", self.classifier.faces.isChecked())
         for key, grid in self.thumbnail_grids.items():
             store.setValue(key, grid.zoom_level)
         # Detaching a pane removes its slot from the splitter.
@@ -357,6 +364,9 @@ class SingleWindowLauncher(QMainWindow):
         if pane.isWindow():
             pane.setWindowState(Qt.WindowNoState)
             self.sidebar.insertWidget(self.panels.index(pane), pane)
+            # Remove the detached caption margin before restoring splitter sizes.
+            pane.update_window_button()
+            pane.layout_box.activate()
             pane.show()
             if self.sidebar.isHidden():
                 self.sidebar.show()
@@ -402,7 +412,7 @@ class SingleWindowLauncher(QMainWindow):
                         y = bottom_limit if frame.top() < bounds.center().y() else bounds.top()
             pane.move(max(bounds.left(), x), max(bounds.top(), y))
             pane.show()
-        pane.update_window_button()
+            pane.update_window_button()
 
     def create_menus(self):
         self.file_menu = self.menuBar().addMenu("")

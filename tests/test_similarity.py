@@ -17,6 +17,84 @@ from crustel.core.app_logic import SimilaritySession, run_similar_search_process
 
 
 class SimilarityTests(TestCase):
+    def test_face_batches_reuse_negative_results_and_retry_unreadable_files(self):
+        from crustel.analysis import avatar_features, face_groups
+        from crustel.core.config_manager import LauncherSettings
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = LauncherSettings(folder, folder, "tags.npz")
+            files = [root / f"{i}.png" for i in range(6)]
+            np.savez(settings.db_path(), files=list(map(str, files)))
+            for i, path in enumerate(files):
+                Image.new("RGB", (16, 16), (i, 0, 0)).save(path)
+            files[1].write_bytes(b"broken")
+            batches = []
+
+            def encode(images, pool):
+                ids = [image.getpixel((0, 0))[0] for image in images]
+                batches.append(ids)
+                return [[] if i == 2 else [avatar_features.Detection((0, 0, 12, 12), .9, np.array([1, 0]))]
+                        for i in ids]
+
+            def classify():
+                face_groups.classify(files, root, settings.tag_model, settings.image_roots)
+
+            with patch.object(avatar_features, "make_encoder", return_value=(3, encode)):
+                classify()
+                self.assertEqual(batches, [[0, 2], [3, 4, 5]])
+                face_groups.rename(settings, 1, "A")
+                Image.new("RGB", (16, 16), (1, 0, 0)).save(files[1])
+                classify()
+                self.assertEqual(batches[2:], [[1]])
+            self.assertEqual(face_groups.albums(settings), {1: ("A", files[:2] + files[3:])})
+            with patch.object(avatar_features, "load_detections") as load:
+                classify()
+                load.assert_not_called()
+
+    def test_multiple_faces_preserve_legacy_names_and_individual_ids(self):
+        import sqlite3
+        from contextlib import closing
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.core.config_manager import LauncherSettings
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = LauncherSettings(folder, folder, "tags.npz")
+            files = [root / f"{i}.png" for i in range(3)]
+            for path in files:
+                Image.new("RGB", (100, 50)).save(path)
+            np.savez(settings.db_path(), files=list(map(str, files)))
+            model = settings.tag_model
+            key = dict(fg.image_keys(files, [root]))[0]
+            with closing(sqlite3.connect(fg.database(root))) as db, db:
+                db.execute("CREATE TABLE members(model,path,size,stamp,group_id,PRIMARY KEY(model,path))")
+                db.execute("CREATE TABLE names(group_id INTEGER PRIMARY KEY,name TEXT)")
+                db.execute("INSERT INTO members VALUES (?,?,?,?,42)", (model, *key))
+                db.execute("INSERT INTO names VALUES (42,'A')")
+            self.assertEqual(fg.albums(settings), {42: ("A", files[:1])})
+            a = av.Detection((0, 0, 20, 20), .9, np.array([1, 0]))
+            b = av.Detection((30, 0, 50, 20), .8, np.array([0, 1]))
+            c = av.Detection((60, 0, 80, 20), .7, np.array([1, 0]))
+            with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a,b,c], [b], []])):
+                fg.classify(files, root, model, [root])
+            groups = fg.albums(settings)
+            self.assertEqual(groups[42], ("A", files[:1]))
+            faces = groups.faces[files[0]]
+            self.assertEqual([f.group for f in faces], [42,43,42])
+            self.assertEqual(len({f.id for f in faces}), 3)
+            self.assertEqual(len({f.image_id for f in faces}), 1)
+            self.assertEqual(groups[43][1], files[:2])
+            self.assertEqual(groups.faces[files[2]], [])
+            with closing(sqlite3.connect(fg.database(root))) as db:
+                self.assertEqual(db.execute("SELECT face_count FROM images ORDER BY id").fetchall(),
+                                 [(3,), (1,), (0,)])
+            fg.classify(files[::-1], root, model, [root])
+            self.assertEqual(fg.albums(settings).faces, groups.faces)
+            index, valid = av.load_avatars(files, root, model)
+            self.assertEqual(valid.tolist(), [True, True, False])
+            self.assertAlmostEqual(index.similarities(1)[0], 1.0)
+
     def test_avatar_cache_and_search(self):
         from crustel.analysis import avatar_features
         from crustel.core.config_manager import DEFAULT_TAG_MODEL
@@ -34,7 +112,9 @@ class SimilarityTests(TestCase):
             index = search.SearchIndex(db, root / "visual.npz")
             log = io.StringIO()
             with patch.object(avatar_features, "make_encoder") as factory, redirect_stdout(log):
-                factory.return_value.side_effect = [np.array([1, 0]), np.array([1, 0]), None]
+                factory.return_value = (4, lambda images, pool: [
+                    [] if v is None else [avatar_features.Detection((0, 0, 12, 12), .9, v)] for v in vectors])
+                vectors = [np.array([1, 0]), np.array([1, 0]), None]
                 index.search(str(files[0]), .2, 3, "avatar")
                 self.assertIn(str(files[1]), log.getvalue())
                 self.assertNotIn(str(files[2]), log.getvalue())
@@ -50,7 +130,7 @@ class SimilarityTests(TestCase):
                 from contextlib import closing
                 with closing(sqlite3.connect(root / "avatar_features.sqlite3")) as conn:
                     self.assertEqual(conn.execute("SELECT count(*) FROM avatar_features").fetchone()[0], 2)
-                factory.return_value.side_effect = [np.array([0, 1])]
+                vectors = [np.array([0, 1])]
                 Image.new("RGB", (80, 80)).save(files[2])
                 _, valid = avatar_features.load_avatars(files, root, DEFAULT_TAG_MODEL)
                 self.assertEqual(valid.tolist(), [False, True, True])

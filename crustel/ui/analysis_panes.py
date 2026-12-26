@@ -12,10 +12,10 @@ from math import ceil
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
+    QCheckBox, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
@@ -27,7 +27,7 @@ from crustel.core.app_logic import (
 from crustel.analysis import face_groups
 from crustel.core.i18n_manager import t
 from crustel.core.live_tags import LiveTags, READY
-from crustel.ui.image_grid import ImageGrid
+from crustel.ui.image_grid import FaceStrip, ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
@@ -387,10 +387,14 @@ class WorkerPane(QGroupBox):
         self.status.setToolTip(text)
         self.progress.setValue(int(estimate_progress_from_line(text, step, self.progress.value())))
 
-    def run(self, work, done, message):
+    def run(self, work, done, message, *, continuing=False):
         self.result_key = None
         self.run_btn.setEnabled(False)
-        self.log.clear()
+        if not continuing:
+            self.log.clear()
+        else:
+            self.log.appendPlainText(message)
+            self.eta_deadline = 0
         self.progress.setValue(0)
         self.progress.set_running(True)
         self.status.setText(message)
@@ -423,6 +427,7 @@ class ClassifierPane(WorkerPane):
     tags_updated = Signal(object)
     preview_discarded = Signal()
     categories_changed = Signal()
+    faces_changed = Signal()
     selected = Signal(object, object, int)
 
     def __init__(self, tasks):
@@ -433,7 +438,7 @@ class ClassifierPane(WorkerPane):
         self.rebuild_btn = button("", self.confirm_rebuild)
         self.categories = ImageGrid(tasks, size=256)
         self.categories.use_preview_list()
-        self.categories.setMinimumHeight(104)
+        self.categories.setMinimumHeight(64)
         self.categories.clicked.connect(self.choose)
         self.categories.activated.connect(self.choose)
         self.categories.setContextMenuPolicy(Qt.NoContextMenu)
@@ -446,31 +451,64 @@ class ClassifierPane(WorkerPane):
         self.level = ()
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
+        self.docked_margins = self.layout_box.contentsMargins()
+        self.category_check = QCheckBox()
+        self.category_check.setChecked(True)
+        self.face_check = QCheckBox()
+        self.category_check.toggled.connect(lambda on: self.ensure_choice(on, self.face_check))
+        self.face_check.toggled.connect(lambda on: self.ensure_choice(on, self.category_check))
         self.faces = button("", self.toggle_faces)
         self.faces.setCheckable(True)
-        self.face_run = button("", self.classify_faces)
-        self.face_run.hide()
+        self.faces.setChecked(True)
+        self.face_strip = FaceStrip(tasks)
+        self.face_strip.selectionModel().selectionChanged.connect(self.filter_faces)
+        self.expand_faces = button("", lambda: self.face_strip.expand(self.expand_faces.isChecked()))
+        self.expand_faces.setCheckable(True)
+        self.empty_faces = label(muted=True)
+        self.empty_faces.setWordWrap(True)
+        self.category_filter = ()
+        self.filters = QListWidget()
+        self.filters.setFlow(QListWidget.LeftToRight)
+        self.filters.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
+        self.filters.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.filters.setFixedHeight(36)
+        self.filters.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.filters.clicked.connect(self.remove_filter)
+        self.clear_btn = button("", self.clear_filters)
+        self.filter_row = row(self.filters, self.clear_btn)
+        self.filter_row.hide()
+        self.replacing = False
+        self.face_keys = []
         self.face_groups = {}
         self.face_generation = 0
-        self.face_name = QLineEdit()
-        self.face_name.setMaxLength(80)
-        self.face_name.returnPressed.connect(self.rename_face)
-        self.face_save = button("", self.rename_face)
-        self.face_editor = row(self.face_name, self.face_save)
-        self.face_editor.hide()
-        self.layout_box.addWidget(row(self.up, self.location, self.faces, self.face_run,
-                                      self.rebuild_btn, self.run_btn))
-        self.layout_box.addWidget(self.face_editor)
+        self.face_strip.images.renameRequested.connect(self.rename_face)
+        self.face_count = QSpinBox()
+        self.face_count.setRange(-1, 8)
+        self.face_count.setValue(-1)
+        self.face_count.valueChanged.connect(self.filter_faces)
+        self.layout_box.addWidget(row(self.run_btn, self.rebuild_btn, None, self.stop_btn))
+        self.layout_box.addWidget(row(self.category_check, self.face_check, None))
+        self.add_progress()
+        self.layout_box.addWidget(self.filter_row)
+        self.layout_box.addWidget(row(self.faces, None, self.face_count, self.expand_faces))
+        self.layout_box.addWidget(self.empty_faces)
+        self.layout_box.addWidget(self.face_strip)
+        self.layout_box.addWidget(row(self.up, self.location))
         self.layout_box.addWidget(self.categories, 1)
-        self.add_progress(self.stop_btn)
         self.generation = 0
         self.refresh_language()
 
     def refresh_language(self):
-        self.faces.setText(t("faces.tab"))
-        self.face_run.setText(t("faces.run"))
-        self.face_name.setPlaceholderText(t("faces.name"))
-        self.face_save.setText(t("faces.save"))
+        self.category_check.setText(t("analysis.categories"))
+        self.face_check.setText(t("faces.run"))
+        self.empty_faces.setText(t("faces.empty"))
+        self.expand_faces.setText(t("common.all"))
+        self.clear_btn.setText(t("analysis.clear"))
+        self.face_strip.setToolTip(t("faces.filter"))
+        self.toggle_faces()
+        self.face_count.setSpecialValueText(t("faces.any"))
+        self.face_count.setPrefix(t("faces.tab") + " ")
+        self.face_count.setToolTip(t("faces.filter"))
         self.setTitle(t("classifier.title"))
         self.log_btn.refresh_language()
         self.run_btn.setText(t("classifier.run"))
@@ -480,40 +518,33 @@ class ClassifierPane(WorkerPane):
         self.update_location()
 
     def update_location(self):
-        if self.faces.isChecked():
-            self.location.setText(t("faces.tab"))
-            self.location.setToolTip(t("faces.run"))
-            self.up.setEnabled(True)
-            return
         title = " / ".join(self.level) or t("classifier.categories")
         self.location.setText(title)
         self.location.setToolTip(title)
         self.up.setEnabled(bool(self.level))
 
+    def ensure_choice(self, checked, other):
+        if not checked and not other.isChecked():
+            other.setChecked(True)
+
     def toggle_faces(self):
-        enabled = self.faces.isChecked()
-        self.face_run.setVisible(enabled)
-        self.rebuild_btn.setVisible(not enabled)
-        self.run_btn.setVisible(not enabled)
-        self.face_editor.hide()
-        if enabled:
-            self.load_faces()
-        else:
-            self.show_level(self.level)
+        opened = self.faces.isChecked()
+        count = len(self.face_groups)
+        self.faces.setText(f"{'▾' if opened else '▸'} {t('faces.tab')}  {count}")
+        self.face_strip.setVisible(opened and bool(count))
+        self.face_count.setVisible(opened and bool(getattr(self.face_groups, "faces", {})))
+        self.expand_faces.setVisible(opened and bool(count))
+        self.empty_faces.setVisible(opened and not count)
+        self.faces_changed.emit()
 
     def load_faces(self):
         self.face_generation += 1
         generation = self.face_generation
-        self.face_groups = {}
-        self.display_faces()
-        if not hasattr(self, "settings"):
-            return
 
         def loaded(groups):
-            if generation == self.face_generation and self.faces.isChecked():
+            if generation == self.face_generation:
                 self.face_groups = groups
                 self.display_faces()
-                self.status.setText(t("common.done") if groups else t("faces.empty"))
 
         self.tasks.run(partial(face_groups.albums, self.settings), loaded, self.face_error)
 
@@ -525,58 +556,139 @@ class ClassifierPane(WorkerPane):
     def face_title(self, group):
         return self.face_groups[group][0] or f"{t('faces.tab')} {group}"
 
-    def display_faces(self):
-        self.update_location()
-        self.face_editor.hide()
-        self.keys = sorted(self.face_groups, key=lambda g: (-len(self.face_groups[g][1]), g))
-        self.albums = [self.face_groups[g][1] for g in self.keys]
-        self.categories.images.replace([(f"{self.face_title(g)}  ({len(paths):,})", paths[0])
-                                        for g, paths in zip(self.keys, self.albums)])
-        self.categories.itemDelegate().albums = self.albums
+    def face_caption(self, group):
+        title = self.face_strip.fontMetrics().elidedText(self.face_title(group), Qt.ElideRight, 78)
+        return f"{title}\n{len(self.face_groups[group][1]):,}"
 
-    def rename_face(self):
-        if not self.faces.isChecked() or not self.face_save.isEnabled() or self.face_editor.isHidden():
+    def display_faces(self):
+        self.replacing = True
+        self.face_keys = sorted(self.face_groups, key=lambda g: (-len(self.face_groups[g][1]), g))
+        covers = getattr(self.face_groups, "covers", {})
+        previews = [covers.get(g, self.face_groups[g][1]) for g in self.face_keys]
+        self.face_strip.images.names = [self.face_groups[g][0] for g in self.face_keys]
+        self.face_strip.images.replace([(self.face_caption(g), previews[i][0])
+                                        for i, g in enumerate(self.face_keys)])
+        self.face_strip.itemDelegate().albums = previews
+        self.face_count.setValue(-1)
+        self.replacing = False
+        self.toggle_faces()
+        self.update_filters()
+
+    def face_labels(self, path):
+        if not self.faces.isChecked():
+            return []
+        rows = getattr(self.face_groups, "faces", {}).get(path, ())
+        return [(f.box, f"{self.face_title(f.group)}  #{f.id}") for f in rows]
+
+    def chosen_faces(self):
+        return [self.face_keys[i.row()] for i in self.face_strip.selectedIndexes()]
+
+    def filter_faces(self, *_):
+        if self.replacing:
             return
-        group = self.edit_group
-        name = self.face_name.text().strip()
+        self.apply_filters()
+
+    def update_filters(self):
+        self.filters.clear()
+        self.conditions = []
+        for group in self.chosen_faces():
+            self.conditions.append(("face", group))
+            self.filters.addItem(self.face_title(group) + "  ×")
+        if self.face_count.value() >= 0:
+            self.conditions.append(("count", None))
+            self.filters.addItem(self.face_count.text() + "  ×")
+        for depth, title in enumerate(self.category_filter):
+            self.conditions.append(("category", depth))
+            self.filters.addItem(title + "  ×")
+        self.filter_row.setVisible(bool(self.conditions))
+
+    def remove_filter(self, index):
+        kind, value = self.conditions[index.row()]
+        if kind == "face":
+            selection = self.face_strip.selectionModel()
+            selection.select(self.face_strip.images.index(self.face_keys.index(value)), QItemSelectionModel.Deselect)
+        elif kind == "count":
+            self.face_count.setValue(-1)
+        else:
+            self.category_filter = self.category_filter[:value]
+            self.show_level(self.category_filter[:1])
+            self.apply_filters()
+
+    def clear_filters(self):
+        self.reset_filters()
+        self.show_level(())
+        self.apply_filters()
+
+    def reset_filters(self):
+        self.replacing = True
+        self.category_filter = ()
+        self.face_strip.clearSelection()
+        self.face_count.setValue(-1)
+        self.replacing = False
+        self.update_filters()
+
+    def apply_filters(self):
+        self.update_filters()
+        groups = self.chosen_faces()
+        count = self.face_count.value()
+        photos = getattr(self.face_groups, "faces", {})
+        labels = list(self.category_filter)
+        if labels:
+            top = self.groups[labels[0]]
+            paths = top[labels[1]] if len(labels) == 2 else [p for child in top.values() for p in child]
+        elif groups:
+            paths = self.face_groups[groups[0]][1]
+        elif count >= 0:
+            paths = list(photos)
+        else:
+            self.selected.emit((), [], -1)
+            return
+        for group in groups:
+            included = set(self.face_groups[group][1])
+            paths = [p for p in paths if p in included]
+        if count >= 0:
+            paths = [p for p in paths if p in photos and len(photos[p]) == count]
+            labels.append(self.face_count.text())
+        if groups:
+            labels.append(" AND ".join(self.face_title(g) for g in groups))
+        self.selected.emit(tuple(labels), paths, -1)
+
+    def rename_face(self, number, name):
+        group = self.face_keys[number]
         try:
             face_groups.rename(self.settings, group, name)
         except Exception as error:
             self.face_error(error)
             return
         self.face_groups[group] = name, self.face_groups[group][1]
-        self.display_faces()
-        self.categories.select(self.keys.index(group))
-        self.choose(self.categories.currentIndex())
+        model = self.face_strip.images
+        model.names[number] = name
+        model.items[number] = (self.face_caption(group), model.items[number][1])
+        index = model.index(number)
+        model.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.EditRole])
+        self.faces_changed.emit()
+        if group in self.chosen_faces():
+            self.apply_filters()
 
-    def classify_faces(self):
+    def classify_faces(self, rebuild=False, *, continuing=False):
         settings = self.settings
-        if not Path(settings.db_path()).is_file():
-            self.status.setText(t("faces.first"))
-            return
         self.cancel_event = Event()
 
         def done(success):
             if settings is not self.settings:
                 return
-            if not success:
-                self.status.setText(t("classifier.stopped"))
-                self.progress.setValue(0)
-            elif self.faces.isChecked():
+            self.result_key = "common.done" if success else "classifier.stopped"
+            self.status.setText(t(self.result_key))
+            if success:
                 self.load_faces()
             else:
-                self.status.setText(t("common.done"))
+                self.progress.setValue(0)
 
-        work = partial(run_face_groups, settings, lambda line: self.line.emit(line, 0), self.cancel_event)
-        self.run(work, done, t("faces.run"))
+        work = partial(run_face_groups, settings, lambda line: self.line.emit(line, 0),
+                       self.cancel_event, rebuild=rebuild)
+        self.run(work, done, t("worker.avatar"), continuing=continuing)
 
     def show_level(self, level):
-        if self.faces.isChecked():
-            self.faces.setChecked(False)
-            self.face_run.hide()
-            self.face_editor.hide()
-            self.rebuild_btn.show()
-            self.run_btn.show()
         self.level = level
         self.update_location()
         groups = self.groups[level[0]] if level else self.groups
@@ -595,22 +707,13 @@ class ClassifierPane(WorkerPane):
     def choose(self, index):
         if not index.isValid():
             return
-        if self.faces.isChecked():
-            group = self.edit_group = self.keys[index.row()]
-            self.face_name.setText(self.face_groups[group][0])
-            self.face_editor.show()
-            self.selected.emit((t("faces.tab"), self.face_title(group)), self.albums[index.row()], -1)
-            return
-        folder = (*self.level, self.keys[index.row()])
-        paths = self.albums[index.row()]
+        self.category_filter = (*self.level, self.keys[index.row()])
         if not self.level:
-            self.show_level(folder)
-        self.selected.emit(folder, paths, -1)
+            self.show_level(self.category_filter)
+        self.apply_filters()
 
     def go_up(self):
-        if self.faces.isChecked():
-            self.faces.click()
-        elif self.level:
+        if self.level:
             self.show_level(())
 
     def category_actions(self, path):
@@ -623,6 +726,9 @@ class ClassifierPane(WorkerPane):
         if location is None:
             return
         top, sub, number = location
+        self.reset_filters()
+        self.category_filter = (top, sub)
+        self.update_filters()
         self.show_level((top,))
         self.categories.select(self.keys.index(sub))
         self.selected.emit((top, sub), self.groups[top][sub], number)
@@ -630,6 +736,10 @@ class ClassifierPane(WorkerPane):
     def refresh_categories(self):
         self.generation += 1
         token = self.generation
+        self.reset_filters()
+        self.face_groups = {}
+        self.display_faces()
+        self.load_faces()
         self.groups = {}
         self.locations = {}
         self.categories_changed.emit()
@@ -641,8 +751,7 @@ class ClassifierPane(WorkerPane):
                 return
             self.groups, self.locations = result
             self.categories_changed.emit()
-            if not self.faces.isChecked():
-                self.show_level(())
+            self.show_level(())
 
         def failed(exc):
             if token == self.generation:
@@ -652,9 +761,9 @@ class ClassifierPane(WorkerPane):
         self.tasks.run(partial(load_categories, Path(self.settings.db_path())), loaded, failed)
 
     def refresh_stop(self):
-        self.face_run.setEnabled(self.run_btn.isEnabled())
-        self.face_save.setEnabled(self.run_btn.isEnabled())
-        self.faces.setEnabled(self.run_btn.isEnabled())
+        self.category_check.setEnabled(self.run_btn.isEnabled())
+        self.face_check.setEnabled(self.run_btn.isEnabled())
+        self.face_strip.images.editable = self.run_btn.isEnabled()
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
         super().refresh_stop()
 
@@ -682,6 +791,10 @@ class ClassifierPane(WorkerPane):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
+        include_faces = self.face_check.isChecked() and resume is None
+        if include_faces and not self.category_check.isChecked():
+            self.classify_faces(no_cache)
+            return
         db = settings.db_path()
         self.cancel_event = Event()
         try:
@@ -727,7 +840,9 @@ class ClassifierPane(WorkerPane):
             self.live = None
             self.refresh_categories()
             self.classified.emit()
-            if resume:
+            if include_faces:
+                self.classify_faces(no_cache, continuing=True)
+            elif resume:
                 resume()
 
         self.run(work, done, t("classifier.running_status"))

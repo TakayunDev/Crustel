@@ -1,15 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Crustel contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Incremental grouping of the dominant avatar in each indexed image."""
+"""Stable per-image and per-face IDs, with incremental grouping across images."""
 
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+from typing import NamedTuple
 
 import numpy as np
 
-from crustel.core.library_cache import is_local_file
+from crustel.core.library_cache import local_stat
 
 
 def database(directory):
@@ -24,14 +25,11 @@ def image_keys(files, roots):
                    key=lambda pair: len(pair[1].parts), reverse=True)
     for i, path in enumerate(files):
         path = path.absolute()
-        if not is_local_file(path):
+        stat = local_stat(path)
+        if stat is None:
             continue
         for n, root in roots:
             if path.is_relative_to(root):
-                try:
-                    stat = path.stat()
-                except OSError:
-                    break
                 yield i, (f"@{n}/{path.relative_to(root).as_posix()}", stat.st_size, stat.st_mtime_ns)
                 break
 
@@ -70,39 +68,125 @@ def memberships(db, model):
         "SELECT path,size,stamp,group_id FROM members WHERE model=?", (model,))}
 
 
-def classify(files, directory, model, roots):
-    from crustel.analysis.avatar_features import load_avatars
+class Face(NamedTuple):
+    id: int
+    image_id: int
+    box: tuple[int, int, int, int]
+    score: float
+    group: int
 
-    vectors, mask = load_avatars(files, directory, model)
-    keys = {i: key for i, key in image_keys(files, roots) if mask[i]}
+
+class Albums(dict):
+    def __init__(self):
+        super().__init__()
+        self.faces = {}
+        self.covers = {}
+
+
+def schema(db):
+    db.execute("CREATE TABLE IF NOT EXISTS members (model TEXT, path TEXT, size INTEGER, "
+               "stamp INTEGER, group_id INTEGER, PRIMARY KEY(model,path))")
+    db.execute("CREATE TABLE IF NOT EXISTS names (group_id INTEGER PRIMARY KEY, name TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS images (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+               "model TEXT, path TEXT, size INTEGER, stamp INTEGER, face_count INTEGER, UNIQUE(model,path))")
+    db.execute("CREATE TABLE IF NOT EXISTS faces (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+               "image_id INTEGER REFERENCES images(id) ON DELETE CASCADE, ordinal INTEGER, "
+               "x0 INTEGER,y0 INTEGER,x1 INTEGER,y1 INTEGER,score REAL,group_id INTEGER, UNIQUE(image_id,ordinal))")
+
+
+def records(db, model):
+    return {(path, size, stamp): image_id for image_id, path, size, stamp in db.execute(
+        "SELECT id,path,size,stamp FROM images WHERE model=?", (model,))}
+
+
+def classify(files, directory, model, roots, *, rebuild=False):
+    from crustel.analysis.avatar_features import load_detections
+
+    indexed = dict(image_keys(files, roots))
     with closing(sqlite3.connect(database(directory))) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        schema(db)
+        old = records(db, model)
+        if not rebuild and all(key in old for key in indexed.values()):
+            return
+
+        # A missing row means decode failed. An empty row is a completed zero-face scan.
+        rows = load_detections(files, directory, model, rebuild=rebuild)
         db.execute("BEGIN IMMEDIATE")
-        db.execute("CREATE TABLE IF NOT EXISTS members (model TEXT, path TEXT, size INTEGER, "
-                   "stamp INTEGER, group_id INTEGER, PRIMARY KEY(model,path))")
-        db.execute("CREATE TABLE IF NOT EXISTS names (group_id INTEGER PRIMARY KEY, name TEXT)")
-        old = memberships(db, model)
+        old = records(db, model)
+        legacy = memberships(db, model)
+        prior = {(image, (x,y,r,b)): group for image, x,y,r,b, group in db.execute(
+            "SELECT image_id,x0,y0,x1,y1,group_id FROM faces JOIN images ON images.id=image_id WHERE model=?",
+            (model,))}
         start = db.execute("SELECT coalesce(max(group_id),0)+1 FROM "
-                           "(SELECT group_id FROM members UNION ALL SELECT group_id FROM names)").fetchone()[0]
-        groups = assign(vectors[list(keys)], [old.get(k) for k in keys.values()], start)
-        db.executemany("INSERT OR REPLACE INTO members VALUES (?,?,?,?,?)",
-                       ((model, *key, group) for key, group in zip(keys.values(), groups)))
+                           "(SELECT group_id FROM members UNION ALL SELECT group_id FROM names "
+                           "UNION ALL SELECT group_id FROM faces)").fetchone()[0]
+        entries = [(i, n, face) for i in indexed for n, face in enumerate(rows.get(i, ()))]
+        previous = []
+        for i, n, face in entries:
+            key = indexed[i]
+            # The previous single-head detector chose the top-ranked window.
+            previous.append(prior.get((old[key], face.box)) if key in old else legacy.get(key) if n == 0 else None)
+        groups = {}
+        if entries:
+            vectors = np.stack([face.vector for _, _, face in entries]).astype(np.float32)
+            groups = {(i, n): group for (i, n, _), group in zip(entries, assign(vectors, previous, start))}
+        for i, key in indexed.items():
+            if i not in rows or (key in old and not rebuild):
+                continue
+            if key in old:
+                image_id = old[key]
+                db.execute("UPDATE images SET face_count=? WHERE id=?", (len(rows[i]), image_id))
+                db.execute("DELETE FROM faces WHERE image_id=? AND ordinal>=?", (image_id, len(rows[i])))
+            else:
+                db.execute("DELETE FROM images WHERE model=? AND path=?", (model, key[0]))
+                image_id = db.execute("INSERT INTO images(model,path,size,stamp,face_count) VALUES (?,?,?,?,?)",
+                                      (model, *key, len(rows[i]))).lastrowid
+            db.executemany("INSERT INTO faces(image_id,ordinal,x0,y0,x1,y1,score,group_id) VALUES (?,?,?,?,?,?,?,?) "
+                           "ON CONFLICT(image_id,ordinal) DO UPDATE SET x0=excluded.x0,y0=excluded.y0,"
+                           "x1=excluded.x1,y1=excluded.y1,score=excluded.score,group_id=excluded.group_id",
+                           ((image_id, n, *face.box, face.score, groups[i, n]) for n, face in enumerate(rows[i])))
 
 
 def albums(settings):
     archive = Path(settings.db_path())
     path = database(archive.parent)
-    if not path.is_file() or not archive.is_file():
-        return {}
-    with np.load(archive, allow_pickle=False) as data:
-        files = list(map(Path, data["files"].tolist()))
+    result = Albums()
+    if not path.is_file():
+        return result
     with closing(sqlite3.connect(path)) as db:
         old = memberships(db, settings.tag_model)
         names = dict(db.execute("SELECT group_id,name FROM names"))
-    result = {}
-    for i, key in image_keys(files, settings.image_roots):
-        group = old.get(key)
-        if group is not None:
-            result.setdefault(group, (names.get(group, ""), []))[1].append(files[i])
+        images = {}
+        detections = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'").fetchone():
+            images = records(db, settings.tag_model)
+            for fid, iid, x, y, r, b, score, group in db.execute(
+                    "SELECT faces.id,image_id,x0,y0,x1,y1,score,group_id FROM faces "
+                    "JOIN images ON images.id=image_id WHERE model=? ORDER BY image_id,ordinal",
+                    (settings.tag_model,)):
+                detections.setdefault(iid, []).append(Face(fid, iid, (x, y, r, b), score, group))
+    # Face-only analysis can include photos that have no category archive yet.
+    roots = settings.image_roots
+    files = []
+    for name in sorted({key[0] for key in images} | {key[0] for key in old}):
+        prefix, _, relative = name.partition("/")
+        if not prefix.startswith("@") or not prefix[1:].isdigit() or int(prefix[1:]) >= len(roots):
+            continue
+        if not relative or ":" in relative or "\\" in relative or ".." in relative.split("/") or relative.startswith("/"):
+            continue
+        files.append(roots[int(prefix[1:])] / relative)
+    for i, key in image_keys(files, roots):
+        photo = files[i]
+        if key in images:
+            faces = result.faces[photo] = detections.get(images[key], [])
+            for face in faces:
+                result.covers.setdefault(face.group, []).append((photo, face.box))
+            groups = dict.fromkeys(face.group for face in faces)
+        else:
+            groups = [old[key]] if old.get(key) is not None else []
+        for group in groups:
+            result.setdefault(group, (names.get(group, ""), []))[1].append(photo)
     return result
 
 

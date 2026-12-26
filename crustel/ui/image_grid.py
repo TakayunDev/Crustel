@@ -11,7 +11,7 @@ from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
+    QApplication, QLineEdit, QMenu, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
 
 from crustel.core.i18n_manager import t
@@ -37,6 +37,13 @@ def draw_status(painter, rect, palette, failed, selected=False):
 
 
 def decode(path, size=None):
+    if isinstance(path, tuple):
+        photo, box = path
+        with Image.open(photo) as source:
+            crop = ImageOps.exif_transpose(source).crop(box)
+            if size:
+                crop.thumbnail((size, size))
+            return ImageQt(crop.convert("RGBA")).copy()
     with Image.open(path) as source:
         if size:
             source.draft("RGB", (size, size))
@@ -163,6 +170,10 @@ class ThumbnailDelegate(QStyledItemDelegate):
 
 
 class PreviewDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        # Portrait, landscape and placeholder icons must share one scroll geometry.
+        return QSize(1, max(self.view.iconSize().height(), option.fontMetrics.height()) + 8)
+
     @property
     def preview_enabled(self):
         return bool(self.albums)
@@ -306,6 +317,7 @@ class _ImageKeys:
 
 
 class ImageGrid(_ImageKeys, QListView):
+    model_class = ImageList
     searchRequested = Signal(object)
     zoomStarted = Signal()
     deleteRequested = Signal()
@@ -336,7 +348,7 @@ class ImageGrid(_ImageKeys, QListView):
         self.animation.setInterval(30)
         self.animation.timeout.connect(self.float_reward)
         icon_height = icon_height or size
-        self.images = ImageList(self, tasks, size, icon_height)
+        self.images = self.model_class(self, tasks, size, icon_height)
         self.images.modelAboutToBeReset.connect(self.reward.hide)
         self.setModel(self.images)
         self.images.modelAboutToBeReset.connect(self.space_timer.stop)
@@ -563,6 +575,10 @@ class ImageGrid(_ImageKeys, QListView):
 
     def use_preview_list(self):
         self.setViewMode(QListView.ListMode)
+        # Uniform rows have a cheap layout. Publish the full scroll range at once.
+        self.setLayoutMode(QListView.SinglePass)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setFlow(QListView.TopToBottom)
         self.setWrapping(False)
         self.setWordWrap(False)
@@ -628,6 +644,131 @@ class ImageGrid(_ImageKeys, QListView):
             self.scrollTo(index)
 
 
+class FaceList(ImageList):
+    renameRequested = Signal(int, str)
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.names = []
+        self.editable = True
+
+    def flags(self, index):
+        flags = super().flags(index)
+        if index.isValid() and self.editable:
+            flags |= Qt.ItemIsEditable
+        return flags
+
+    def data(self, index, role=Qt.DisplayRole):
+        if role == Qt.EditRole and index.isValid() and index.row() < len(self.names):
+            return self.names[index.row()]
+        return super().data(index, role)
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if role != Qt.EditRole or not self.editable or not index.isValid():
+            return False
+        if value.strip() != self.names[index.row()]:
+            self.renameRequested.emit(index.row(), value.strip())
+        return True
+
+
+class FaceDelegate(PreviewDelegate):
+    def createEditor(self, parent, option, index):
+        self.dismiss()
+        editor = QLineEdit(parent)
+        editor.setMaxLength(80)
+        editor.setAlignment(Qt.AlignCenter)
+        editor.setPlaceholderText(t("faces.name"))
+        editor.setStyleSheet("QLineEdit { padding: 0; margin: 0; min-height: 0; }")
+        return editor
+
+    def sizeHint(self, option, index):
+        return QSize(86, 58 + 2 * option.fontMetrics.height())
+
+    def icon_rect(self, index):
+        rect = self.view.visualRect(index)
+        return QRect(rect.center().x() - 25, rect.top() + 1, 52, 52)
+
+    def caption_rect(self, rect, metrics):
+        return QRect(rect.left() + 1, rect.top() + 53, rect.width() - 2, metrics.height() + 4)
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(self.caption_rect(option.rect, option.fontMetrics))
+
+    def paint(self, painter, option, index):
+        index.model().request(index)
+        painter.save()
+        painter.setClipRect(option.rect)
+        selected = bool(option.state & QStyle.State_Selected)
+        if selected or option.state & QStyle.State_MouseOver:
+            color = option.palette.highlight().color()
+            if not selected:
+                color.setAlpha(32)
+            painter.setBrush(color)
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(option.rect, 5, 5)
+        icon = index.data(Qt.DecorationRole)
+        icon.paint(painter, self.icon_rect(index), Qt.AlignCenter)
+        name, _, count = index.data().rpartition("\n")
+        rect = self.caption_rect(option.rect, option.fontMetrics)
+        painter.setPen(option.palette.highlightedText().color() if selected else option.palette.text().color())
+        painter.drawText(rect, Qt.AlignCenter, name)
+        rect.setTop(rect.bottom() + 1)
+        rect.setHeight(option.fontMetrics.height())
+        painter.drawText(rect, Qt.AlignCenter, count)
+        painter.restore()
+
+
+class FaceStrip(ImageGrid):
+    model_class = FaceList
+
+    def __init__(self, tasks):
+        super().__init__(tasks, size=160, multiple=True)
+        self.setViewMode(QListView.ListMode)
+        self.setFlow(QListView.LeftToRight)
+        self.setGridSize(QSize())
+        self.setIconSize(QSize(52, 52))
+        self.setLayoutMode(QListView.SinglePass)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setEditTriggers(QAbstractItemView.EditKeyPressed)
+        self.menuRequested.connect(self.context_menu)
+        self.setItemDelegate(FaceDelegate(self))
+        self.horizontalScrollBar().valueChanged.connect(self.itemDelegate().dismiss)
+        self.expand(False)
+
+    def context_menu(self, number, position):
+        index = self.images.index(number)
+        if not index.isValid() or not self.images.editable:
+            return
+        menu = QMenu(self)
+        rename = menu.addAction(t("faces.rename") + "\tF2")
+        items = self.images.items
+        def begin_edit():
+            if items is self.images.items and self.images.editable:
+                self.setCurrentIndex(index)
+                self.edit(index)
+
+        rename.triggered.connect(begin_edit)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(position)
+
+    def expand(self, expanded):
+        self.setWrapping(expanded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if expanded else Qt.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if expanded else Qt.ScrollBarAlwaysOff)
+        height = 58 + 2 * self.fontMetrics().height()
+        self.setFixedHeight((2 * height if expanded else height + self.horizontalScrollBar().sizeHint().height())
+                            + 2 * self.frameWidth())
+
+    def wheelEvent(self, event):
+        if not self.isWrapping() and event.angleDelta().y() and self.horizontalScrollBar().maximum():
+            bar = self.horizontalScrollBar()
+            bar.setValue(bar.value() - (event.pixelDelta().y() or round(event.angleDelta().y() * 86 / 120)))
+            event.accept()
+        else:
+            super().wheelEvent(event)
+
+
 class Photo(_ImageKeys, QGraphicsView):
     readyChanged = Signal(bool)
     deleteRequested = Signal()
@@ -655,11 +796,25 @@ class Photo(_ImageKeys, QGraphicsView):
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        if not self.status and getattr(self, "face_labels", ()) and self.scene().items():
+            item = self.scene().items()[0]
+            with QPainter(self.viewport()) as painter:
+                for (x, y, right, bottom), title in self.face_labels:
+                    box = self.mapFromScene(item.mapToScene(QRect(x, y, right-x, bottom-y))).boundingRect()
+                    painter.setPen(QPen(QColor("#53efcf"), 2))
+                    painter.drawRect(box)
+                    text = painter.fontMetrics().elidedText(title, Qt.ElideRight, max(60, box.width()))
+                    area = painter.fontMetrics().boundingRect(text).adjusted(-4, -3, 4, 3)
+                    area.moveTopLeft(box.topLeft())
+                    painter.fillRect(area, QColor(12, 28, 34, 220))
+                    painter.setPen(Qt.white)
+                    painter.drawText(area, Qt.AlignCenter, text)
         if self.status:
             with QPainter(self.viewport()) as painter:
                 draw_status(painter, self.viewport().rect(), self.palette(), self.status == "failed")
 
-    def show_image(self, image):
+    def show_image(self, image, faces=()):
+        self.face_labels = faces
         self.status = None
         self.scene().clear()
         item = self.scene().addPixmap(QPixmap.fromImage(image))

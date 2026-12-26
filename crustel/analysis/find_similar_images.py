@@ -344,7 +344,10 @@ def search_hybrid(
         tag_sims = focused_scores(norm_tag_feats, query_idx, tag_sims, tag_columns)
     if (norm_vis_feats is not None and vis_valid_mask is not None
             and vis_valid_mask[query_idx] and alpha < 1.0):
-        vis_sims = norm_vis_feats @ norm_vis_feats[query_idx]
+        if preset == "avatar":
+            vis_sims = norm_vis_feats.similarities(query_idx)
+        else:
+            vis_sims = norm_vis_feats @ norm_vis_feats[query_idx]
         if preset in ("color", "composition"):
             # The visual archive stores RGB histograms, luminance layout, then edges.
             columns = slice(0, 24) if preset == "color" else slice(24, VISUAL_DIM)
@@ -515,9 +518,13 @@ def serve(db, visual_db):
             from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
 
             model = os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
-            with np.load(db, allow_pickle=False) as data:
-                files = list(map(Path, data["files"].tolist()))
-            classify(files, db.parent, model if model in TAG_MODELS else DEFAULT_TAG_MODEL, args["faces"])
+            from crustel.core.app_logic import scan_images_and_groups
+
+            roots = tuple(map(Path, args["faces"]))
+            files, _, _ = scan_images_and_groups(roots)
+            db.parent.mkdir(parents=True, exist_ok=True)
+            classify(files, db.parent, model if model in TAG_MODELS else DEFAULT_TAG_MODEL, roots,
+                     rebuild=args.get("rebuild", False))
         else:
             index.search(*args)
         print("CRUSTEL_SEARCH_DONE", flush=True)
