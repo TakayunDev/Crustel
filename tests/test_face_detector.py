@@ -1,0 +1,193 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+from concurrent.futures import ThreadPoolExecutor
+import sqlite3
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+from crustel.analysis import avatar_features as av, face_detector as fd, face_groups as fg
+
+
+def varint(value):
+    out = bytearray()
+    while value > 0x7F:
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def field(number, payload):
+    return varint(number << 3 | 2) + varint(len(payload)) + payload
+
+
+def tensor(name, dims, values, packed_floats=False):
+    body = field(1, b"".join(varint(d) for d in dims))
+    body += varint(2 << 3) + varint(1)
+    raw = np.asarray(values, dtype="<f4").tobytes()
+    body += field(4 if packed_floats else 9, raw)
+    body += field(8, name.encode())
+    return body
+
+
+class FaceDetectorTests(TestCase):
+    def test_prepare_letterboxes_without_upscaling(self):
+        pixels, scale = fd.prepare(Image.new("RGB", (3840, 2160)))
+        self.assertEqual(pixels.shape, (3, 576, 1024))
+        self.assertAlmostEqual(scale, 1024 / 3840)
+        pixels, scale = fd.prepare(Image.new("RGB", (2160, 3840)))
+        self.assertEqual(pixels.shape, (3, 1024, 576))
+        pixels, scale = fd.prepare(Image.new("RGB", (800, 600)))
+        self.assertEqual(pixels.shape, (3, 608, 800))
+        self.assertEqual(scale, 1.0)
+
+    def test_decode_threshold_nms_limit_and_clipping(self):
+        # cx, cy, w, h, score in canvas coordinates at scale 0.5.
+        columns = [
+            (100, 100, 40, 40, 0.9),    # kept
+            (102, 101, 40, 40, 0.8),    # duplicate, suppressed
+            (300, 100, 40, 40, 0.2),    # below threshold
+            (470, 100, 40, 40, 0.7),    # kept, clipped at right edge below
+            (900, 100, 40, 40, 0.95),   # center outside the image
+            (200, 300, 4, 40, 0.95),    # exactly 8px wide in image space, kept
+        ]
+        output = np.array(columns, dtype=np.float32).T
+        result = fd.decode(output, 0.5, 960, 800)
+        self.assertEqual([round(score, 2) for _, score in result], [0.95, 0.9, 0.7])
+        self.assertEqual(result[1][0], (160, 160, 240, 240))
+        self.assertEqual(result[2][0], (900, 160, 960, 240))
+        many = np.array([(50 + 60 * i, 50, 20, 20, 0.9) for i in range(12)],
+                        dtype=np.float32).T
+        self.assertEqual(len(fd.decode(many, 1.0, 1000, 200)), fd.MAX_FACES)
+        self.assertEqual(fd.decode(np.empty((5, 0)), 1.0, 100, 100), [])
+
+    def test_expand_is_square_and_clamped(self):
+        self.assertEqual(fd.expand((100, 100, 200, 190), 1000, 800, 2.0), (50, 45, 250, 245))
+        box = fd.expand((0, 0, 50, 50), 120, 90, 2.0, 0.1)
+        self.assertEqual(box, (0, 0, 90, 90))
+        box = fd.expand((370, 200, 390, 220), 400, 300, 1.35, 0.06)
+        self.assertEqual(box[2] - box[0], box[3] - box[1])
+        self.assertLessEqual(box[2], 400)
+
+    def test_initializers_reads_raw_and_packed_floats(self):
+        graph = b"".join([
+            field(5, tensor("model.0.conv.weight", [2, 2], [1, 2, 3, 4])),
+            field(5, tensor("model.0.conv.bias", [2], [5, 6], packed_floats=True)),
+            field(5, tensor("onnx::Split_1", [1], [7])),
+        ])
+        weights = fd.initializers(field(7, graph))
+        self.assertEqual(sorted(weights), ["model.0.conv.bias", "model.0.conv.weight"])
+        np.testing.assert_array_equal(weights["model.0.conv.weight"],
+                                      [[1, 2], [3, 4]])
+        with self.assertRaises(ValueError):
+            fd.initializers(field(7, field(5, tensor("model.x", [3], [1, 2]))))
+        with self.assertRaises(ValueError):
+            fd.initializers(b"")
+
+    @skipUnless(__import__("importlib.util", fromlist=["util"]).find_spec("torch"),
+                "torch is not installed")
+    def test_net_output_shape_and_weight_names(self):
+        import torch
+
+        net = fd._net(16)
+        names = set(net.state_dict())
+        self.assertIn("model.0.conv.weight", names)
+        self.assertIn("model.22.dfl.conv.weight", names)
+        self.assertEqual(len(names), 127)
+        with torch.inference_mode():
+            output = net(torch.zeros(2, 3, 64, 96))
+        # strides 8/16/32 over 64x96 -> 96 + 24 + 6 anchors
+        self.assertEqual(output.shape, (2, 5, 126))
+
+
+class InheritanceTests(TestCase):
+    def test_shifted_detector_box_inherits_old_group(self):
+        # The reported 4K case: old ~900px estimate vs the detected face.
+        prior = [((2323, 0, 3223, 900), 7)]
+        self.assertEqual(fg.match_prior(prior, [(2184, 582, 2470, 868)]), [7])
+
+    def test_matching_is_one_to_one_and_nearest(self):
+        prior = [((0, 0, 100, 100), 1), ((300, 0, 400, 100), 2)]
+        boxes = [(310, 10, 390, 90), (10, 10, 90, 90), (15, 15, 85, 85)]
+        self.assertEqual(fg.match_prior(prior, boxes), [2, 1, None])
+
+    def test_far_face_does_not_inherit(self):
+        prior = [((0, 0, 100, 100), 1)]
+        self.assertEqual(fg.match_prior(prior, [(800, 600, 900, 700)]), [None])
+        self.assertEqual(fg.match_prior([], [(0, 0, 10, 10)]), [None])
+
+
+class ClassifyMigrationTests(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.files = []
+        for name in ("a.png", "b.png"):
+            path = self.root / name
+            Image.new("RGB", (320, 240), (10, 20, 30)).save(path)
+            self.files.append(path)
+        self.settings = SimpleNamespace(
+            tag_model="model", image_roots=(self.root,),
+            cache_path=lambda: self.root,
+            db_path=lambda: str(self.root / "image_features.npz"))
+
+    def classify(self, rows, **kwargs):
+        class Pool(ThreadPoolExecutor):
+            # Executor.map(buffersize=...) needs Python 3.14+; Crustel
+            # targets 3.15, but keep this test runnable on older Pythons.
+            def map(self, fn, *iterables, timeout=None, chunksize=1, buffersize=None):
+                return super().map(fn, *iterables, timeout=timeout, chunksize=chunksize)
+
+        with patch.object(av, "make_encoder",
+                          return_value=(4, lambda images, pool: rows)), \
+                patch.object(av, "ThreadPoolExecutor", Pool):
+            fg.classify(self.files, self.root, "model", (self.root,), **kwargs)
+
+    def test_plain_analysis_migrates_boxes_and_keeps_names(self):
+        old = av.Detection((0, 0, 300, 240), 0.5, np.array([1.0, 0.0]))
+        self.classify([[old], [old]])
+        fg.rename(self.settings, 1, "Mina")
+        # Simulate a database written by the old detector: no version row.
+        with sqlite3.connect(self.root / "face_groups.sqlite3") as db:
+            db.execute("DELETE FROM meta")
+        with sqlite3.connect(self.root / "avatar_features.sqlite3") as db:
+            db.execute("UPDATE avatar_features SET model='v2:model'")
+        new = av.Detection((120, 60, 200, 140), 0.8, np.array([1.0, 0.0]))
+        # No rebuild flag: the stale version alone must trigger the update.
+        self.classify([[new], [new]])
+        albums = fg.albums(self.settings)
+        self.assertEqual(albums, {1: ("Mina", self.files)})
+        self.assertEqual([face.box for face in albums.faces[self.files[0]]],
+                         [(120, 60, 200, 140)])
+        # A second plain run is a no-op and must not re-encode.
+        with patch.object(av, "make_encoder",
+                          side_effect=AssertionError("unexpected inference")):
+            fg.classify(self.files, self.root, "model", (self.root,))
+
+    def test_cache_version_names_the_detector(self):
+        self.assertIn(fd.FILENAME, av.cache_version("model"))
+        self.assertNotEqual(av.cache_version("model"), "v2:model")
+
+    def test_group_vectors_fall_back_to_v2_rows(self):
+        path = self.files[0]
+        stat = path.stat()
+        box = (10, 10, 60, 60)
+        albums = fg.Albums()
+        albums.faces[path] = [fg.Face(1, 1, box, 0.9, 7)]
+        albums.stamps[path] = (stat.st_mtime_ns, stat.st_size)
+        blob = av.pack([av.Detection(box, 0.9, np.array([3.0, 4.0]))])
+        with sqlite3.connect(self.root / "avatar_features.sqlite3") as db:
+            db.execute("CREATE TABLE avatar_features "
+                       "(model TEXT, path TEXT, stamp INTEGER, size INTEGER, vector BLOB)")
+            db.execute("INSERT INTO avatar_features VALUES (?,?,?,?,?)",
+                       ("v2:model", str(path), stat.st_mtime_ns, stat.st_size, blob))
+        vectors = fg.group_vectors(self.settings, albums)
+        np.testing.assert_allclose(vectors[7], [3.0, 4.0], rtol=1e-3)

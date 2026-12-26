@@ -1351,6 +1351,14 @@ class QtGuiTests(TestCase):
         self.assertEqual(len(pane.chosen_faces()), 2)
         self.viewer.open_at(0)
         self.wait_for(lambda: len(getattr(self.viewer.photo, "face_labels", [])) == 2)
+        photo = self.viewer.photo
+        pos = next(photo.face_rects())[0].center()
+        normal = photo.viewport().grab().toImage()
+        self.app.sendEvent(photo.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, photo.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        self.assertNotEqual(normal, photo.viewport().grab().toImage())
+        self.app.sendEvent(photo, QEvent(QEvent.Leave))
+        self.assertEqual(normal, photo.viewport().grab().toImage())
         self.viewer.photo.turn(90)
         self.viewer.photo.grab()
         grid.clearSelection()

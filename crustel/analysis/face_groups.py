@@ -112,6 +112,7 @@ def schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS names (group_id INTEGER PRIMARY KEY, name TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS images (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                "model TEXT, path TEXT, size INTEGER, stamp INTEGER, face_count INTEGER, UNIQUE(model,path))")
+    db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS faces (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                "image_id INTEGER REFERENCES images(id) ON DELETE CASCADE, ordinal INTEGER, "
                "x0 INTEGER,y0 INTEGER,x1 INTEGER,y1 INTEGER,score REAL,group_id INTEGER, UNIQUE(image_id,ordinal))")
@@ -122,15 +123,62 @@ def records(db, model):
         "SELECT id,path,size,stamp FROM images WHERE model=?", (model,))}
 
 
+def match_prior(prior, boxes):
+    """Inherit groups for new boxes from one image's previous faces.
+
+    prior is [(box, group)], boxes are the new detection boxes. Matching is
+    greedy one-to-one by center distance, because a detector change can move
+    a box by hundreds of pixels (the old WD estimate was ~900px wide and
+    off-center), so exact-box or IoU-only matching would lose every name
+    and merge. A pair is accepted when the centers are close relative to
+    the larger box, the new center lies inside the old box, or they overlap.
+    """
+    def center(box):
+        return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+
+    def side(box):
+        return max(box[2] - box[0], box[3] - box[1], 1)
+
+    pairs = []
+    for old_index, (old_box, _) in enumerate(prior):
+        ox, oy = center(old_box)
+        for new_index, box in enumerate(boxes):
+            nx, ny = center(box)
+            distance = ((nx - ox) ** 2 + (ny - oy) ** 2) ** 0.5
+            reach = max(side(old_box), side(box))
+            inside = old_box[0] <= nx < old_box[2] and old_box[1] <= ny < old_box[3]
+            overlap = (max(0, min(box[2], old_box[2]) - max(box[0], old_box[0]))
+                       * max(0, min(box[3], old_box[3]) - max(box[1], old_box[1])))
+            union = ((box[2] - box[0]) * (box[3] - box[1])
+                     + (old_box[2] - old_box[0]) * (old_box[3] - old_box[1]) - overlap)
+            if distance <= 0.75 * reach or inside or overlap >= 0.1 * union:
+                pairs.append((distance / reach, old_index, new_index))
+    result = [None] * len(boxes)
+    used = set()
+    for _, old_index, new_index in sorted(pairs):
+        if old_index in used or result[new_index] is not None:
+            continue
+        used.add(old_index)
+        result[new_index] = prior[old_index][1]
+    return result
+
+
 def classify(files, directory, model, roots, *, rebuild=False):
-    from crustel.analysis.avatar_features import load_detections
+    from crustel.analysis.avatar_features import cache_version, load_detections
 
     indexed = dict(image_keys(files, roots))
     with closing(sqlite3.connect(database(directory))) as db, db:
         db.execute("PRAGMA foreign_keys=ON")
         schema(db)
         old = records(db, model)
-        if not rebuild and all(key in old for key in indexed.values()):
+        # Boxes from an older detector stay until faces are re-run once.
+        # The version check makes a plain analysis do that migration (with
+        # group inheritance below) instead of requiring a full rebuild.
+        version = cache_version(model)
+        row = db.execute("SELECT value FROM meta WHERE key=?",
+                         (f"detector:{model}",)).fetchone()
+        stale = row is None or row[0] != version
+        if not rebuild and not stale and all(key in old for key in indexed.values()):
             return
 
         # A missing row means decode failed. An empty row is a completed zero-face scan.
@@ -138,24 +186,34 @@ def classify(files, directory, model, roots, *, rebuild=False):
         db.execute("BEGIN IMMEDIATE")
         old = records(db, model)
         legacy = memberships(db, model)
-        prior = {(image, (x,y,r,b)): group for image, x,y,r,b, group in db.execute(
-            "SELECT image_id,x0,y0,x1,y1,group_id FROM faces JOIN images ON images.id=image_id WHERE model=?",
-            (model,))}
+        prior = {}
+        for image, x, y, r, b, group in db.execute(
+                "SELECT image_id,x0,y0,x1,y1,group_id FROM faces "
+                "JOIN images ON images.id=image_id WHERE model=? ORDER BY image_id,ordinal",
+                (model,)):
+            prior.setdefault(image, []).append(((x, y, r, b), group))
         start = db.execute("SELECT coalesce(max(group_id),0)+1 FROM "
                            "(SELECT group_id FROM members UNION ALL SELECT group_id FROM names "
                            "UNION ALL SELECT group_id FROM faces)").fetchone()[0]
         entries = [(i, n, face) for i in indexed for n, face in enumerate(rows.get(i, ()))]
-        previous = []
-        for i, n, face in entries:
+        inherited = {}
+        for i in indexed:
             key = indexed[i]
-            # The previous single-head detector chose the top-ranked window.
-            previous.append(prior.get((old[key], face.box)) if key in old else legacy.get(key) if n == 0 else None)
+            boxes = [face.box for face in rows.get(i, ())]
+            if key in old and prior.get(old[key]):
+                inherited[i] = match_prior(prior[old[key]], boxes)
+            elif boxes:
+                # The previous single-head detector chose the top-ranked window.
+                inherited[i] = [legacy.get(key)] + [None] * (len(boxes) - 1)
+            else:
+                inherited[i] = []
+        previous = [inherited[i][n] for i, n, _ in entries]
         groups = {}
         if entries:
             vectors = np.stack([face.vector for _, _, face in entries]).astype(np.float32)
             groups = {(i, n): group for (i, n, _), group in zip(entries, assign(vectors, previous, start))}
         for i, key in indexed.items():
-            if i not in rows or (key in old and not rebuild):
+            if i not in rows or (key in old and not rebuild and not stale):
                 continue
             if key in old:
                 image_id = old[key]
@@ -169,6 +227,7 @@ def classify(files, directory, model, roots, *, rebuild=False):
                            "ON CONFLICT(image_id,ordinal) DO UPDATE SET x0=excluded.x0,y0=excluded.y0,"
                            "x1=excluded.x1,y1=excluded.y1,score=excluded.score,group_id=excluded.group_id",
                            ((image_id, n, *face.box, face.score, groups[i, n]) for n, face in enumerate(rows[i])))
+        db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"detector:{model}", version))
 
 
 def albums(settings):
@@ -228,6 +287,10 @@ def group_vectors(settings, albums):
         for photo, (stamp, size) in albums.stamps.items():
             row = db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
                              (version, str(photo), stamp, size)).fetchone()
+            if not row:
+                # Until faces are re-run, old boxes still match v2 cache rows.
+                row = db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
+                                 ("v2:" + settings.tag_model, str(photo), stamp, size)).fetchone()
             if not row or not row[0]:
                 continue
             groups = {face.box: face.group for face in albums.faces[photo]}

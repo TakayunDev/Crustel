@@ -884,6 +884,8 @@ class Photo(_ImageKeys, QGraphicsView):
         self.status = None
         self.face_labels = ()
         self.face_press = None
+        self.face_pointer = None
+        self.setMouseTracking(True)
 
     def show_status(self, failed=False):
         self.face_labels = ()
@@ -915,6 +917,16 @@ class Photo(_ImageKeys, QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if not self.face_labels:
+            self.face_pointer = None
+        else:
+            pos = event.position().toPoint()
+            if self.face_pointer != pos:
+                old, self.face_pointer = self.face_pointer, pos
+                for box, _, _ in self.face_rects():
+                    if box.contains(pos) != (old is not None and box.contains(old)):
+                        self.viewport().update()
+                        break
         if self.face_press and (event.position().toPoint() - self.face_press[0]).manhattanLength() >= QApplication.startDragDistance():
             self.face_press = None
         super().mouseMoveEvent(event)
@@ -927,19 +939,52 @@ class Photo(_ImageKeys, QGraphicsView):
             if (pos - press[0]).manhattanLength() < QApplication.startDragDistance() and self.face_at(pos) == press[1]:
                 self.faceClicked.emit(press[1])
 
+    def leaveEvent(self, event):
+        if self.face_pointer is not None:
+            self.face_pointer = None
+            self.viewport().update()
+        super().leaveEvent(event)
+
+    def draw_faces(self, painter):
+        painter.setRenderHint(QPainter.Antialiasing)
+        hovered = None
+        for box, title, _ in self.face_rects():
+            if not box.intersects(self.viewport().rect()):
+                continue
+            if self.face_pointer is not None and box.contains(self.face_pointer):
+                hovered = box, title
+            length = min(16, box.width() // 5, box.height() // 5)
+            # A faint backing keeps the corners visible over bright backgrounds.
+            for color, width in ((QColor(0, 0, 0, 48), 2.5), (QColor(255, 255, 255, 140), 1.25)):
+                painter.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                for corner, dx, dy in ((box.topLeft(), 1, 1), (box.topRight(), -1, 1),
+                                       (box.bottomLeft(), 1, -1), (box.bottomRight(), -1, -1)):
+                    painter.drawPolyline([corner + QPoint(dx * length, 0), corner,
+                                          corner + QPoint(0, dy * length)])
+        if hovered is None:
+            return
+        box, title = hovered
+        painter.setPen(QPen(QColor(255, 255, 255, 165), 1))
+        painter.drawRoundedRect(box, 4, 4)
+        visible = box.intersected(self.viewport().rect())
+        metrics = painter.fontMetrics()
+        text = metrics.elidedText(title, Qt.ElideRight, max(1, self.viewport().width() - 24))
+        area = QRect(0, 0, metrics.horizontalAdvance(text) + 14, metrics.height() + 6)
+        area.moveLeft(max(4, min(visible.center().x() - area.width() // 2,
+                                 self.viewport().width() - area.width() - 4)))
+        area.moveTop(max(4, visible.top() - area.height() - 5) if visible.top() > area.height() + 8
+                     else visible.top() + 5)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(20, 23, 28, 175))
+        painter.drawRoundedRect(area, 5, 5)
+        painter.setPen(Qt.white)
+        painter.drawText(area, Qt.AlignCenter, text)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         if not self.status and self.face_labels:
             with QPainter(self.viewport()) as painter:
-                for box, title, _ in self.face_rects():
-                    painter.setPen(QPen(QColor("#53efcf"), 2))
-                    painter.drawRect(box)
-                    text = painter.fontMetrics().elidedText(title, Qt.ElideRight, max(60, box.width()))
-                    area = painter.fontMetrics().boundingRect(text).adjusted(-4, -3, 4, 3)
-                    area.moveTopLeft(box.topLeft())
-                    painter.fillRect(area, QColor(12, 28, 34, 220))
-                    painter.setPen(Qt.white)
-                    painter.drawText(area, Qt.AlignCenter, text)
+                self.draw_faces(painter)
         if self.status:
             with QPainter(self.viewport()) as painter:
                 draw_status(painter, self.viewport().rect(), self.palette(), self.status == "failed")
