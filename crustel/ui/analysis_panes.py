@@ -15,7 +15,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
+    QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
     QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
@@ -421,6 +421,36 @@ class WorkerPane(QGroupBox):
         self.state_changed.emit()
 
 
+class MergeFacesDialog(QDialog):
+    def __init__(self, pane, groups):
+        super().__init__(pane)
+        self.setWindowTitle(t("faces.merge"))
+        self.setMinimumWidth(360)
+        layout = QVBoxLayout(self)
+        count = len({path for group in groups for path in pane.face_groups[group][1]})
+        prompt = label(t("faces.merge_prompt", groups=len(groups), photos=count))
+        prompt.setWordWrap(True)
+        layout.addWidget(prompt)
+        self.targets = QListWidget()
+        self.targets.setIconSize(QSize(44, 44))
+        self.targets.setAccessibleName(prompt.text())
+        layout.addWidget(self.targets)
+        rows = {group: i for i, group in enumerate(pane.face_keys)}
+        for group in groups:
+            name, paths = pane.face_groups[group]
+            title = f"{name}  #{group}" if name else pane.face_title(group)
+            index = pane.face_strip.images.index(rows[group])
+            item = QListWidgetItem(index.data(Qt.DecorationRole), f"{title}  ({len(paths):,})")
+            item.setData(Qt.UserRole, group)
+            self.targets.addItem(item)
+        self.targets.setCurrentRow(next((i for i, g in enumerate(groups) if pane.face_groups[g][0]), 0))
+        warning = label(t("faces.merge_warning"), muted=True)
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        layout.addWidget(row(None, button(t("common.cancel"), self.reject),
+                             button(t("faces.merge"), self.accept, True)))
+
+
 class ClassifierPane(WorkerPane):
     classified = Signal()
     tags_ready = Signal(object, object)
@@ -475,7 +505,10 @@ class ClassifierPane(WorkerPane):
         self.filters.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.filters.clicked.connect(self.remove_filter)
         self.clear_btn = button("", self.clear_filters)
-        self.filter_row = row(self.filters, self.clear_btn)
+        self.merge_btn = button("", self.merge_faces)
+        self.merge_btn.hide()
+        self.face_strip.mergeRequested.connect(self.merge_faces)
+        self.filter_row = row(self.filters, self.merge_btn, self.clear_btn)
         self.filter_row.hide()
         self.replacing = False
         self.face_keys = []
@@ -504,6 +537,7 @@ class ClassifierPane(WorkerPane):
         self.empty_faces.setText(t("faces.empty"))
         self.expand_faces.setText(t("common.all"))
         self.clear_btn.setText(t("analysis.clear"))
+        self.merge_btn.setText(t("faces.merge"))
         self.face_strip.setToolTip(t("faces.filter"))
         self.toggle_faces()
         self.face_count.setSpecialValueText(t("faces.any"))
@@ -591,7 +625,9 @@ class ClassifierPane(WorkerPane):
     def update_filters(self):
         self.filters.clear()
         self.conditions = []
-        for group in self.chosen_faces():
+        selected = self.chosen_faces()
+        self.merge_btn.setVisible(len(selected) > 1)
+        for group in selected:
             self.conditions.append(("face", group))
             self.filters.addItem(self.face_title(group) + "  ×")
         if self.face_count.value() >= 0:
@@ -652,6 +688,33 @@ class ClassifierPane(WorkerPane):
         if groups:
             labels.append(" AND ".join(self.face_title(g) for g in groups))
         self.selected.emit(tuple(labels), paths, -1)
+
+    def merge_faces(self):
+        groups = self.chosen_faces()
+        if len(groups) < 2 or not self.run_btn.isEnabled():
+            return
+        albums = self.face_groups
+        dialog = MergeFacesDialog(self, groups)
+        try:
+            if dialog.exec() != QDialog.Accepted or albums is not self.face_groups or not self.run_btn.isEnabled():
+                return
+            target = dialog.targets.currentItem().data(Qt.UserRole)
+        finally:
+            dialog.deleteLater()
+        try:
+            face_groups.merge(self.settings, groups, target)
+        except Exception as error:
+            self.face_error(error)
+            return
+        albums.combine(groups, target)
+        self.face_generation += 1
+        count = self.face_count.value()
+        self.display_faces()
+        self.replacing = True
+        self.face_count.setValue(count)
+        self.face_strip.select(self.face_keys.index(target))
+        self.replacing = False
+        self.apply_filters()
 
     def rename_face(self, number, name):
         group = self.face_keys[number]
@@ -763,6 +826,7 @@ class ClassifierPane(WorkerPane):
     def refresh_stop(self):
         self.category_check.setEnabled(self.run_btn.isEnabled())
         self.face_check.setEnabled(self.run_btn.isEnabled())
+        self.merge_btn.setEnabled(self.run_btn.isEnabled())
         self.face_strip.images.editable = self.run_btn.isEnabled()
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
         super().refresh_stop()

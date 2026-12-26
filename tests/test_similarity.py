@@ -52,6 +52,30 @@ class SimilarityTests(TestCase):
                 classify()
                 load.assert_not_called()
 
+    def test_face_merge_is_atomic_and_scoped_to_one_model(self):
+        import sqlite3
+        from contextlib import closing
+        from crustel.analysis import face_groups as fg
+        from crustel.core.config_manager import LauncherSettings
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = LauncherSettings(folder, folder, "test.npz")
+            with closing(sqlite3.connect(fg.database(root))) as db:
+                fg.schema(db)
+                with db:
+                    db.executemany("INSERT INTO members VALUES (?,?,?,?,?)",
+                                   [(model, str(i), 1, 2, i) for model in (settings.tag_model, "other")
+                                    for i in (1, 2, 3)])
+                    db.execute("INSERT INTO names VALUES (2, 'other name')")
+                with self.assertRaises(ValueError):
+                    fg.merge(settings, [1, 2, 99], 1)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1, 2, 3})
+                fg.merge(settings, [1, 2, 3], 1)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1})
+                self.assertEqual(set(fg.memberships(db, "other").values()), {1, 2, 3})
+                self.assertEqual(db.execute("SELECT name FROM names WHERE group_id=2").fetchone(), ("other name",))
+
     def test_multiple_faces_preserve_legacy_names_and_individual_ids(self):
         import sqlite3
         from contextlib import closing

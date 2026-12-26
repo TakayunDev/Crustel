@@ -810,6 +810,7 @@ class FaceDelegate(PreviewDelegate):
 
 
 class FaceStrip(ImageGrid):
+    mergeRequested = Signal()
     model_class = FaceList
 
     def __init__(self, tasks):
@@ -840,6 +841,8 @@ class FaceStrip(ImageGrid):
                 self.edit(index)
 
         rename.triggered.connect(begin_edit)
+        if self.selectionModel().isSelected(index) and len(self.selectedIndexes()) > 1:
+            menu.addAction(t("faces.merge")).triggered.connect(lambda: self.mergeRequested.emit())
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(position)
 

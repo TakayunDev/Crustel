@@ -1362,6 +1362,62 @@ class QtGuiTests(TestCase):
         pane.faces.click()
         self.assertFalse(self.viewer.photo.face_labels)
 
+    def test_merge_face_groups_keeps_target_and_individual_faces(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import MergeFacesDialog
+        from PySide6.QtCore import QItemSelectionModel
+        from PySide6.QtWidgets import QMenu
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((5, 5, 80, 80), .92, np.array([1, 0]))
+        b = av.Detection((120, 10, 210, 100), .88, np.array([0, 1]))
+        model = self.settings.tag_model
+        roots = self.settings.image_roots
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a,b], [a], [b]])):
+            fg.classify(self.files, self.root, model, roots)
+        fg.rename(self.settings, 1, "A")
+        fg.rename(self.settings, 2, "B")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 2)
+        before = pane.face_groups.faces
+        original = {p: [f.id for f in faces] for p, faces in before.items()}
+        grid = pane.face_strip
+        grid.select(0)
+        self.assertTrue(pane.merge_btn.isHidden())
+        grid.selectionModel().select(grid.images.index(1), QItemSelectionModel.Select)
+        pane.face_count.setValue(2)
+        self.assertFalse(pane.merge_btn.isHidden())
+        with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Rejected):
+            pane.merge_btn.click()
+        self.assertEqual(len(fg.albums(self.settings)), 2)
+
+        def choose_target(dialog):
+            self.assertEqual(dialog.targets.count(), 2)
+            dialog.targets.setCurrentRow(1)
+            return dialog.DialogCode.Accepted
+
+        with patch.object(MergeFacesDialog, "exec", choose_target):
+            grid.context_menu(1, grid.mapToGlobal(grid.rect().center()))
+            menu = grid.findChild(QMenu)
+            self.assertEqual(menu.actions()[-1].text(), t("faces.merge"))
+            menu.hide()
+            menu.actions()[-1].trigger()
+        self.assertEqual(pane.chosen_faces(), [2])
+        self.assertEqual(self.viewer.image_files, self.files[:1])
+        self.assertEqual(pane.face_count.value(), 2)
+        self.assertFalse(pane.merge_btn.isVisible())
+        pane.face_count.setValue(-1)
+        self.assertCountEqual(self.viewer.image_files, self.files)
+        self.assertEqual(len(self.viewer.image_files), 3)
+        self.assertEqual(len(pane.face_labels(self.files[0])), 2)
+        self.assertEqual(len(pane.face_groups.covers[2]), 4)
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a,b], [a], [b]])):
+            fg.classify(self.files, self.root, model, roots, rebuild=True)
+        albums = fg.albums(self.settings)
+        self.assertEqual(albums, {2: ("B", self.files)})
+        self.assertEqual(original, {p: [f.id for f in faces] for p, faces in albums.faces.items()})
+
     def test_face_and_category_conditions_can_be_removed(self):
         from crustel.analysis.face_groups import Albums
         pane = self.win.classifier

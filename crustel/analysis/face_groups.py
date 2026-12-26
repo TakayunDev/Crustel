@@ -82,6 +82,23 @@ class Albums(dict):
         self.faces = {}
         self.covers = {}
 
+    def combine(self, groups, target):
+        """Mirror a committed merge without rescanning all image files."""
+        ordered = [target, *(group for group in groups if group != target)]
+        paths = list(dict.fromkeys(p for group in ordered for p in self[group][1]))
+        sources = set(groups) - {target}
+        covers = [cover for group in ordered for cover in self.covers.get(group, ())]
+        for path in paths:
+            if path in self.faces:
+                self.faces[path] = [face._replace(group=target) if face.group in sources else face
+                                    for face in self.faces[path]]
+        for group in sources:
+            del self[group]
+            self.covers.pop(group, None)
+        self[target] = self[target][0], paths
+        if covers:
+            self.covers[target] = covers
+
 
 def schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS members (model TEXT, path TEXT, size INTEGER, "
@@ -188,6 +205,30 @@ def albums(settings):
         for group in groups:
             result.setdefault(group, (names.get(group, ""), []))[1].append(photo)
     return result
+
+
+def merge(settings, groups, target):
+    """Move whole groups within one model, including legacy and offline members."""
+    chosen = set(groups)
+    if target not in chosen or len(chosen) < 2:
+        raise ValueError("Select at least two groups including the destination")
+    model = settings.tag_model
+    with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        schema(db)
+        db.execute("CREATE TEMP TABLE chosen (id INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO chosen VALUES (?)", ((g,) for g in chosen))
+        found = db.execute("SELECT group_id FROM members WHERE model=? AND group_id IN chosen "
+                           "UNION SELECT group_id FROM faces JOIN images ON images.id=faces.image_id "
+                           "WHERE images.model=? AND group_id IN chosen", (model, model))
+        if {g for g, in found} != chosen:
+            raise ValueError("Face groups changed. Reload the library and try again.")
+        db.execute("DELETE FROM chosen WHERE id=?", (target,))
+        db.execute("UPDATE members SET group_id=? WHERE model=? AND group_id IN chosen", (target, model))
+        db.execute("UPDATE faces SET group_id=? WHERE group_id IN chosen AND "
+                   "image_id IN (SELECT id FROM images WHERE model=?)", (target, model))
+        db.execute("DELETE FROM names WHERE group_id IN chosen AND group_id NOT IN "
+                   "(SELECT group_id FROM faces UNION SELECT group_id FROM members WHERE group_id IS NOT NULL)")
 
 
 def rename(settings, group, name):
