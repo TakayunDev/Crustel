@@ -312,6 +312,8 @@
   "viewer.to_single_mode": "Vue simple",
   "viewer.to_grid_mode": "Vue en grille",
   "viewer.to_tiles_mode": "Vue en vignettes",
+  "viewer.face_boxes": "Visages",
+  "viewer.face_hint": "Afficher les visages détectés et les noms. Cliquez sur un visage pour voir les photos du groupe.",
   "viewer.rotate_left": "Pivoter de 90° à gauche (Shift+R)",
   "viewer.rotate_right": "Pivoter de 90° à droite (R)",
   "viewer.to_similar": "Rechercher des images similaires",

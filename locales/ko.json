@@ -312,6 +312,8 @@
   "viewer.to_single_mode": "단일 보기",
   "viewer.to_grid_mode": "그리드 보기",
   "viewer.to_tiles_mode": "타일 보기",
+  "viewer.face_boxes": "얼굴 표시",
+  "viewer.face_hint": "감지된 얼굴과 이름을 표시합니다. 얼굴을 클릭하면 같은 그룹의 사진이 표시됩니다.",
   "viewer.rotate_left": "왼쪽으로 90° 회전 (Shift+R)",
   "viewer.rotate_right": "오른쪽으로 90° 회전 (R)",
   "viewer.to_similar": "유사 이미지 찾기",

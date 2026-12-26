@@ -312,6 +312,8 @@
   "viewer.to_single_mode": "Einzelansicht",
   "viewer.to_grid_mode": "Rasteransicht",
   "viewer.to_tiles_mode": "Kachelansicht",
+  "viewer.face_boxes": "Gesichter",
+  "viewer.face_hint": "Erkannte Gesichter und Namen anzeigen. Ein Klick zeigt alle Fotos der Gruppe.",
   "viewer.rotate_left": "90° nach links drehen (Shift+R)",
   "viewer.rotate_right": "90° nach rechts drehen (R)",
   "viewer.to_similar": "Ähnliche Bilder suchen",

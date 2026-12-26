@@ -312,6 +312,8 @@
   "viewer.to_single_mode": "单张视图",
   "viewer.to_grid_mode": "网格视图",
   "viewer.to_tiles_mode": "平铺视图",
+  "viewer.face_boxes": "人脸框",
+  "viewer.face_hint": "显示已检测的人脸框和名称。点击人脸可查看同一分组的所有照片。",
   "viewer.rotate_left": "向左旋转 90° (Shift+R)",
   "viewer.rotate_right": "向右旋转 90° (R)",
   "viewer.to_similar": "查找相似图片",

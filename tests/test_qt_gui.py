@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QPoint, QTimer, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
@@ -1360,7 +1360,28 @@ class QtGuiTests(TestCase):
         self.assertEqual(self.viewer.image_files, self.files[:1])
         self.viewer.open_at(0)
         pane.faces.click()
-        self.assertFalse(self.viewer.photo.face_labels)
+        photo = self.viewer.photo
+        self.wait_for(lambda: len(photo.face_labels) == 2)
+        photo.turn(90)
+        photo.scale(1.25, 1.25)
+        pos = next(photo.face_rects())[0].center()
+        self.viewer.face_toggle.click()
+        self.assertFalse(photo.face_labels)
+        QTest.mouseClick(photo.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(self.viewer.mode, "single")
+        self.viewer.face_toggle.click()
+        QTest.mousePress(photo.viewport(), Qt.LeftButton, pos=pos)
+        QTest.mouseMove(photo.viewport(), pos + QPoint(25, 0))
+        QTest.mouseRelease(photo.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(self.viewer.mode, "single")
+        pos = next(photo.face_rects())[0].center()
+        QTest.mouseClick(photo.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(self.viewer.mode, "grid")
+        self.assertEqual(self.viewer.image_files, self.files[:2])
+        self.assertEqual(pane.chosen_faces(), [1])
+        self.assertEqual(pane.face_count.value(), -1)
+        self.viewer.navigate_back()
+        self.assertEqual(self.viewer.mode, "single")
 
     def test_merge_face_groups_keeps_target_and_individual_faces(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
@@ -1446,7 +1467,9 @@ class QtGuiTests(TestCase):
         pane.category_check.click()
         self.assertTrue(pane.face_check.isChecked())
         pane.faces.click()
+        self.viewer.face_toggle.setChecked(False)
         pane = self.restart_window().classifier
+        self.assertFalse(self.viewer.face_toggle.isChecked())
         self.assertFalse(pane.faces.isChecked())
         self.assertTrue(pane.face_check.isChecked())
         self.assertFalse(pane.category_check.isChecked())

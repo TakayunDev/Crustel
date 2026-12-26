@@ -312,6 +312,8 @@
   "viewer.to_single_mode": "單張檢視",
   "viewer.to_grid_mode": "格狀檢視",
   "viewer.to_tiles_mode": "圖磚檢視",
+  "viewer.face_boxes": "臉孔框",
+  "viewer.face_hint": "顯示偵測到的臉孔框與名稱。點選臉孔可查看同一群組的所有相片。",
   "viewer.rotate_left": "向左旋轉 90° (Shift+R)",
   "viewer.rotate_right": "向右旋轉 90° (R)",
   "viewer.to_similar": "尋找相似圖片",

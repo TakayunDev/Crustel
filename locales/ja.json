@@ -312,6 +312,8 @@
   "viewer.to_single_mode": "単体表示へ",
   "viewer.to_grid_mode": "タイル一覧へ",
   "viewer.to_tiles_mode": "タイル表示へ",
+  "viewer.face_boxes": "顔枠",
+  "viewer.face_hint": "検出済みの顔枠と名前を表示します。顔をクリックすると同じグループの写真を一覧表示します。",
   "viewer.rotate_left": "左に90°回転 (Shift+R)",
   "viewer.rotate_right": "右に90°回転 (R)",
   "viewer.to_similar": "類似検索へ",

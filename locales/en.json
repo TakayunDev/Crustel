@@ -312,6 +312,8 @@
   "viewer.to_single_mode": "Single View",
   "viewer.to_grid_mode": "Grid View",
   "viewer.to_tiles_mode": "Tile View",
+  "viewer.face_boxes": "Faces",
+  "viewer.face_hint": "Show detected faces and names. Click a face to see all photos in its group.",
   "viewer.rotate_left": "Rotate 90° left (Shift+R)",
   "viewer.rotate_right": "Rotate 90° right (R)",
   "viewer.to_similar": "Find Similar",

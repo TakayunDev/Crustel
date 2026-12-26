@@ -609,10 +609,15 @@ class ClassifierPane(WorkerPane):
         self.update_filters()
 
     def face_labels(self, path):
-        if not self.faces.isChecked():
-            return []
         rows = getattr(self.face_groups, "faces", {}).get(path, ())
-        return [(f.box, f"{self.face_title(f.group)}  #{f.id}") for f in rows]
+        return [(f.box, f"{self.face_title(f.group)}  #{f.id}", f.group) for f in rows]
+
+    def open_face(self, group):
+        if group not in self.face_groups:
+            return
+        self.reset_filters()
+        self.show_level(())
+        self.face_strip.select(self.face_keys.index(group))
 
     def chosen_faces(self):
         return [self.face_keys[i.row()] for i in self.face_strip.selectedIndexes()]

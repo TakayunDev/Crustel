@@ -49,7 +49,7 @@ Run **Faces** once to upgrade existing albums. The first detected candidate inhe
 
 If an avatar appears in several groups, Ctrl-click those groups and choose **Merge faces** from the filter bar or context menu. Select the group whose name and ID you want to keep. This permanent change includes filtered-out photos. Photos and individual face IDs stay intact.
 
-Scroll horizontally to browse faces or collapse the strip using its heading. The selected analysis options and collapsed state are saved on exit. Select faces and a category to combine them. Click a filter to remove it or **Clear** to remove all filters. Ctrl-click groups to find photos containing all of them. Use the count field to filter by detected faces, clearing group selection to find zero-face photos. Open a single photo with Faces active to see boxes, names and face IDs. Detection counts can differ from actual headcounts.
+Scroll horizontally to browse faces or collapse the strip using its heading. The selected analysis options and collapsed state are saved on exit. Select faces and a category to combine them. Click a filter to remove it or **Clear** to remove all filters. Ctrl-click groups to find photos containing all of them. Use the count field to filter by detected faces, clearing group selection to find zero-face photos. In single-photo view, toggle **Faces** to show or hide boxes, names and face IDs. This preference persists across restarts. Click inside a face box to clear filters and see all photos in that group. Detection counts can differ from actual headcounts.
 
 Use the stack icon at the right of the history strip to switch between one and two rows. Searching from a result shows the chain length beside the thumbnails.
 

@@ -864,6 +864,7 @@ class FaceStrip(ImageGrid):
 
 
 class Photo(_ImageKeys, QGraphicsView):
+    faceClicked = Signal(int)
     readyChanged = Signal(bool)
     deleteRequested = Signal()
     closeRequested = Signal()
@@ -881,20 +882,56 @@ class Photo(_ImageKeys, QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.zoom = 0
         self.status = None
+        self.face_labels = ()
+        self.face_press = None
 
     def show_status(self, failed=False):
+        self.face_labels = ()
+        self.face_press = None
         self.scene().clear()
         self.readyChanged.emit(False)
         self.status = "failed" if failed else "loading"
         self.viewport().update()
 
+    def face_rects(self):
+        if self.status or not self.face_labels:
+            return
+        item = self.scene().items()[0]
+        for (x, y, right, bottom), title, group in self.face_labels:
+            box = self.mapFromScene(item.mapToScene(QRect(x, y, right-x, bottom-y))).boundingRect()
+            yield box, title, group
+
+    def face_at(self, pos):
+        for box, _, group in reversed(list(self.face_rects())):
+            if box.contains(pos):
+                return group
+        return None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            group = self.face_at(pos)
+            self.face_press = (pos, group) if group is not None else None
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.face_press and (event.position().toPoint() - self.face_press[0]).manhattanLength() >= QApplication.startDragDistance():
+            self.face_press = None
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        press, self.face_press = self.face_press, None
+        super().mouseReleaseEvent(event)
+        if press and event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            if (pos - press[0]).manhattanLength() < QApplication.startDragDistance() and self.face_at(pos) == press[1]:
+                self.faceClicked.emit(press[1])
+
     def paintEvent(self, event):
         super().paintEvent(event)
-        if not self.status and getattr(self, "face_labels", ()) and self.scene().items():
-            item = self.scene().items()[0]
+        if not self.status and self.face_labels:
             with QPainter(self.viewport()) as painter:
-                for (x, y, right, bottom), title in self.face_labels:
-                    box = self.mapFromScene(item.mapToScene(QRect(x, y, right-x, bottom-y))).boundingRect()
+                for box, title, _ in self.face_rects():
                     painter.setPen(QPen(QColor("#53efcf"), 2))
                     painter.drawRect(box)
                     text = painter.fontMetrics().elidedText(title, Qt.ElideRight, max(60, box.width()))
@@ -908,6 +945,7 @@ class Photo(_ImageKeys, QGraphicsView):
                 draw_status(painter, self.viewport().rect(), self.palette(), self.status == "failed")
 
     def show_image(self, image, faces=()):
+        self.face_press = None
         self.face_labels = faces
         self.status = None
         self.scene().clear()

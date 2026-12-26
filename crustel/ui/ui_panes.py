@@ -12,7 +12,7 @@ import re
 from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QApplication, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
+    QApplication, QCheckBox, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
     QLineEdit, QMenu, QMessageBox, QSizePolicy,
     QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
@@ -335,7 +335,12 @@ class ViewerPane(QGroupBox):
         self.classifier.faces_changed.connect(self.refresh_face_labels)
         self.rotate_left = IconButton("rotate_left", lambda: self.photo.turn(-90))
         self.rotate_right = IconButton("rotate_right", lambda: self.photo.turn(90))
-        self.rotation_controls = row(self.rotate_left, self.rotate_right)
+        self.face_toggle = QCheckBox()
+        self.face_toggle.setChecked(True)
+        self.face_toggle.setFocusPolicy(Qt.NoFocus)
+        self.face_toggle.toggled.connect(self.refresh_face_labels)
+        self.photo.faceClicked.connect(self.classifier.open_face)
+        self.rotation_controls = row(self.face_toggle, self.rotate_left, self.rotate_right)
         self.rotation_controls.setEnabled(False)
         self.photo.readyChanged.connect(self.rotation_controls.setEnabled)
         for btn in (self.rotate_left, self.rotate_right):
@@ -423,6 +428,8 @@ class ViewerPane(QGroupBox):
             btn.setAccessibleName(title)
         self.world_btn.setText(t("common.open_world"))
         self.meta_btn.describe("viewer.metadata")
+        self.face_toggle.setText(t("viewer.face_boxes"))
+        self.face_toggle.setToolTip(t("viewer.face_hint"))
         self.rotate_left.describe("viewer.rotate_left")
         self.rotate_right.describe("viewer.rotate_right")
         self.favorite_btn.setToolTip(t("memory.favorites"))
@@ -588,10 +595,13 @@ class ViewerPane(QGroupBox):
             self.history.append(self.snapshot())
             self.apply(self.forward.pop())
 
+    def visible_faces(self, path):
+        return self.classifier.face_labels(path) if self.face_toggle.isChecked() else []
+
     def refresh_face_labels(self):
-        if self.mode == "single" and 0 <= self.current_idx < len(self.image_files):
+        if self.mode == "single" and not self.photo.status and 0 <= self.current_idx < len(self.image_files):
             path = self.image_files[self.current_idx]
-            self.photo.face_labels = self.classifier.face_labels(path)
+            self.photo.face_labels = self.visible_faces(path)
             self.photo.viewport().update()
 
     def show_category(self, level, paths, number):
@@ -1307,7 +1317,7 @@ class ViewerPane(QGroupBox):
                 self.photo_job = job
 
     def show_decoded(self, path, image):
-        self.photo.show_image(image, self.classifier.face_labels(path))
+        self.photo.show_image(image, self.visible_faces(path))
         # Avoid starting speculative reads while the user holds an arrow key.
         self.prefetch_timer.start(70)
 
