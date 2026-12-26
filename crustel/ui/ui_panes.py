@@ -31,7 +31,7 @@ from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
 from crustel.core.tag_aliases import japanese_terms
-from crustel.ui.qt_support import AnalysisLog, LogButton, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
+from crustel.ui.qt_support import AnalysisLog, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -202,10 +202,8 @@ class ViewerPane(QGroupBox):
         self.semantic_progress.connect(self.update_semantic_progress)
         self.semantic_status = button("", self.cancel_semantic)
         self.semantic_status.hide()
-        self.semantic_log = AnalysisLog()
-        self.semantic_log_btn = LogButton()
-        self.semantic_log_btn.hide()
-        self.semantic_log_btn.toggled.connect(self.semantic_log.setVisible)
+        self.log = AnalysisLog()
+        self.log_btn = self.log.toggle
         self.semantic_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.tag_input = QLineEdit()
         self.tag_input.setMinimumWidth(84)
@@ -388,10 +386,6 @@ class ViewerPane(QGroupBox):
         toolbar.layout().setStretchFactor(self.combo, 2)
         toolbar.layout().setStretchFactor(self.tag_input, 3)
         layout.addWidget(toolbar)
-        self.semantic_row = row(self.semantic_status, self.semantic_log_btn)
-        self.semantic_row.hide()
-        layout.addWidget(self.semantic_row)
-        layout.addWidget(self.semantic_log)
         layout.addWidget(self.tag_feedback)
         body = QHBoxLayout()
         sidebar = QVBoxLayout()
@@ -409,8 +403,10 @@ class ViewerPane(QGroupBox):
         body.addLayout(content, 1)
         layout.addLayout(body, 1)
         self.zoom_controls = ThumbnailZoom(self.grid)
+        layout.addWidget(self.semantic_status)
         layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image,
                              self.find_btn, self.zoom_controls, self.rotation_controls))
+        self.log.add_to(layout)
         for key, callback in [("Alt+Left", self.navigate_back), ("Alt+Right", self.navigate_forward),
                               ("Left", lambda: self.move_image(-1)), ("Right", lambda: self.move_image(1)),
                               ("Esc", self.switch_mode)]:
@@ -454,7 +450,7 @@ class ViewerPane(QGroupBox):
         self.rotate_right.describe("viewer.rotate_right")
         self.favorite_btn.setToolTip(t("memory.favorites"))
         self.favorite_btn.setAccessibleName(t("memory.favorites"))
-        self.semantic_log_btn.refresh_language()
+        self.log_btn.refresh_language()
         self.semantic_mode.setText(t("viewer.semantic"))
         self.world_input.setPlaceholderText(t("viewer.world_search"))
         self.world_input.setAccessibleName(t("viewer.world_search"))
@@ -503,11 +499,14 @@ class ViewerPane(QGroupBox):
         self.world_input.clear()
         self.combo.clear()
         self.status.setText(t("viewer.collecting"))
+        self.log.clear()
+        self.log.appendPlainText(t("viewer.collecting"), "scan")
 
         def loaded(result):
             if scan_id != self.scan_id:
                 return
             files, _, groups = result
+            self.log.appendPlainText(t("viewer.count_suffix", count=len(files)), "scan")
             self.groups = dict(groups)
             self.all_image_files = files
             folders = len(groups) > 1 or (groups and files[0].parent != self.root)
@@ -521,13 +520,16 @@ class ViewerPane(QGroupBox):
                     return
                 if files is not self.all_image_files:
                     info = {p: info[p] for p in self.all_image_files if p in info}
+                self.log.appendPlainText(f"{t('common.done')}  ·  {t('viewer.count_suffix', count=len(info))}", "index")
                 if not self.collection.populate(info, self.groups):
+                    self.log.appendPlainText(t("memory.failed"))
                     self.notice.announce(t("memory.failed"))
                 self.date_btn.setEnabled(bool(info))
                 self.refresh_collection()
 
             def failed(error):
                 if scan_id == self.scan_id:
+                    self.log.appendPlainText(str(error))
                     self.collection.ready = True
                     self.refresh_collection()
                     self.notice.announce(t("memory.failed"))
@@ -541,6 +543,7 @@ class ViewerPane(QGroupBox):
             missing = [str(path) for path in roots if not path.is_dir()]
             if missing:
                 self.status.setText(t("common.folder_not_found", path=", ".join(missing)))
+                self.log.appendPlainText(self.status.text())
             self.images_loaded.emit()
 
         self.tasks.run(partial(scan_images_and_groups, roots), loaded)
@@ -549,8 +552,10 @@ class ViewerPane(QGroupBox):
         if scan_id != self.scan_id or self.collection.ready:
             return
         self.scan_count = count
+        message = f"{t('viewer.collecting')}   {count:,} / {len(self.all_image_files):,}"
+        self.log.appendPlainText(message, "index")
         if self.mode == "worlds":
-            self.status.setText(f"{t('viewer.collecting')}   {count:,} / {len(self.all_image_files):,}")
+            self.status.setText(message)
 
     def snapshot(self):
         return (self.mode, self.folder, self.image_files, self.current_idx,
@@ -1144,11 +1149,6 @@ class ViewerPane(QGroupBox):
 
     def search_mode_changed(self):
         semantic = self.semantic_mode.isChecked()
-        if not semantic:
-            self.semantic_log_btn.setChecked(False)
-            self.semantic_row.hide()
-        elif not self.semantic_log.document().isEmpty():
-            self.semantic_row.show()
         self.tag_input.setCompleter(None if semantic else self.tag_candidates)
         self.tag_input.setPlaceholderText(t("viewer.sentence" if semantic else "viewer.tag_keyword"))
         key = "viewer.semantic" if semantic else "viewer.tag_search"
@@ -1174,7 +1174,7 @@ class ViewerPane(QGroupBox):
         details = f"{info.device}  ·  {summary}"
         if info.skipped:
             details += f"  ·  {t('worker.skip')} {info.skipped:,}"
-        self.semantic_log.appendPlainText(details, info.stage)
+        self.log.appendPlainText(details, info.stage)
         self.semantic_status.setToolTip(details)
         self.semantic_status.setText(f"{summary}  ·  {t('classifier.stop')}")
 
@@ -1193,11 +1193,8 @@ class ViewerPane(QGroupBox):
         self.tag_feedback.hide()
         self.semantic_status.setText(f"SigLIP 2  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
         started = monotonic()
-        self.semantic_log.clear()
-        self.semantic_log.appendPlainText(f"SigLIP 2  ·  {t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
+        self.log.appendPlainText(f"SigLIP 2  ·  {t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
         self.semantic_status.setToolTip(self.semantic_status.text())
-        self.semantic_row.show()
-        self.semantic_log_btn.show()
         self.semantic_status.show()
         for control in (self.tag_button, self.tag_input, self.semantic_mode):
             control.setEnabled(False)
@@ -1208,10 +1205,10 @@ class ViewerPane(QGroupBox):
 
         def finish(items, error=None):
             result = "common.cancel" if stop.is_set() else "common.error" if error else "common.done"
-            self.semantic_log.appendPlainText(f"{t(result)}  ·  {t('worker.elapsed')} {monotonic() - started:.1f} s")
+            self.log.appendPlainText(f"{t(result)}  ·  {t('worker.elapsed')} {monotonic() - started:.1f} s")
             if error and not stop.is_set():
-                self.semantic_log.appendPlainText(str(error))
-                self.semantic_log_btn.setChecked(True)
+                self.log.appendPlainText(str(error))
+                self.log_btn.setChecked(True)
             self.semantic_stop = None
             self.semantic_status.hide()
             for control in (self.tag_button, self.tag_input, self.semantic_mode):

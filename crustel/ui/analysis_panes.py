@@ -31,7 +31,7 @@ from crustel.ui.image_grid import FaceStrip, ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import AnalysisLog, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import AnalysisLog, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -184,9 +184,7 @@ class WorkerPane(QGroupBox):
         self.log = AnalysisLog()
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.log_btn = IconButton("log") if icon_controls else LogButton(compact=True)
-        self.log_btn.setCheckable(True)
-        self.log_btn.toggled.connect(self.log.setVisible)
+        self.log_btn = self.log.toggle
         self.progress = TaskProgressBar()
         self.remaining = label(muted=True)
         self.remaining.hide()
@@ -351,8 +349,7 @@ class WorkerPane(QGroupBox):
     def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(row(self.status, self.remaining, *actions))
-        self.layout_box.addWidget(self.log_btn)
-        self.layout_box.addWidget(self.log)
+        self.log.add_to(self.layout_box)
 
     def refresh_remaining(self):
         seconds = ceil(self.eta_deadline - monotonic())
@@ -1154,15 +1151,8 @@ class PickerPane(WorkerPane):
         self.layout_box.addWidget(self.history_row)
         self.layout_box.addWidget(self.grid, 1)
         self.zoom_controls = ThumbnailZoom(self.grid)
-        self.layout_box.addWidget(self.progress)
-        self.layout_box.addWidget(row(self.status, self.remaining, self.stop_btn, self.view_btn,
-                                      self.copy_btn, self.log_btn, self.zoom_controls))
-        self.layout_box.addWidget(self.log)
-        self.log_btn.toggled.connect(self.describe_log)
+        self.add_progress(self.stop_btn, self.view_btn, self.copy_btn, self.zoom_controls)
         self.refresh_language()
-
-    def describe_log(self):
-        self.log_btn.describe("tutorial.analysis.hide_log" if self.log_btn.isChecked() else "tutorial.analysis.show_log")
 
     def show_search_settings(self):
         show_popup(self.settings_popup, self.settings_btn)
@@ -1188,7 +1178,7 @@ class PickerPane(WorkerPane):
             self.mode_box.setItemText(i, t("match."+key))
         self.refresh_mode_flows()
         self.refresh_actions()
-        self.describe_log()
+        self.log_btn.refresh_language()
         self.query.setPlaceholderText(t("picker.query_label"))
         self.browse.describe("common.browse")
         self.run_btn.describe("picker.run")

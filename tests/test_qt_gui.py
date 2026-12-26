@@ -1712,8 +1712,9 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.image_files, self.files[2:])
         view.semantic_mode.click()
         self.assertIs(view.tag_input.completer(), view.tag_candidates)
-        self.assertIn(t("worker.elapsed"), view.semantic_log.toPlainText())
-        self.assertTrue(view.semantic_row.isHidden())
+        self.assertIn(t("worker.elapsed"), view.log.toPlainText())
+        self.assertTrue(view.log_btn.isVisible())
+        self.assertTrue(view.semantic_status.isHidden())
 
     def test_japanese_tag_search_and_live_completion(self):
         view = self.viewer
@@ -1854,17 +1855,19 @@ class QtGuiTests(TestCase):
         guide.close()
 
     def test_log_controls_toggle_at_both_edges(self):
-        for pane in (self.win.classifier, self.win.picker):
+        for pane in (self.viewer, self.win.classifier, self.win.picker):
             toggle = pane.log_btn
-            if pane is self.win.classifier:
-                self.assertEqual(toggle.width(), pane.progress.width())
-            else:
-                self.assertEqual(toggle.width(), 30)
-                self.assertTrue(toggle.accessibleName())
+            self.assertEqual(toggle.objectName(), "logDisclosure")
+            self.assertEqual(toggle.text(), "▶ " + t("common.log"))
+            self.assertEqual(toggle.accessibleName(), t("tutorial.analysis.show_log"))
             point = toggle.rect().center()
             point.setX(4)
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
             self.assertTrue(pane.log.isVisible())
+            self.assertEqual(toggle.width(), pane.log.width())
+            self.assertLess(toggle.geometry().bottom(), pane.log.geometry().top())
+            self.assertEqual(toggle.text(), "▼ " + t("common.log"))
+            self.assertEqual(toggle.accessibleName(), t("tutorial.analysis.hide_log"))
             point.setX(toggle.width() - 5)
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
             self.assertFalse(pane.log.isVisible())

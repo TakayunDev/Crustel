@@ -130,10 +130,6 @@ class IconButton(QPushButton):
                 p.drawPolygon([QPoint(0, -8), QPoint(9, -4), QPoint(0, 0), QPoint(-9, -4)])
                 for y in (0, 4):
                     p.drawPolyline([QPoint(-9, y), QPoint(0, y+4), QPoint(9, y)])
-            elif self.symbol == "log":
-                for y in (-5, 0, 5):
-                    p.drawPoint(-7, y)
-                    p.drawLine(-3, y, 7, y)
             elif self.symbol in ("back", "forward"):
                 if self.symbol == "forward":
                     p.rotate(180)
@@ -273,6 +269,12 @@ class AnalysisLog(QPlainTextEdit):
         self.setMinimumHeight(55)
         self.hide()
         self.stage = None
+        self.toggle = LogButton(compact=True)
+        self.toggle.toggled.connect(self.setVisible)
+
+    def add_to(self, layout):
+        layout.addWidget(self.toggle)
+        layout.addWidget(self)
 
     def appendPlainText(self, text, stage=None):
         text = text.strip()
