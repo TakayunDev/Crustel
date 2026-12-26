@@ -235,7 +235,8 @@ def _wait_for_worker(proc: subprocess.Popen, cancel_event: threading.Event | Non
 class SimilaritySession:
     """One serialized stream of searches for a picker, with an idle worker between requests."""
 
-    def __init__(self):
+    def __init__(self, *, worker_module="find_similar_images"):
+        self.worker_module = worker_module
         self.proc = None
         self.key = None
         self.lock = threading.Lock()
@@ -270,8 +271,9 @@ class SimilaritySession:
             lines.put(None)
 
     def _start(self, db, env):
-        cmd = _get_worker_command("find_similar_images", "--serve", "--db", str(db),
-                                  "--vis-db", str(db.with_name("visual_features.npz")))
+        cmd = _get_worker_command(self.worker_module, "--serve", "--db", str(db))
+        if self.worker_module == "find_similar_images":
+            cmd.extend(["--vis-db", str(db.with_name("visual_features.npz"))])
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", bufsize=1, env=env,
@@ -316,7 +318,7 @@ class SimilaritySession:
 
 
 def run_face_groups(settings, report, cancel, *, rebuild=False):
-    worker = SimilaritySession()
+    worker = SimilaritySession(worker_module="face_groups")
     try:
         return worker.request(Path(settings.db_path()), _build_child_env(settings),
                               {"faces": list(map(str, settings.image_roots)), "rebuild": rebuild}, report, cancel)

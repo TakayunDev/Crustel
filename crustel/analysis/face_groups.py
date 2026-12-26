@@ -180,6 +180,34 @@ def match_prior(prior, boxes):
     return result
 
 
+def serve():
+    """Process face analysis independently of the picker's persistent search index."""
+    import argparse
+    import json
+    import sys
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--serve", action="store_true", required=True)
+    parser.add_argument("--db", type=Path, required=True)
+    directory = parser.parse_args().db.parent
+    for request in sys.stdin:
+        classify_request(directory, json.loads(request))
+        print("CRUSTEL_SEARCH_DONE", flush=True)
+
+
+def classify_request(directory, args):
+    import os
+    from crustel.core.app_logic import scan_images_and_groups
+    from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
+
+    model = os.environ.get("CRUSTEL_FACE_MODEL") or os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
+    roots = tuple(map(Path, args["faces"]))
+    files, _, _ = scan_images_and_groups(roots)
+    directory.mkdir(parents=True, exist_ok=True)
+    classify(files, directory, model if model in TAG_MODELS else DEFAULT_TAG_MODEL, roots,
+             rebuild=args.get("rebuild", False))
+
+
 def classify(files, directory, model, roots, *, rebuild=False):
     from crustel.analysis.avatar_features import cache_version, load_detections
 

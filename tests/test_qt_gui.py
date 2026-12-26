@@ -2183,6 +2183,42 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.cards[0].value, 3)
             self.wait_for(lambda: "cloud" not in view.tag_names.stringList())
 
+    def test_initial_search_resumes_only_if_still_pending(self):
+        from crustel.core.live_tags import READY, publish
+        pane, picker = self.win.classifier, self.win.picker
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        for manual in (True, False):
+            self.settings.db_name = f"first-{manual}.npz"
+            release = Event()
+            files = self.files[:2]
+            rows = np.array([[.9], [.75]], dtype=np.float16)
+
+            def analyze(root, db, dry, report, model, *, cancel_event, settings, live):
+                publish(live.folder, 0, files, rows, ["cloud"])
+                report(READY + "0", 1)
+                if not release.wait(8):
+                    raise TimeoutError()
+                np.savez(db, files=list(map(str, files)), X=rows, tag_names=["cloud"],
+                         top_labels=["nature"]*2, sub_labels=["sky"]*2)
+                return 0, "", ""
+
+            with self.subTest(manual=manual), patch("crustel.ui.analysis_panes.YesNoDialog.ask",
+                    return_value=QMessageBox.Yes), patch("crustel.ui.analysis_panes.run_classify_process",
+                    side_effect=analyze) as classify, patch("crustel.ui.analysis_panes.run_similar_search_process",
+                    return_value=([("[95%]", files[1])], 0, "")) as search:
+                try:
+                    picker.search(files[0])
+                    self.wait_for(lambda: pane.live and pane.live.index)
+                    if manual:
+                        picker.search(files[0])
+                        self.wait_for(picker.run_btn.isEnabled)
+                        search.assert_called_once()
+                finally:
+                    release.set()
+                self.wait_for(lambda: pane.run_btn.isEnabled() and picker.run_btn.isEnabled())
+                classify.assert_called_once()
+                search.assert_called_once()
+
     def test_search_during_first_analysis(self):
         from crustel.core.live_tags import READY, publish
 

@@ -187,6 +187,34 @@ class SimilarityTests(TestCase):
             self.assertEqual(results[0][-1], expected)
         np.testing.assert_array_equal(features, before)
 
+    def test_unindexed_query_skips_feature_extraction(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "tags.npz"
+            (root / "new").mkdir()
+            known, unknown = root / "a.png", root / "new" / "a.png"
+            known.touch()
+            unknown.touch()
+            np.savez(db, files=[str(known)], X=np.array([[1., 0.]], dtype=np.float32))
+            index = search.SearchIndex(db, root / "visual.npz")
+            with patch.object(search, "load_or_build_visual_db") as visual, \
+                    patch("crustel.analysis.avatar_features.load_avatars") as avatar:
+                index.search(str(unknown), .5, 1)
+                index.search(str(unknown), .5, 1, "avatar")
+                visual.assert_not_called()
+                avatar.assert_not_called()
+
+    def test_face_worker_does_not_launch_search_index(self):
+        from crustel.core import app_logic
+        from crustel.core.config_manager import LauncherSettings
+        with TemporaryDirectory() as folder:
+            settings = LauncherSettings(folder, folder, "tags.npz")
+            with patch.object(app_logic, "_get_worker_command", wraps=app_logic._get_worker_command) as command:
+                self.assertTrue(app_logic.run_face_groups(settings, lambda _: None, Event()))
+                command.assert_called_once()
+                self.assertEqual(command.call_args.args[0], "face_groups")
+                self.assertTrue((Path(folder) / "face_groups.sqlite3").is_file())
+
     def test_worker_reuse_reload_cancel_and_restart(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

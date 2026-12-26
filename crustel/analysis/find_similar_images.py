@@ -409,9 +409,11 @@ def run_once(
     check_files: bool = False,
     preset="balanced",
     tag_columns=(),
+    matched=None,
 ) -> None:
-    """Describe the purpose of this function."""
-    matched = find_query_indices(query, files)
+    """Use pre-resolved matches when the worker has already checked the query."""
+    if matched is None:
+        matched = find_query_indices(query, files)
     if check_files:
         matched = [i for i in matched if files[i].is_file()]
     if not matched:
@@ -485,6 +487,16 @@ class SearchIndex:
             self.avatar = self.avatar_mask = None
             self.version = version
             print(f"{t('worker.cached')}: {len(self.files)} ({self.db})")
+        # Avoid computing the whole library's visual features for an unindexed query.
+        source = Path(query)
+        if source.is_absolute() and source.is_file():
+            # Never substitute a namesake from another folder for a new photo.
+            matched = [i for i, path in enumerate(self.files) if path == source]
+        else:
+            matched = [i for i in find_query_indices(query, self.files) if self.files[i].is_file()]
+        if not matched:
+            print(f"{t('common.no_result')} {query}")
+            return
         if preset == "avatar" and alpha < 1:
             from crustel.analysis.avatar_features import load_avatars
             from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
@@ -506,7 +518,7 @@ class SearchIndex:
                                   if not FOCUS_TAGS[preset].isdisjoint(name.split("_"))]
         visual, mask = (self.avatar, self.avatar_mask) if preset == "avatar" else (self.visual, self.mask)
         run_once(query, self.files, self.tags, visual, mask, alpha, top, 0.0, None,
-                 check_files=True, preset=preset, tag_columns=self.focus.get(preset, ()))
+                 check_files=True, preset=preset, tag_columns=self.focus.get(preset, ()), matched=matched)
 
 
 def serve(db, visual_db):
@@ -514,17 +526,9 @@ def serve(db, visual_db):
     for request in sys.stdin:
         args = json.loads(request)
         if isinstance(args, dict) and "faces" in args:
-            from crustel.analysis.face_groups import classify
-            from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
-
-            model = os.environ.get("CRUSTEL_FACE_MODEL") or os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
-            from crustel.core.app_logic import scan_images_and_groups
-
-            roots = tuple(map(Path, args["faces"]))
-            files, _, _ = scan_images_and_groups(roots)
-            db.parent.mkdir(parents=True, exist_ok=True)
-            classify(files, db.parent, model if model in TAG_MODELS else DEFAULT_TAG_MODEL, roots,
-                     rebuild=args.get("rebuild", False))
+            # A launcher already running from source may still use the old command.
+            from crustel.analysis.face_groups import classify_request
+            classify_request(db.parent, args)
         else:
             index.search(*args)
         print("CRUSTEL_SEARCH_DONE", flush=True)

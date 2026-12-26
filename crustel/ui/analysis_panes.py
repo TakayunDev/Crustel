@@ -1560,7 +1560,14 @@ class PickerPane(WorkerPane):
                 return
             if YesNoDialog.ask(self, t("picker.db_missing_title"),
                                t("picker.db_missing_prompt"), QMessageBox.Yes) == QMessageBox.Yes:
-                self.classifier.start(self.start)
+                pending = self.generation
+
+                def resume():
+                    # A live search may have consumed the request before analysis ended.
+                    if pending == self.generation and self.query.text().strip().strip('"') == query:
+                        self.start(chain=chain)
+
+                self.classifier.start(resume)
             return
         mode = MODES[self.mode_box.currentIndex()]
         if mode == "liked" and not any(key.startswith("photo:") for key in self.viewer.collection.favorites):
@@ -1573,6 +1580,7 @@ class PickerPane(WorkerPane):
         preset = tuple(PRESETS)[self.preset_box.currentIndex()]
         previous = self.current.trail if chain and self.current else ()
         source = Path(query).absolute()
+        self.generation += 1
         generation = self.generation
         self.present(None)
         self.history_strip.setCurrentRow(-1)
