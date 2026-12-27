@@ -285,6 +285,7 @@
   "viewer.dates": "Kalender",
   "viewer.date_hint": "Datum aus dem VRChat-Dateinamen, sonst Änderungsdatum der Datei.",
   "viewer.tag_search": "Tags suchen",
+  "menu.manual": "Online-Handbuch",
   "menu.tutorial": "Anleitung",
   "tutorial.next": "Weiter",
   "tutorial.close": "Schließen",

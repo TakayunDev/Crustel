@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+mkdocs==1.6.1
+mkdocs-material==9.8.3
+mkdocs-static-i18n==1.3.1

@@ -285,6 +285,7 @@
   "viewer.dates": "カレンダー",
   "viewer.date_hint": "VRChatのファイル名にある撮影日を使用します。日付がない場合はファイルの更新日を使います。",
   "viewer.tag_search": "タグ検索",
+  "menu.manual": "オンラインマニュアル",
   "menu.tutorial": "チュートリアル",
   "tutorial.next": "次へ",
   "tutorial.close": "閉じる",

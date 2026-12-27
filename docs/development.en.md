@@ -3,7 +3,7 @@
 
 # Crustel development guide
 
-[README](../README.en.md) · [日本語](development.md)
+[Manual](index.en.md)
 
 ## Prerequisites
 
@@ -118,7 +118,7 @@ Crustel first separates characters from scenery and other images. It then checks
 ### File locations
 
 - **Personal settings** live in `config/crustel_launcher_settings.json`, which Git ignores. If this file is missing, Crustel reads the old settings from the project root and writes to the new location on the next save.
-- **Tagging models** are listed in [config/tag_models.json](../config/tag_models.json). In the Windows bundle, edit `tag_models.json` beside `Crustel.exe`. Add a Hugging Face repository ID for a WD-compatible timm model with a `selected_tags.csv` matching its output order. Restart Crustel. It uses the saved model if available, otherwise the first entry.
+- **Tagging models** are listed in [config/tag_models.json](https://github.com/TakayunDev/Crustel/blob/main/config/tag_models.json). In the Windows bundle, edit `tag_models.json` beside `Crustel.exe`. Add a Hugging Face repository ID for a WD-compatible timm model with a `selected_tags.csv` matching its output order. Restart Crustel. It uses the saved model if available, otherwise the first entry.
 
 ## Build for Windows
 
@@ -135,7 +135,7 @@ Rebuild after changing the app or its dependencies to refresh the bundled licens
 
 ### Replacing and distributing Qt libraries
 
-The Windows folder build uses Qt, PySide6 and Shiboken6 under LGPLv3. The Python modules, DLLs and plugins remain external to the executable. See the [replacement guide](../licenses/Qt-LGPL.txt) and the bundled `licenses/Qt-runtime.json`. Close the app, back up the folder and replace `_internal/PySide6` and `_internal/shiboken6` with compatible builds in the same layout. Crustel does not need recompilation.
+The Windows folder build uses Qt, PySide6 and Shiboken6 under LGPLv3. The Python modules, DLLs and plugins remain external to the executable. See the [replacement guide](https://github.com/TakayunDev/Crustel/blob/main/licenses/Qt-LGPL.txt) and the bundled `licenses/Qt-runtime.json`. Close the app, back up the folder and replace `_internal/PySide6` and `_internal/shiboken6` with compatible builds in the same layout. Crustel does not need recompilation.
 
 GitHub Actions includes upstream Qt and Qt for Python archives in `licenses/sources` in the release ZIP. With unmodified official PySide6 Essentials wheels, run `python scripts/qt_sources.py` after building to prepare those archives locally. For customized libraries, verify that you supply matching sources, modifications and build instructions.
 
@@ -163,4 +163,18 @@ Crustel/
 └── LICENSE
 ```
 
-The tutorial samples up to four library photos. To customize fallback images while photos are unavailable, use the [step filenames](../assets/tutorial/README.md) in `assets/tutorial/` or a language folder such as `assets/tutorial/en/`.
+The tutorial samples up to four library photos. To customize fallback images while photos are unavailable, use the [step filenames](https://github.com/TakayunDev/Crustel/blob/main/assets/tutorial/README.md) in `assets/tutorial/` or a language folder such as `assets/tutorial/en/`.
+
+## Preview the manual
+
+Run these commands from the project root in a separate Python 3.13 environment.
+
+```powershell
+uv venv --python 3.13 tmp/docs-env
+uv pip install --python tmp/docs-env/Scripts/python.exe -r packaging/requirements-docs.txt
+tmp/docs-env/Scripts/python.exe -m mkdocs serve
+```
+
+Open http://127.0.0.1:8000/Crustel/ and edit matching pairs such as `docs/viewer.md` and `docs/viewer.en.md`.
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** once. Documentation changes on main publish automatically. Pull requests only build the site.

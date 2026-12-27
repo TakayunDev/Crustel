@@ -36,7 +36,7 @@ from crustel.ui.image_grid import FaceStrip, ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import AnalysisLog, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import AnalysisLog, IconButton, ManualButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
@@ -708,7 +708,8 @@ class ClassifierPane(WorkerPane):
 
         run = row(self.run_btn, self.run_more)
         run.layout().setSpacing(2)
-        self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings))
+        self.manual = ManualButton("analysis")
+        self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings, self.manual))
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(self.filter_row)
         self.layout_box.addWidget(row(self.faces, self.face_search, self.organize, self.face_options_btn))
@@ -780,6 +781,7 @@ class ClassifierPane(WorkerPane):
         self.face_count.setToolTip(t("faces.filter"))
         self.setTitle(t("classifier.title"))
         self.log_btn.refresh_language()
+        self.manual.refresh_language()
         self.run_btn.setText("▶  " + t("classifier.run"))
         self.rebuild_btn.setText(t("classifier.rebuild"))
         self.refresh_stop()
@@ -1838,7 +1840,8 @@ class PickerPane(WorkerPane):
         popup.addWidget(row(self.limit_label, None, self.limit))
         self.history_row = row(self.back_btn, self.history_strip, self.forward_btn, self.chain_count, self.stack_btn)
         self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
-        self.layout_box.addWidget(row(self.preset_box, self.mode_box, self.settings_btn))
+        self.manual = ManualButton("similar")
+        self.layout_box.addWidget(row(self.preset_box, self.mode_box, self.settings_btn, self.manual))
         self.layout_box.addWidget(self.history_row)
         self.layout_box.addWidget(self.grid, 1)
         self.zoom_controls = ThumbnailZoom(self.grid)
@@ -1870,6 +1873,7 @@ class PickerPane(WorkerPane):
         self.refresh_mode_flows()
         self.refresh_actions()
         self.log_btn.refresh_language()
+        self.manual.refresh_language()
         self.query.setPlaceholderText(t("picker.query_label"))
         self.browse.describe("common.browse")
         self.run_btn.describe("picker.run")

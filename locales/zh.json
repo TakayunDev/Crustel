@@ -285,6 +285,7 @@
   "viewer.dates": "日历",
   "viewer.date_hint": "使用 VRChat 文件名中的拍摄日期，如果没有则使用文件修改日期。",
   "viewer.tag_search": "搜索标签",
+  "menu.manual": "在线手册",
   "menu.tutorial": "教程",
   "tutorial.next": "下一步",
   "tutorial.close": "关闭",

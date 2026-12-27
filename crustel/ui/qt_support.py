@@ -13,7 +13,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPain
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
-from crustel.core.i18n_manager import t
+from crustel.core.i18n_manager import get_language, t
 from crustel.ui.image_grid import decode
 
 
@@ -231,6 +231,27 @@ def button(text, callback, primary=False):
     widget.setProperty("primary", primary)
     widget.clicked.connect(lambda checked=False: callback())
     return widget
+
+
+def open_manual(page=""):
+    language = "" if get_language() == "ja" else "en/"
+    url = QUrl(f"https://takayundev.github.io/Crustel/{language}" + (f"{page}/" if page else ""))
+    if not QDesktopServices.openUrl(url):
+        QMessageBox.information(None, t("menu.manual"), url.toString())
+
+
+class ManualButton(QPushButton):
+    def __init__(self, page):
+        super().__init__("?")
+        self.setAutoDefault(False)
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(lambda: open_manual(page))
+        self.refresh_language()
+
+    def refresh_language(self):
+        self.setToolTip(t("menu.manual"))
+        self.setAccessibleName(t("menu.manual"))
 
 
 class ThumbnailZoom(QWidget):

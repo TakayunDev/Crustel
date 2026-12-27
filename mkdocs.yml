@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+site_name: Crustel
+site_url: https://takayundev.github.io/Crustel/
+repo_url: https://github.com/TakayunDev/Crustel
+site_dir: build/manual
+theme:
+  name: material
+  language: ja
+  font: false
+  features:
+    - navigation.footer
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      toggle:
+        icon: material/weather-night
+        name: Dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      toggle:
+        icon: material/weather-sunny
+        name: Light
+plugins:
+  - search:
+      lang: [ja, en]
+  - i18n:
+      docs_structure: suffix
+      languages:
+        - locale: ja
+          default: true
+          name: 日本語
+        - locale: en
+          name: English
+markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+  - tables
+  - pymdownx.highlight
+  - pymdownx.superfences
+nav:
+  - index.md
+  - start.md
+  - viewer.md
+  - search.md
+  - similar.md
+  - analysis.md
+  - faces.md
+  - settings.md
+  - cache.md
+  - troubleshooting.md
+  - development.md

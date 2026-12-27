@@ -31,7 +31,7 @@ from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
 from crustel.core.tag_aliases import japanese_terms
-from crustel.ui.qt_support import AnalysisLog, IconButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
+from crustel.ui.qt_support import AnalysisLog, IconButton, ManualButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -430,6 +430,8 @@ class ViewerPane(QGroupBox):
         for btn in self.navigation.values():
             sidebar.addWidget(btn)
         sidebar.addStretch()
+        self.manual = ManualButton("viewer")
+        sidebar.addWidget(self.manual, 0, Qt.AlignHCenter)
         body.addLayout(sidebar)
         content = QVBoxLayout()
         content.addWidget(row(self.crumb, self.world_input, self.analysis_count,
@@ -491,6 +493,7 @@ class ViewerPane(QGroupBox):
         self.favorite_btn.setToolTip(t("memory.favorites"))
         self.favorite_btn.setAccessibleName(t("memory.favorites"))
         self.log_btn.refresh_language()
+        self.manual.refresh_language()
         self.semantic_mode.setText(t("viewer.semantic"))
         self.world_input.setPlaceholderText(t("viewer.world_search"))
         self.world_input.setAccessibleName(t("viewer.world_search"))

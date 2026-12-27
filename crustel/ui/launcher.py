@@ -32,7 +32,7 @@ from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSett
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
 from crustel.core.library_cache import is_local_file, prune_library
-from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
+from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, open_manual, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.folder_controls import FolderControls
 from crustel.ui.tutorial import Tutorial
@@ -508,7 +508,8 @@ class SingleWindowLauncher(QMainWindow):
             (self.translation_menu, "cache.translation_all",
              lambda: self.delete_cache("translation_all"), ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
-            (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
+            (self.help_menu, "menu.manual", open_manual, "F1"),
+            (self.help_menu, "menu.tutorial", self.tutorial.show, "Shift+F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
             (self.help_menu, "menu.about", self.about, ""),
         ):

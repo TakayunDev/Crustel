@@ -285,6 +285,7 @@
   "viewer.dates": "Calendrier",
   "viewer.date_hint": "Date du nom de fichier VRChat ou, à défaut, date de modification du fichier.",
   "viewer.tag_search": "Rechercher un tag",
+  "menu.manual": "Manuel en ligne",
   "menu.tutorial": "Tutoriel",
   "tutorial.next": "Suivant",
   "tutorial.close": "Fermer",

@@ -3,7 +3,7 @@
 
 # Crustel 開発ガイド
 
-[README](../README.md) · [English](development.en.md)
+[操作マニュアル](index.md)
 
 ## 必要なもの
 
@@ -118,7 +118,7 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 ### 保存先
 
 - **個人設定** は `config/crustel_launcher_settings.json` に保存します。Git の管理対象外です。ファイルがなければルートの旧設定を読み、次回の保存時に新しい場所へ書き込みます。
-- **タグ付けモデル** は [config/tag_models.json](../config/tag_models.json) に追加します。配布版では `Crustel.exe` の横の `tag_models.json` を編集します。WD 互換の timm モデルで、出力順に対応する `selected_tags.csv` を含む Hugging Face リポジトリの ID を指定し、再起動します。保存済みの選択が有効ならそのモデルを、それ以外は先頭のモデルを使います。
+- **タグ付けモデル** は [config/tag_models.json](https://github.com/TakayunDev/Crustel/blob/main/config/tag_models.json) に追加します。配布版では `Crustel.exe` の横の `tag_models.json` を編集します。WD 互換の timm モデルで、出力順に対応する `selected_tags.csv` を含む Hugging Face リポジトリの ID を指定し、再起動します。保存済みの選択が有効ならそのモデルを、それ以外は先頭のモデルを使います。
 
 ## Windows 版のビルド
 
@@ -135,7 +135,7 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 
 ### Qt の差し替えと配布
 
-Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](../licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。
+Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](https://github.com/TakayunDev/Crustel/blob/main/licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。
 
 GitHub Actions の配布用 ZIP には `licenses/sources` に Qt と Qt for Python のソースアーカイブを含めます。手元で同じ構成を用意するには、未変更の公式 PySide6 Essentials を使い、ビルド後に `python scripts/qt_sources.py` を実行します。独自ビルドの配布時には変更を含む対応ソースとビルド手順を別途確認してください。
 
@@ -163,4 +163,18 @@ Crustel/
 └── LICENSE
 ```
 
-[チュートリアル画像の差し替え](../assets/tutorial/README.md)
+[チュートリアル画像の差し替え](https://github.com/TakayunDev/Crustel/blob/main/assets/tutorial/README.md)
+
+## マニュアルのプレビュー
+
+リポジトリのルートで、アプリとは別の Python 3.13 環境を使います。
+
+```powershell
+uv venv --python 3.13 tmp/docs-env
+uv pip install --python tmp/docs-env/Scripts/python.exe -r packaging/requirements-docs.txt
+tmp/docs-env/Scripts/python.exe -m mkdocs serve
+```
+
+http://127.0.0.1:8000/Crustel/ を開き、日英のファイルを対で編集します。例は `docs/viewer.md` と `docs/viewer.en.md` です。
+
+初回のみ **Settings → Pages → Build and deployment → Source** で **GitHub Actions** を選びます。main でドキュメントが変更されると自動公開します。プルリクエストではビルドのみ行います。

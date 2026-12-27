@@ -2463,6 +2463,21 @@ class QtGuiTests(TestCase):
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
             self.assertFalse(pane.log.isVisible())
 
+    def test_online_manual_language_and_pane_links(self):
+        actions = self.win.actions_by_key
+        self.assertEqual(actions["menu.manual"].shortcut().toString(), "F1")
+        self.assertEqual(actions["menu.tutorial"].shortcut().toString(), "Shift+F1")
+        base = "https://takayundev.github.io/Crustel/"
+        with patch("crustel.ui.qt_support.QDesktopServices.openUrl", return_value=True) as opened:
+            for lang, prefix in (("ja", ""), ("en", "en/"), ("fr", "en/")):
+                set_language(lang)
+                actions["menu.manual"].trigger()
+                self.assertEqual(opened.call_args.args[0].toString(), base + prefix)
+                for pane, topic in ((self.viewer, "viewer"), (self.win.picker, "similar"),
+                                    (self.win.classifier, "analysis")):
+                    pane.manual.click()
+                    self.assertEqual(opened.call_args.args[0].toString(), base + prefix + topic + "/")
+
     def test_tutorial_inline_folder_controls(self):
         guide = self.win.tutorial
         guide.show()

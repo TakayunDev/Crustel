@@ -10,6 +10,7 @@ path = [
     "build/app_version.json",
     "assets/crustel.ico",
     "assets/crustel_icon.png",
+    "docs/viewer-*.png",
     "config/crustel_launcher_config.json",
     "config/crustel_launcher_settings.json",
     "locales/*.json",
