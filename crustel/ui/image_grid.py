@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from crustel.core.i18n_manager import t
+from crustel.ui.face_covers import FaceCover, crop_face
 
 
 def draw_status(painter, rect, palette, failed, selected=False):
@@ -38,10 +39,12 @@ def draw_status(painter, rect, palette, failed, selected=False):
 
 
 def decode(path, size=None, *, max_pixels=None):
+    if isinstance(path, FaceCover):
+        return path.thumbnail(size or 160)
     if isinstance(path, tuple):
         photo, box = path
         with Image.open(photo) as source:
-            crop = ImageOps.exif_transpose(source).crop(box)
+            crop = crop_face(ImageOps.exif_transpose(source), box)
             if size:
                 crop.thumbnail((size, size))
             return ImageQt(crop.convert("RGBA")).copy()
@@ -750,6 +753,8 @@ class FaceList(ImageList):
         return flags
 
     def data(self, index, role=Qt.DisplayRole):
+        if role == Qt.ToolTipRole and index.isValid():
+            return super().data(index)
         if role == Qt.EditRole and index.isValid() and index.row() < len(self.names):
             return self.names[index.row()]
         return super().data(index, role)
@@ -779,14 +784,15 @@ class FaceDelegate(PreviewDelegate):
         return editor
 
     def sizeHint(self, option, index):
-        return QSize(86, 58 + 2 * option.fontMetrics.height())
+        side = self.view.iconSize().width()
+        return QSize(side + 12, side + 12 + option.fontMetrics.height())
 
     def icon_rect(self, index):
         rect = self.view.visualRect(index)
-        return QRect(rect.center().x() - 25, rect.top() + 1, 52, 52)
+        return QRect(rect.topLeft() + QPoint(6, 5), self.view.iconSize())
 
     def caption_rect(self, rect, metrics):
-        return QRect(rect.left() + 1, rect.top() + 53, rect.width() - 2, metrics.height() + 4)
+        return QRect(rect.left() + 1, rect.top() + self.view.iconSize().height() + 6, rect.width() - 2, metrics.height() + 4)
 
     def updateEditorGeometry(self, editor, option, index):
         editor.setGeometry(self.caption_rect(option.rect, option.fontMetrics))
@@ -795,27 +801,63 @@ class FaceDelegate(PreviewDelegate):
         index.model().request(index)
         painter.save()
         painter.setClipRect(option.rect)
-        selected = bool(option.state & QStyle.State_Selected)
+        grid = self.view
+        row = index.row()
+        selected = row in grid.checked if grid.organizing else bool(option.state & QStyle.State_Selected)
+        highlight = option.palette.highlight().color()
+        painter.setRenderHint(QPainter.Antialiasing)
         if selected or option.state & QStyle.State_MouseOver:
-            color = option.palette.highlight().color()
-            if not selected:
-                color.setAlpha(32)
-            painter.setBrush(color)
-            painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(option.rect, 5, 5)
-        icon = index.data(Qt.DecorationRole)
-        icon.paint(painter, self.icon_rect(index), Qt.AlignCenter)
-        name, _, count = index.data().rpartition("\n")
+            tint = QColor(highlight)
+            tint.setAlpha(48 if selected else 24)
+            painter.setBrush(tint)
+            painter.setPen(QPen(highlight, 2) if selected else Qt.NoPen)
+            painter.drawRoundedRect(option.rect.adjusted(1, 1, -1, -1), 7, 7)
+        photo = self.icon_rect(index)
+        index.data(Qt.DecorationRole).paint(painter, photo, Qt.AlignCenter)
+        name, _, details = index.data().rpartition("\n")
+        count, _, score = details.partition(" · ")
         rect = self.caption_rect(option.rect, option.fontMetrics)
-        painter.setPen(option.palette.highlightedText().color() if selected else option.palette.text().color())
-        painter.drawText(rect, Qt.AlignCenter, name)
-        rect.setTop(rect.bottom() + 1)
-        rect.setHeight(option.fontMetrics.height())
-        painter.drawText(rect, Qt.AlignCenter, count)
+        painter.setPen(option.palette.text().color())
+        painter.drawText(rect, Qt.AlignCenter, option.fontMetrics.elidedText(name, Qt.ElideRight, rect.width()))
+        font = painter.font()
+        font.setPixelSize(max(11, option.fontMetrics.height() * 2 // 3))
+        painter.setFont(font)
+
+        def badge(text, corner, color=Qt.white):
+            metrics = painter.fontMetrics()
+            box = QRect(0, 0, metrics.horizontalAdvance(text) + 8, metrics.height() + 2)
+            box.moveTopLeft(photo.topLeft())
+            if corner & Qt.AlignBottom:
+                box.moveBottom(photo.bottom())
+            if corner & Qt.AlignRight:
+                box.moveRight(photo.right())
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(12, 17, 24, 215))
+            painter.drawRoundedRect(box, 4, 4)
+            painter.setPen(color)
+            painter.drawText(box, Qt.AlignCenter, text)
+
+        badge(count, Qt.AlignBottom | Qt.AlignRight)
+        if score:
+            badge(score, Qt.AlignRight)
+        if grid.organizing:
+            if row:
+                box = QRect(photo.topLeft(), QSize(18, 18))
+                painter.setBrush(highlight if selected else QColor(12, 17, 24, 200))
+                painter.setPen(QPen(Qt.white, 1))
+                painter.drawRoundedRect(box.adjusted(1, 1, -1, -1), 3, 3)
+                if selected:
+                    painter.setPen(QPen(option.palette.highlightedText().color(), 2))
+                    origin = box.topLeft()
+                    painter.drawPolyline([origin + QPoint(4, 9), origin + QPoint(8, 13), origin + QPoint(14, 5)])
+            if row in grid.sparse:
+                badge(" ! ", Qt.AlignBottom, QColor("#ffcc65"))
         painter.restore()
 
 
 class FaceStrip(ImageGrid):
+    coverRequested = Signal(int)
+    checksChanged = Signal()
     mergeRequested = Signal()
     addRequested = Signal(int)
     deleteGroupRequested = Signal(int)
@@ -826,7 +868,11 @@ class FaceStrip(ImageGrid):
         self.setViewMode(QListView.ListMode)
         self.setFlow(QListView.LeftToRight)
         self.setGridSize(QSize())
-        self.setIconSize(QSize(52, 52))
+        self.organizing = False
+        self.checked = set()
+        self.sparse = set()
+        self.setResizeMode(QListView.Adjust)
+        self.setIconSize(QSize(96, 96))
         self.setLayoutMode(QListView.SinglePass)
         self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
@@ -879,24 +925,60 @@ class FaceStrip(ImageGrid):
             if items is self.images.items and self.images.editable:
                 self.deleteGroupRequested.emit(number)
 
+        menu.addAction(t("faces.cover"), lambda: items is self.images.items and self.coverRequested.emit(number))
         menu.addAction(t("faces.delete_group"), delete_group)
-        if self.selectionModel().isSelected(index) and len(self.selectedIndexes()) > 1:
+        if not self.organizing and self.selectionModel().isSelected(index) and len(self.selectedIndexes()) > 1:
             menu.addAction(t("faces.merge")).triggered.connect(lambda: self.mergeRequested.emit())
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(position)
 
-    def expand(self, expanded):
+    def toggle_candidate(self, index):
+        if index.isValid() and index.row() > 0:
+            self.checked.symmetric_difference_update({index.row()})
+            self.viewport().update(self.visualRect(index))
+            self.checksChanged.emit()
+
+    def mousePressEvent(self, event):
+        if self.organizing and event.button() == Qt.LeftButton:
+            self.toggle_candidate(self.indexAt(event.position().toPoint()))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if self.organizing and event.key() == Qt.Key_Space:
+            self.toggle_candidate(self.currentIndex())
+            return
+        super().keyPressEvent(event)
+
+    def expand(self, expanded, size=None):
+        first = self.indexAt(QPoint(2, 2))
+        if size is not None:
+            side = max(64, min(144, size))
+            self.setIconSize(QSize(side, side))
         self.setWrapping(expanded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if expanded else Qt.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if expanded else Qt.ScrollBarAlwaysOff)
-        height = 58 + 2 * self.fontMetrics().height()
+        height = self.iconSize().height() + 12 + self.fontMetrics().height()
         self.setFixedHeight((2 * height if expanded else height + self.horizontalScrollBar().sizeHint().height())
                             + 2 * self.frameWidth())
 
+        self.doItemsLayout()
+        if first.isValid():
+            if expanded:
+                self.scrollTo(first, QListView.PositionAtTop)
+            else:
+                bar = self.horizontalScrollBar()
+                bar.setValue(bar.value() + self.visualRect(first).left())
+
     def wheelEvent(self, event):
+        if event.modifiers() & Qt.ControlModifier and event.angleDelta().y():
+            self.expand(self.isWrapping(), self.iconSize().width() + (16 if event.angleDelta().y() > 0 else -16))
+            event.accept()
+            return
         if not self.isWrapping() and event.angleDelta().y() and self.horizontalScrollBar().maximum():
             bar = self.horizontalScrollBar()
-            bar.setValue(bar.value() - (event.pixelDelta().y() or round(event.angleDelta().y() * 86 / 120)))
+            bar.setValue(bar.value() - (event.pixelDelta().y() or round(event.angleDelta().y() * (self.iconSize().width() + 12) / 120)))
             event.accept()
         else:
             super().wheelEvent(event)

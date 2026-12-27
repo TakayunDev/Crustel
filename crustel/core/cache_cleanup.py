@@ -106,6 +106,7 @@ def _face_database(path):
         "faces": "id image_id ordinal x0 y0 x1 y1 score group_id",
         "meta": "key value",
         "face_rescans": "image_id",
+        "face_pins": "group_id face_id",
     }
     try:
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:

@@ -1396,6 +1396,16 @@ class QtGuiTests(TestCase):
         self.assertEqual(index.data(), pane.face_caption(group))
         self.assertEqual(pane.face_groups[group][0], ("Long name " * 7).strip())
 
+        grid.expand(True)
+        self.app.processEvents()
+        grid.verticalScrollBar().setValue(grid.verticalScrollBar().maximum() // 2)
+        first = grid.indexAt(grid.viewport().rect().topLeft()).row()
+        self.assertGreater(first, 0)
+        for size in (96, 112):
+            grid.expand(False, size)
+            self.app.processEvents()
+            self.assertEqual(grid.indexAt(grid.viewport().rect().topLeft()).row(), first)
+
     def test_face_strip_hover_rename(self):
         from crustel.analysis import face_groups as fg
         pane = self.win.classifier
@@ -1605,6 +1615,56 @@ class QtGuiTests(TestCase):
         self.assertEqual(self.viewer.image_files, self.files[:1])
         pane.hide_sparse.click()
         self.assertEqual(pane.face_keys, [1, 2, 3])
+
+    def test_face_grid_filter_pin_and_organize(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import MergeFacesDialog
+        from crustel.ui.image_grid import decode
+        from PySide6.QtWidgets import QDialog
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((0, 0, 30, 24), .9, np.array(v))] for v in ([1, 0], [1, 0], [0, 1])]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename(self.settings, 1, "Mina")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 2)
+        grid = pane.face_strip
+        grid.expand(True, 112)
+        self.assertEqual(grid.iconSize().width(), 112)
+        pane.face_query.setText("MIN")
+        self.assertEqual(pane.face_keys, [1])
+        pane.face_query.setText("#2")
+        self.assertEqual(pane.face_keys, [2])
+        pane.face_query.clear()
+        pane.face_filter.setCurrentIndex(2)
+        self.assertEqual(pane.face_keys, [2])
+        pane.face_filter.setCurrentIndex(0)
+        pane.face_order.setCurrentIndex(3)
+        self.assertEqual(pane.face_keys, [2, 1])
+        pane.face_order.setCurrentIndex(0)
+        with patch.object(QDialog, "exec", return_value=1):
+            pane.pick_cover(0)
+        cover = grid.images.items[0][1]
+        self.assertEqual(len(cover.candidates), 1)
+        self.assertEqual(fg.albums(self.settings).pins[1], cover.candidates[0][1].id)
+        self.assertEqual(decode(cover, 96).width(), 96)
+        with patch.object(QDialog, "exec", return_value=2):
+            pane.pick_cover(0)
+        self.assertFalse(fg.albums(self.settings).pins)
+        self.assertEqual(len(grid.images.items[0][1].candidates), 2)
+        grid.select(1)
+        pane.organize.click()
+        self.wait_for(lambda: grid.organizing)
+        self.assertEqual(pane.face_anchor, 2)
+        grid.toggle_candidate(grid.images.index(1))
+        self.assertEqual(pane.chosen_faces(), [2])
+        self.assertTrue(pane.combine_checked.isEnabled())
+        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted):
+            pane.combine_checked.click()
+        self.assertEqual(pane.face_keys, [2])
+        self.assertFalse(grid.organizing)
 
     def test_similar_face_order_keeps_selection_and_ranks_again_after_merge(self):
         from crustel.analysis import avatar_features as av, face_groups as fg

@@ -81,10 +81,16 @@ class Albums(dict):
         super().__init__()
         self.faces = {}
         self.covers = {}
+        self.pins = {}
+        self.representatives = {}
+        self.added = {}
         self.stamps = {}
         self.vectors = None
 
     def remove_faces(self, group, path=None, face=None):
+        self.representatives.pop(group, None)
+        if face is None or self.pins.get(group) == face.id:
+            self.pins.pop(group, None)
         paths = self[group][1]
         for photo in paths if face is None else [path]:
             if photo in self.faces:
@@ -103,6 +109,10 @@ class Albums(dict):
 
     def move_face(self, path, face, target):
         source = face.group
+        self.representatives.pop(source, None)
+        self.representatives.pop(target, None)
+        if self.pins.get(source) == face.id:
+            self.pins.pop(source, None)
         rows = self.faces[path]
         rows[rows.index(face)] = face._replace(group=target)
         if not any(f.group == source for f in rows):
@@ -121,6 +131,8 @@ class Albums(dict):
     def combine(self, groups, target):
         """Mirror a committed merge without rescanning all image files."""
         ordered = [target, *(group for group in groups if group != target)]
+        for group in ordered:
+            self.representatives.pop(group, None)
         paths = list(dict.fromkeys(p for group in ordered for p in self[group][1]))
         sources = set(groups) - {target}
         covers = [cover for group in ordered for cover in self.covers.get(group, ())]
@@ -133,6 +145,7 @@ class Albums(dict):
             if parts:
                 self.vectors[target] = np.sum(parts, axis=0)
         for group in sources:
+            self.pins.pop(group, None)
             del self[group]
             self.covers.pop(group, None)
         self[target] = self[target][0], paths
@@ -149,6 +162,8 @@ def schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS face_rescans (image_id INTEGER PRIMARY KEY "
                "REFERENCES images(id) ON DELETE CASCADE)")
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS face_pins (group_id INTEGER PRIMARY KEY, "
+               "face_id INTEGER REFERENCES faces(id) ON DELETE CASCADE)")
     db.execute("CREATE TABLE IF NOT EXISTS faces (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                "image_id INTEGER REFERENCES images(id) ON DELETE CASCADE, ordinal INTEGER, "
                "x0 INTEGER,y0 INTEGER,x1 INTEGER,y1 INTEGER,score REAL,group_id INTEGER, UNIQUE(image_id,ordinal))")
@@ -325,6 +340,9 @@ def albums(settings):
     with closing(sqlite3.connect(path)) as db:
         old = memberships(db, _face_model(settings))
         names = dict(db.execute("SELECT group_id,name FROM names"))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='face_pins'").fetchone():
+            result.pins = dict(db.execute("SELECT p.group_id,face_id FROM face_pins p "
+                                          "JOIN faces f ON f.id=p.face_id AND f.group_id=p.group_id"))
         images = {}
         detections = {}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'").fetchone():
@@ -347,6 +365,7 @@ def albums(settings):
     for i, key in image_keys(files, roots):
         photo = files[i]
         if key in images:
+            result.added[photo] = images[key]
             faces = result.faces[photo] = detections.get(images[key], [])
             if faces:
                 result.stamps[photo] = (key[2], key[1])
@@ -444,10 +463,12 @@ def move_face(settings, face, target):
                             (model, target, model, target)).fetchone()
         if not exists or target == face.group:
             raise ValueError("Invalid destination face group")
+        schema(db)
         changed = db.execute("UPDATE faces SET group_id=? WHERE id=? AND image_id=? AND group_id=? "
                              "AND x0=? AND y0=? AND x1=? AND y1=? "
                              "AND image_id IN (SELECT id FROM images WHERE model=?)",
                              (target, face.id, face.image_id, face.group, *face.box, model))
+        db.execute("DELETE FROM face_pins WHERE face_id=?", (face.id,))
         if not changed.rowcount:
             raise ValueError("Face changed. Reload the library and try again.")
 
@@ -469,11 +490,26 @@ def merge(settings, groups, target):
         if {g for g, in found} != chosen:
             raise ValueError("Face groups changed. Reload the library and try again.")
         db.execute("DELETE FROM chosen WHERE id=?", (target,))
+        db.execute("DELETE FROM face_pins WHERE group_id IN chosen")
         db.execute("UPDATE members SET group_id=? WHERE model=? AND group_id IN chosen", (target, model))
         db.execute("UPDATE faces SET group_id=? WHERE group_id IN chosen AND "
                    "image_id IN (SELECT id FROM images WHERE model=?)", (target, model))
         db.execute("DELETE FROM names WHERE group_id IN chosen AND group_id NOT IN "
                    "(SELECT group_id FROM faces UNION SELECT group_id FROM members WHERE group_id IS NOT NULL)")
+
+
+def pin_face(settings, group, face_id):
+    with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        schema(db)
+        if face_id is None:
+            db.execute("DELETE FROM face_pins WHERE group_id=?", (group,))
+        elif db.execute("SELECT 1 FROM faces f JOIN images i ON i.id=f.image_id "
+                        "WHERE f.id=? AND f.group_id=? AND i.model=?",
+                        (face_id, group, _face_model(settings))).fetchone():
+            db.execute("INSERT OR REPLACE INTO face_pins VALUES (?,?)", (group, face_id))
+        else:
+            raise ValueError("Face group changed. Reload and try again.")
 
 
 def rename(settings, group, name):
