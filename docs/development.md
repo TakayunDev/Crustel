@@ -87,7 +87,7 @@ python crustel_launcher_gui.py
 1. 画像を分類し、タグと分類結果を保存します。初回はモデルをダウンロードします。
 
 ```powershell
-$images = 'D:\Pictures\Images'
+$images = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Images'
 $db = "$images\Cache\image_features.npz"
 python -m crustel.analysis.cluster_2tier --input $images --db $db
 ```

@@ -87,7 +87,7 @@ Use the environment you set up above. With uv, replace `python` with `uv run --l
 1. Classify the images and save their tags and categories. The first run downloads the model.
 
 ```powershell
-$images = 'D:\Pictures\Images'
+$images = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Images'
 $db = "$images\Cache\image_features.npz"
 python -m crustel.analysis.cluster_2tier --input $images --db $db
 ```

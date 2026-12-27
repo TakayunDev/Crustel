@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image
 from crustel.analysis import resource_limits as limits
+from crustel.core.config_manager import DEFAULT_DB_PATH
 from crustel.core.live_tags import snapshot
 from crustel.core.library_cache import is_local_file
 from crustel.core.i18n_manager import t
@@ -24,8 +25,7 @@ from crustel.core.i18n_manager import t
 if TYPE_CHECKING:
     import torch
 
-CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
-VISUAL_CACHE_FILE = Path(r"D:\Pictures\vrchat_visual_features.npz")
+VISUAL_CACHE_FILE = DEFAULT_DB_PATH.with_name("visual_features.npz")
 IO_WORKERS = min(32, (os.cpu_count() or 4) * 2)
 VISUAL_DIM = 536  # 24 (color) + 256 (layout) + 256 (edge)
 
@@ -548,8 +548,8 @@ def main() -> None:
     parser.add_argument(
         "--db",
         type=Path,
-        default=CACHE_FILE,
-        help=f"タグ特徴量 .npz ファイルのパス（既定: {CACHE_FILE}）",
+        default=DEFAULT_DB_PATH,
+        help=f"タグ特徴量 .npz ファイルのパス（既定: {DEFAULT_DB_PATH}）",
     )
     parser.add_argument(
         "--vis-db",
