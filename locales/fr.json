@@ -378,7 +378,7 @@
   "menu.about": "À propos de Crustel",
   "about.title": "À propos de Crustel",
   "about.version_commit": "Version : {version}    Commit : {commit}",
-  "about.license_label": "Licence : Apache 2.0",
+  "about.license_label": "Crustel · Licence : Apache 2.0\nQt / PySide6 / Shiboken6 · LGPLv3",
   "common.reload": "Actualiser",
   "common.reload_images": "Recharger les images",
   "common.settings": "Paramètres",

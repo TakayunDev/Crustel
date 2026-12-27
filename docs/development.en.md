@@ -137,7 +137,11 @@ Rebuild after changing the app or its dependencies to refresh the bundled licens
 
 The Windows folder build uses Qt, PySide6 and Shiboken6 under LGPLv3. The Python modules, DLLs and plugins remain external to the executable. See the [replacement guide](https://github.com/TakayunDev/Crustel/blob/main/licenses/Qt-LGPL.txt) and the bundled `licenses/Qt-runtime.json`. Close the app, back up the folder and replace `_internal/PySide6` and `_internal/shiboken6` with compatible builds in the same layout. Crustel does not need recompilation.
 
-GitHub Actions includes upstream Qt and Qt for Python archives in `licenses/sources` in the release ZIP. With unmodified official PySide6 Essentials wheels, run `python scripts/qt_sources.py` after building to prepare those archives locally. For customized libraries, verify that you supply matching sources, modifications and build instructions.
+Build distributable packages in a CPU environment (`uv sync --locked`). The GPU runtime is downloaded separately. GitHub Actions and `make installer` download five matching upstream archives into `licenses/sources`. For a manual build, run `python scripts/qt_sources.py` after PyInstaller and before creating the ZIP or installer.
+
+Packaging stops on missing license text, incomplete Qt sources, checksum mismatches or NVIDIA DLLs. When a dependency changes, review its license and notices before updating any fallback in `crustel/core/license_catalog.py`. If Qt was modified, provide the matching source, patches and build instructions. Automated checks do not establish license compliance.
+
+See [third-party licenses](licenses.en.md) for model cards and terms.
 
 ## Project files
 

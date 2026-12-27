@@ -31,4 +31,4 @@ Crustel は、撮りためたスクリーンショットや写真を整理でき
 
 [操作マニュアル](docs/index.md) · [インストールと初期設定](docs/start.md) · [タグ・日付・自然言語で検索](docs/search.md) · [類似ピックアップ](docs/similar.md) · [顔の分類・名前・統合](docs/faces.md) · [困ったとき](docs/troubleshooting.md) · [開発ガイド](docs/development.md)
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE) · [第三者ライセンス](docs/licenses.md)

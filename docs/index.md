@@ -31,3 +31,4 @@ Crustel は、撮りためたスクリーンショットや写真を整理でき
 - [キャッシュとPC移行](cache.md)
 - [困ったとき](troubleshooting.md)
 - [開発ガイド](development.md)
+- [第三者ライセンス](licenses.md)

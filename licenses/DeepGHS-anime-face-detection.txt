@@ -3,7 +3,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Crustel — DeepGHS anime face detection model
 
-Crustel downloads the face_detect_v1.4_s model weights from
+Crustel downloads the selected face_detect_v1.4_s or face_detect_v1.4_n model weights from
 deepghs/anime_face_detection on Hugging Face
 (https://huggingface.co/deepghs/anime_face_detection) on first use and
 runs them locally to locate avatar faces. The model is distributed by

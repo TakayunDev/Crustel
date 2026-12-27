@@ -137,7 +137,11 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 
 Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](https://github.com/TakayunDev/Crustel/blob/main/licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。
 
-GitHub Actions の配布用 ZIP には `licenses/sources` に Qt と Qt for Python のソースアーカイブを含めます。手元で同じ構成を用意するには、未変更の公式 PySide6 Essentials を使い、ビルド後に `python scripts/qt_sources.py` を実行します。独自ビルドの配布時には変更を含む対応ソースとビルド手順を別途確認してください。
+配布には CPU 環境（`uv sync --locked`）を使います。GPU ランタイムは別途取得します。GitHub Actions と `make installer` は、バージョンが一致する上流ソース5件を `licenses/sources` に取得します。手動ビルドでは PyInstaller 実行後、ZIP またはインストーラーを作る前に `python scripts/qt_sources.py` を実行してください。
+
+ライセンス本文の欠落、Qt ソースの不足、チェックサムの不一致、NVIDIA DLL の混入を検出すると配布処理を停止します。ライブラリ更新時は、配布元の条件と表示義務を再確認してから `crustel/core/license_catalog.py` の補完対象を更新してください。独自ビルドの Qt を配布する場合は、対応するソース、変更内容、ビルド手順を別途用意してください。自動検査だけではライセンスへの適合を保証できません。
+
+AI モデルの配布元と条件は[第三者ライセンス](licenses.md)を参照してください。
 
 ## ファイル構成
 

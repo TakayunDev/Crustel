@@ -87,7 +87,7 @@ from crustel.core.license_catalog import collect_licenses
 
 sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
 catalog = Path(CONF["workpath"]) / "licenses.json"
-catalog.write_text(json.dumps(collect_licenses(sources), ensure_ascii=False), encoding="utf-8")
+catalog.write_text(json.dumps(collect_licenses(sources, strict=True), ensure_ascii=False), encoding="utf-8")
 a.datas.append((catalog.name, str(catalog), "DATA"))
 # Keep dependency discovery and hooks, but load PyTorch from the selected runtime.
 def shared(entry):

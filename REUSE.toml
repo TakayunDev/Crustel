@@ -20,6 +20,11 @@ path = [
 SPDX-FileCopyrightText = "2026 Crustel contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
+[[annotations]]
+path = "docs/material-license.txt"
+SPDX-FileCopyrightText = "2016-2025 Martin Donath <martin.donath@squidfunk.com>"
+SPDX-License-Identifier = "MIT"
+
 # The license documents themselves permit verbatim copies only.
 [[annotations]]
 path = [

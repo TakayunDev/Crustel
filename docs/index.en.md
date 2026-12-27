@@ -31,3 +31,4 @@ Crustel analyzes images on your PC and does not upload them to the internet or e
 - [Cache and moving to another PC](cache.en.md)
 - [Troubleshooting](troubleshooting.en.md)
 - [Development guide](development.en.md)
+- [Third-party licenses](licenses.en.md)

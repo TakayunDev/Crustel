@@ -31,4 +31,4 @@ Crustel analyzes images on your PC and does not upload them to the internet or e
 
 [User guide](docs/index.en.md) · [Installation and setup](docs/start.en.md) · [Search by tag, date or description](docs/search.en.md) · [Similarity Picker](docs/similar.en.md) · [Face groups, names and merges](docs/faces.en.md) · [Troubleshooting](docs/troubleshooting.en.md) · [Development guide](docs/development.en.md)
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE) · [Third-party licenses](docs/licenses.en.md)

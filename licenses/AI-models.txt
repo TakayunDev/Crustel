@@ -1,0 +1,28 @@
+SPDX-FileCopyrightText: 2026 Crustel contributors
+SPDX-License-Identifier: Apache-2.0
+
+Crustel downloads model weights separately. Their licenses are listed below.
+モデルは別途ダウンロードされます。各モデルには以下の条件が適用されます。
+
+SmilingWolf/wd-vit-tagger-v3  (Apache-2.0)
+https://huggingface.co/SmilingWolf/wd-vit-tagger-v3
+SmilingWolf/wd-swinv2-tagger-v3  (Apache-2.0)
+https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3
+SmilingWolf/wd-convnext-tagger-v3  (Apache-2.0)
+https://huggingface.co/SmilingWolf/wd-convnext-tagger-v3
+deepghs/anime_face_detection  (MIT)
+https://huggingface.co/deepghs/anime_face_detection
+google/siglip2-base-patch16-224  (Apache-2.0)
+https://huggingface.co/google/siglip2-base-patch16-224
+google/siglip2-base-patch16-384  (Apache-2.0)
+https://huggingface.co/google/siglip2-base-patch16-384
+Mitsua/elan-mt-tiny-en-ja  (CC BY-SA 4.0)
+https://huggingface.co/Mitsua/elan-mt-tiny-en-ja
+Qwen/Qwen3-0.6B  (Apache-2.0)
+https://huggingface.co/Qwen/Qwen3-0.6B
+
+ElanMT Tiny by ELAN MITSUA Project / Abstract Engine.
+Crustel downloads the original model for inference.
+https://creativecommons.org/licenses/by-sa/4.0/
+https://www.apache.org/licenses/LICENSE-2.0
+See DeepGHS-anime-face-detection.txt for the MIT permission notice.

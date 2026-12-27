@@ -7,6 +7,7 @@ import argparse
 from pathlib import Path
 
 from make_version import generate_version
+from package_windows import check_distribution
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist-dir", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
+    check_distribution(args.dist_dir / "Crustel")
 
     version = generate_version().removeprefix("v")
 
