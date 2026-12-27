@@ -1103,10 +1103,21 @@ class QtGuiTests(TestCase):
             self.assertFalse(model.pending)
             # The final viewport must load even if no paint is delivered
             # (unexposed/offscreen viewport); finish_scroll cannot rely on it.
+            # Batched layout may also be unsettled when finish_scroll probes
+            # the viewport (Windows runner): the first probe round finds no
+            # row at all, which must not leave placeholders forever.
+            from PySide6.QtCore import QModelIndex
+            real_index_at = grid.indexAt
+            probes = {"count": 0}
+            def unsettled(point):
+                probes["count"] += 1
+                return QModelIndex() if probes["count"] <= 9 else real_index_at(point)
             grid.setUpdatesEnabled(False)
             try:
-                grid.scrollToBottom()
-                self.wait_for(lambda: paths[-1] in model.icons)
+                with patch.object(grid, "indexAt", side_effect=unsettled):
+                    grid.scrollToBottom()
+                    self.wait_for(lambda: paths[-1] in model.icons)
+                    self.wait_for(lambda: paths[490] in model.icons)
             finally:
                 grid.setUpdatesEnabled(True)
             self.assertFalse(model.scroll_idle.isActive())

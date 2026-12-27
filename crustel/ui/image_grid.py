@@ -73,6 +73,10 @@ class ImageList(QAbstractListModel):
         self.scroll_idle = QTimer(self)
         self.scroll_idle.setSingleShot(True)
         self.scroll_idle.timeout.connect(self.finish_scroll)
+        self.scroll_retry = QTimer(self)
+        self.scroll_retry.setSingleShot(True)
+        self.scroll_retry.timeout.connect(self.finish_scroll)
+        self.scroll_retries = 0
         self.scroll_start = 0
         self.preview_after = 0
         self.preview_slots = 0
@@ -98,6 +102,8 @@ class ImageList(QAbstractListModel):
     def replace(self, items, *, cards=None):
         self.cancel_pending()
         self.scroll_idle.stop()
+        self.scroll_retry.stop()
+        self.scroll_retries = 0
         self.scroll_distance = 0
         self.repaint_timer.stop()
         self.ready_rows.clear()
@@ -162,6 +168,8 @@ class ImageList(QAbstractListModel):
 
     def scrolling(self, view, distance):
         # Small trackpad deltas can add up to a fast fling. Keep slow browsing live.
+        self.scroll_retry.stop()
+        self.scroll_retries = 0
         now = monotonic()
         if now - self.scroll_start > .055:
             if self.scroll_idle.isActive() and self.scroll_distance < 72:
@@ -184,6 +192,10 @@ class ImageList(QAbstractListModel):
             self.cancel_outside(view)
 
     def finish_scroll(self):
+        if self.scroll_idle.isActive():
+            # A newer scroll is in flight; its idle timeout re-runs this.
+            # Requesting now would be dropped by the preview gate anyway.
+            return
         view = self.parent()
         self.cancel_outside(view)
         # Request the final viewport directly. Relying on the paint that
@@ -195,6 +207,7 @@ class ImageList(QAbstractListModel):
                 for x in (viewport.left(), viewport.center().x(), viewport.right())
                 for y in (viewport.top(), viewport.center().y(), viewport.bottom())]
         rows = [row for row in rows if row >= 0]
+        start = end = None
         if rows:
             # Probes can miss the ends of a partially filled final row;
             # extend over every neighbouring row the viewport intersects.
@@ -205,12 +218,37 @@ class ImageList(QAbstractListModel):
                 end += 1
             for row in range(start, end + 1):
                 self.request(self.index(row))
+        # Batched layout may not have settled when this runs (seen on the
+        # Windows runner): probes return no row, or miss the final row even
+        # though the scrollbar is already at the bottom, and no paint may
+        # follow to request them. Request the edge row directly and retry
+        # briefly until the geometry settles, instead of leaving
+        # placeholders forever.
+        bar = view.verticalScrollBar()
+        count = self.rowCount()
+        at_bottom = bar.maximum() > 0 and bar.value() >= bar.maximum()
+        at_top = bar.value() <= bar.minimum()
+        incomplete = bool(count) and (not rows
+                                      or (at_bottom and end < count - 1)
+                                      or (at_top and start > 0))
+        if count and at_bottom and (not rows or end < count - 1):
+            self.request(self.index(count - 1))
+        if count and at_top and (not rows or start > 0):
+            self.request(self.index(0))
+        if incomplete and self.scroll_retries < 40:
+            self.scroll_retries += 1
+            self.scroll_retry.start(50)
+        else:
+            self.scroll_retries = 0
         view.viewport().update()
 
     def cancel_outside(self, view):
         viewport = view.viewport().rect()
         for path, (number, job) in list(self.pending.items()):
-            if not viewport.intersects(view.visualRect(self.index(number))) and job.cancel():
+            rect = view.visualRect(self.index(number))
+            # An unlaid row has no valid rect yet; cancelling on that guess
+            # can drop the final viewport's thumbnails for good.
+            if rect.isValid() and not viewport.intersects(rect) and job.cancel():
                 del self.pending[path]
 
     def _loaded(self, items, size, number, path, image):
