@@ -1085,16 +1085,21 @@ class QtGuiTests(TestCase):
         self.assertEqual(notifications[-1], (0, 0))
 
     def test_fast_scroll_defers_intermediate_rows_and_fills_final_viewport(self):
-        from crustel.ui.image_grid import decode
+        from crustel.ui.image_grid import ImageGrid, decode
 
-        grid = self.viewer.grid
+        # A late resize of the main window can restart batched layout and
+        # clamp the scrollbar while the test is waiting for the last row.
+        grid = ImageGrid(self.win.tasks, size=96)
+        grid.setFixedSize(800, 600)
+        self.addCleanup(grid.close)
+        grid.show()
         model = grid.images
         paths = [self.root / f"jump-{i}.png" for i in range(500)]
         image = decode(self.files[0], 128)
         with patch("crustel.ui.image_grid.decode", return_value=image) as reader:
             model.replace([(p.name, p) for p in paths])
             self.wait_for_grid_layout(grid)
-            self.wait_for(lambda: paths[0] in model.icons)
+            self.wait_for(lambda: paths[0] in model.icons and not model.pending)
             reader.reset_mock()
             bar = grid.verticalScrollBar()
             bar.setValue(bar.maximum() // 2)
@@ -1116,12 +1121,18 @@ class QtGuiTests(TestCase):
             try:
                 with patch.object(grid, "indexAt", side_effect=unsettled):
                     grid.scrollToBottom()
-                    self.wait_for(lambda: paths[-1] in model.icons)
-                    self.wait_for(lambda: paths[490] in model.icons)
+                    self.assertEqual(bar.value(), bar.maximum())
+                    viewport = grid.viewport().rect()
+                    visible = {path for row, path in enumerate(paths)
+                               if viewport.intersects(grid.visualRect(model.index(row)))}
+                    self.assertIn(paths[-1], visible)
+                    self.assertIn(paths[490], visible)
+                    self.wait_for(lambda: visible.issubset(model.icons))
             finally:
                 grid.setUpdatesEnabled(True)
             self.assertFalse(model.scroll_idle.isActive())
-            self.assertTrue(all(paths.index(call.args[0]) > 400 for call in reader.call_args_list))
+            decoded = {call.args[0] for call in reader.call_args_list}.intersection(paths)
+            self.assertTrue(visible <= decoded <= set(paths[401:]))
             self.assertFalse(model.icons[paths[-1]].isNull())
 
     def test_scroll_skips_queued_thumbnails_and_reloads_on_return(self):
