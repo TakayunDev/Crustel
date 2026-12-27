@@ -346,6 +346,8 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.face_minimum.setValue(store.value("analysis/minimumPhotos", 3, type=int))
         self.classifier.hide_sparse.setChecked(store.value("analysis/hideSparse", False, type=bool))
         self.classifier.toggle_faces()
+        self.classifier.location.setChecked(store.value("analysis/categoriesExpanded", True, type=bool))
+        self.classifier.update_location()
         self.viewer.face_toggle.setChecked(store.value("viewer/face_boxes", True, type=bool))
         geometry = store.value("main")
         if isinstance(geometry, QByteArray):
@@ -366,6 +368,7 @@ class SingleWindowLauncher(QMainWindow):
         store.setValue("analysis/faces", self.classifier.face_check.isChecked())
         store.setValue("analysis/faceGrid", self.classifier.expand_faces.isChecked())
         store.setValue("analysis/faceSize", self.classifier.face_strip.iconSize().width())
+        store.setValue("analysis/categoriesExpanded", self.classifier.location.isChecked())
         store.setValue("analysis/expanded", self.classifier.faces.isChecked())
         store.setValue("analysis/minimumPhotos", self.classifier.face_minimum.value())
         store.setValue("analysis/hideSparse", self.classifier.hide_sparse.isChecked())

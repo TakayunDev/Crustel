@@ -39,7 +39,7 @@ Open **Details** to see the effective settings. Custom lets you change thumbnail
 
 ## Change how categories are grouped
 
-Use the selector beside the category list. Crustel remembers the selection on restart.
+Open **⋯** beside the category list to select a view. Crustel remembers the selection on restart.
 
 - **Standard** uses saved categories. Analysis compares the main event and clothing tags and groups scenery by setting. Run ordinary category analysis to update existing labels using cached features.
 - **People & framing** estimates the number of people from tags, then groups by composition. The estimate can differ from the number of detected faces.
@@ -60,11 +60,11 @@ Settings lets you choose models for tagging, face detection, face embeddings and
 
 **Avatar** detects up to eight faces per image with an anime face-detection model (DeepGHS `deepghs/anime_face_detection`, MIT; downloaded on first use) and compares the closest pair of head crops with the WD model. It compares cropped features and hair and eye tags with a default tag weight of 20%. Small or occluded faces can still be missed or duplicated. Searches fall back to tags when the query has no detectable face. Clearing the cache removes the saved features in `avatar_features.sqlite3`.
 
-In **Image analysis**, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face and choose **Rename**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory until you explicitly delete **Face group data**.
+In **Image analysis**, open the gear menu, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face and choose **Rename**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory until you explicitly delete **Face group data**.
 
 Run **Faces** once to upgrade existing albums. Face positions are re-detected with the new model, and names and merged groups are inherited from the nearest previous face in each photo. Each image has an ID and a detection count. Each detection has its own face ID, bounding box, face-detection confidence score and group ID. The same avatar in different photos has distinct face IDs.
 
-Search by name or ID, filter by naming status or low photo count, and sort by count, name, capture date or the order images entered the face database. Capture dates use VRChat filenames when available and modification times otherwise. Use **Grid** to wrap cards and Ctrl + wheel to resize them.
+Use the magnifying glass to search by name or ID. Open **⋯** to filter by naming status or low photo count, and sort by count, name, capture date or the order images entered the face database. Capture dates use VRChat filenames when available and modification times otherwise. Use **Grid** to wrap cards and Ctrl + wheel to resize them.
 
 Right-click **Choose cover** to pin a face or restore automatic selection. In **Organize**, the reference stays visible above the list. Check similar groups and confirm the merge. A yellow ! marks groups below the configured photo threshold.
 

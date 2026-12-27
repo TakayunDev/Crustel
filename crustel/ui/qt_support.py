@@ -113,6 +113,14 @@ class IconButton(QPushButton):
                 p.drawPolygon([QPoint(x, y) for x, y in
                                [(-9, -7), (-3, -7), (0, -4), (9, -4), (9, 7), (-9, 7)]])
                 p.drawLine(-9, -1, 9, -1)
+            elif self.symbol == "down":
+                p.drawLine(-5, -2, 0, 3)
+                p.drawLine(0, 3, 5, -2)
+            elif self.symbol == "more":
+                p.setPen(Qt.NoPen)
+                p.setBrush(self.palette().buttonText())
+                for x in (-6, 0, 6):
+                    p.drawEllipse(x - 2, -2, 4, 4)
             elif self.symbol == "settings":
                 p.drawEllipse(-6, -6, 12, 12)
                 p.drawEllipse(-2, -2, 4, 4)

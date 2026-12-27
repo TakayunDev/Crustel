@@ -224,7 +224,7 @@
   "faces.options": "Gesichtsliste und Warnungen",
   "faces.minimum": "Warnen bei weniger Fotos als",
   "faces.hide_sparse": "Kleinere Gruppen ausblenden",
-  "faces.hidden": "Alle Gruppen sind ausgeblendet. Filter über das Zahnrad ändern.",
+  "faces.hidden": "Keine passenden Gesichter. Suche und Filter unter ⋯ prüfen.",
   "faces.sparse_warning": "⚠ {count} Gruppen haben weniger als {threshold} Fotos. Bei wenigen Beispielen sind Fehler schwer zu erkennen. Eine falsche Zusammenführung kann neue Fotos falsch zuordnen. Bitte vorher prüfen.",
   "faces.merge": "Gesichter verbinden",
   "faces.merge_prompt": "{groups} Gruppen mit {photos} Fotos zusammenführen. Welche Gruppe soll bleiben?",

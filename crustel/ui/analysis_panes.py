@@ -549,7 +549,7 @@ class ClassifierPane(WorkerPane):
         self.live = None
         self.tags_ready.connect(self.merge_batch)
         self.state_changed.connect(self.finish_preview)
-        self.rebuild_btn = button("", self.confirm_rebuild)
+        self.rebuild_btn = button("", self.rebuild_from_menu)
         self.categories = ImageGrid(tasks, size=256)
         self.categories.use_preview_list()
         self.categories.setMinimumHeight(64)
@@ -558,7 +558,9 @@ class ClassifierPane(WorkerPane):
         self.categories.setContextMenuPolicy(Qt.NoContextMenu)
         self.up = button("↑", self.go_up)
         self.categories.backRequested.connect(self.up.click)
-        self.location = label()
+        self.location = button("", self.update_location)
+        self.location.setCheckable(True)
+        self.location.setChecked(True)
         self.category_mode = ThemedComboBox()
         for mode in category_views.MODES:
             self.category_mode.addItem("", mode)
@@ -567,7 +569,6 @@ class ClassifierPane(WorkerPane):
         self.saved_categories = ({}, {})
         self.view_generation = 0
         self.category_language = get_language()
-        self.location.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.groups = {}
         self.locations = {}
         self.level = ()
@@ -595,7 +596,7 @@ class ClassifierPane(WorkerPane):
         self.minimum_label = label()
         options.addWidget(row(self.minimum_label, self.face_minimum))
         options.addWidget(self.hide_sparse)
-        self.face_options_btn = IconButton("settings", lambda: show_popup(self.face_options, self.face_options_btn))
+        self.face_options_btn = IconButton("more", lambda: show_popup(self.face_options, self.face_options_btn))
         self.hide_sparse.toggled.connect(self.refresh_face_visibility)
         self.face_minimum.valueChanged.connect(self.refresh_face_visibility)
         self.face_query = QLineEdit()
@@ -608,11 +609,10 @@ class ClassifierPane(WorkerPane):
             for key in keys:
                 control.addItem("", key)
             control.currentIndexChanged.connect(self.change_face_view)
-        for control in (self.face_query, self.face_filter, self.face_order):
-            control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.face_search = IconButton("search", self.toggle_face_search)
+        self.face_search.setCheckable(True)
         self.organize = button("", self.toggle_organize)
         self.organize.setCheckable(True)
-        self.face_tools = row(self.face_query, self.face_filter, self.face_order, self.organize)
         self.reference_icon = label()
         self.reference_icon.setFixedSize(48, 48)
         self.reference_text = label()
@@ -660,21 +660,65 @@ class ClassifierPane(WorkerPane):
         self.face_count.setRange(-1, 8)
         self.face_count.setValue(-1)
         self.face_count.valueChanged.connect(self.filter_faces)
-        self.layout_box.addWidget(row(self.run_btn, self.rebuild_btn, None, self.stop_btn))
-        self.layout_box.addWidget(row(self.category_check, self.face_check, None))
-        self.add_progress()
+        self.run_menu, self.run_more = self.options_popup("down", self.rebuild_btn, align_left=True)
+        self.analysis_options, self.analysis_settings = self.options_popup(
+            "settings", self.category_check, self.face_check)
+        self.category_options, self.category_more = self.options_popup("more", self.category_mode)
+        options.insertWidget(0, self.face_count)
+        options.insertWidget(1, row(self.face_filter, self.face_order))
+        options.insertWidget(2, row(self.similar_faces, self.expand_faces))
+        self.similar_faces.clicked.connect(self.face_options.hide)
+        self.expand_faces.clicked.connect(self.face_options.hide)
+        self.category_mode.activated.connect(self.category_options.hide)
+        for header in (self.faces, self.location):
+            header.setObjectName("analysisSection")
+            header.setFixedHeight(30)
+            header.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+        run = row(self.run_btn, self.run_more)
+        run.layout().setSpacing(2)
+        self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings))
+        self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(self.filter_row)
-        self.layout_box.addWidget(row(self.faces, None, self.face_count, self.similar_faces, self.expand_faces, self.face_options_btn))
-        self.layout_box.addWidget(self.face_tools)
+        self.layout_box.addWidget(row(self.faces, self.face_search, self.organize, self.face_options_btn))
+        self.layout_box.addWidget(self.face_query)
         self.layout_box.addWidget(self.reference_row)
         self.layout_box.addWidget(self.empty_faces)
         self.layout_box.addWidget(self.face_strip)
-        self.layout_box.addWidget(row(self.up, self.location, self.category_mode))
+        self.layout_box.addWidget(row(self.location, self.up, self.category_more))
         self.layout_box.addWidget(self.categories, 1)
+        self.category_spacer = self.layout_box.count()
+        self.layout_box.addStretch(0)
+        self.log.add_to(self.layout_box)
         self.generation = 0
         self.refresh_language()
 
+    def options_popup(self, symbol, *controls, align_left=False):
+        panel = QFrame(self, Qt.Popup)
+        panel.setFrameShape(QFrame.StyledPanel)
+        layout = QVBoxLayout(panel)
+        for control in controls:
+            layout.addWidget(control)
+        trigger = IconButton(symbol, lambda: show_popup(panel, trigger, align_left=align_left))
+        return panel, trigger
+
+    def rebuild_from_menu(self):
+        self.run_menu.hide()
+        self.confirm_rebuild()
+
+    def toggle_face_search(self):
+        opened = self.face_search.isChecked()
+        self.face_query.setVisible(opened)
+        if opened:
+            self.face_query.setFocus()
+        else:
+            self.face_query.clear()
+
     def refresh_language(self):
+        self.analysis_settings.describe("settings.title")
+        self.run_more.describe("classifier.rebuild")
+        self.category_more.describe("category.mode")
+        self.face_search.describe("faces.query")
         self.category_check.setText(t("analysis.categories"))
         self.face_check.setText(t("faces.run"))
         self.empty_faces.setText(t("faces.empty"))
@@ -701,7 +745,7 @@ class ClassifierPane(WorkerPane):
         self.face_count.setToolTip(t("faces.filter"))
         self.setTitle(t("classifier.title"))
         self.log_btn.refresh_language()
-        self.run_btn.setText(t("classifier.run"))
+        self.run_btn.setText("▶  " + t("classifier.run"))
         self.rebuild_btn.setText(t("classifier.rebuild"))
         self.refresh_stop()
         self.up.setToolTip(t("common.back"))
@@ -717,9 +761,15 @@ class ClassifierPane(WorkerPane):
 
     def update_location(self):
         title = " / ".join(self.level) or t("classifier.categories")
-        self.location.setText(title)
+        opened = self.location.isChecked()
+        count = len(self.groups.get(self.level[0], {})) if self.level else len(self.groups)
+        self.location.setText(f"{'▾' if opened else '▸'} {title}  {count}")
         self.location.setToolTip(title)
+        self.categories.setVisible(opened)
+        self.up.setVisible(opened and bool(self.level))
         self.up.setEnabled(bool(self.level))
+        self.category_more.setVisible(opened)
+        self.layout_box.setStretch(self.category_spacer, 0 if opened else 1)
 
     def ensure_choice(self, checked, other):
         if not checked and not other.isChecked():
@@ -731,7 +781,9 @@ class ClassifierPane(WorkerPane):
         shown = len(self.face_keys)
         total = str(count) if shown == count else f"{shown}/{count}"
         self.faces.setText(f"{'▾' if opened else '▸'} {t('faces.tab')}  {total}")
-        self.face_tools.setVisible(opened and bool(count))
+        self.face_search.setVisible(opened and bool(count))
+        self.face_query.setVisible(opened and bool(count) and self.face_search.isChecked())
+        self.organize.setVisible(opened and (shown > 1 or self.organize.isChecked()))
         self.organize.setEnabled(not self.loading_vectors and (shown > 1 or self.organize.isChecked()))
         self.reference_row.setVisible(opened and self.face_strip.organizing)
         self.face_options_btn.setVisible(opened)
@@ -873,7 +925,7 @@ class ClassifierPane(WorkerPane):
         grid.organizing = active
         grid.checked = {0} if active else set()
         grid.setSelectionMode(QListView.NoSelection if active else QListView.ExtendedSelection)
-        for control in (self.face_order, self.face_filter, self.face_query, self.face_options_btn):
+        for control in (self.face_order, self.face_filter, self.face_query, self.face_search, self.face_options_btn):
             control.setEnabled(not active)
         self.similar_faces.setEnabled(not active and not self.loading_vectors)
         self.reference_row.setVisible(active and self.faces.isChecked())
@@ -1399,6 +1451,9 @@ class ClassifierPane(WorkerPane):
         self.merge_btn.setEnabled(self.run_btn.isEnabled())
         self.face_strip.images.editable = self.run_btn.isEnabled()
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
+        self.run_more.setVisible(self.run_btn.isEnabled())
+        self.analysis_settings.setVisible(self.run_btn.isEnabled())
+        self.progress.setVisible(not self.run_btn.isEnabled())
         super().refresh_stop()
 
     def confirm_rebuild(self):

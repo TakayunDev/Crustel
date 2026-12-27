@@ -1364,6 +1364,35 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.mode, mode)
             self.assertEqual(view.image_files, self.files[1:])
 
+    def test_compact_analysis_controls(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        self.assertTrue(pane.progress.isHidden())
+        self.assertTrue(pane.filter_row.isHidden())
+        self.assertTrue(pane.log.isHidden())
+        self.assertIs(pane.rebuild_btn.parentWidget(), pane.run_menu)
+        self.assertIs(pane.face_check.parentWidget(), pane.analysis_options)
+        self.assertIs(pane.category_mode.parentWidget(), pane.category_options)
+        self.assertIs(pane.face_count.parentWidget(), pane.face_options)
+        pane.location.click()
+        self.assertTrue(pane.categories.isHidden())
+        pane.location.click()
+        self.assertFalse(pane.categories.isHidden())
+        pane.face_groups = {1: ("Mina", self.files[:1]), 2: ("", self.files[1:])}
+        pane.display_faces()
+        self.assertTrue(pane.face_query.isHidden())
+        pane.face_search.click()
+        self.assertFalse(pane.face_query.isHidden())
+        pane.face_query.setText("min")
+        self.assertEqual(pane.face_keys, [1])
+        pane.face_search.click()
+        self.assertTrue(pane.face_query.isHidden())
+        self.assertEqual(set(pane.face_keys), {1, 2})
+        pane.face_strip.select(0)
+        self.assertFalse(pane.filter_row.isHidden())
+        pane.clear_btn.click()
+        self.assertTrue(pane.filter_row.isHidden())
+
     def test_face_scroll_stays_put_on_selection_and_rename(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[0] in pane.locations)

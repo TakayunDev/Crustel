@@ -224,7 +224,7 @@
   "faces.options": "臉孔清單與合併警告",
   "faces.minimum": "相片數低於此值時警告",
   "faces.hide_sparse": "隱藏低於此值的群組",
-  "faces.hidden": "所有群組皆已隱藏。請點選齒輪調整篩選條件。",
+  "faces.hidden": "沒有符合的臉孔。請檢查搜尋內容和「⋯」中的篩選條件。",
   "faces.sparse_warning": "⚠ 有 {count} 個群組的相片少於 {threshold} 張。樣本較少時難以判斷分類是否準確，錯誤合併可能造成新增相片分類錯誤。請確認後再合併。",
   "faces.merge": "合併臉孔",
   "faces.merge_prompt": "將合併 {groups} 個群組（共 {photos} 張相片）。請選擇要保留的群組。",

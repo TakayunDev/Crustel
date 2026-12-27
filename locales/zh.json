@@ -224,7 +224,7 @@
   "faces.options": "人脸列表和合并警告",
   "faces.minimum": "照片数低于此值时警告",
   "faces.hide_sparse": "隐藏低于此值的分组",
-  "faces.hidden": "所有分组均已隐藏。请点击齿轮调整筛选条件。",
+  "faces.hidden": "没有匹配的人脸。请检查搜索内容和「⋯」中的筛选条件。",
   "faces.sparse_warning": "⚠ 有 {count} 个分组的照片少于 {threshold} 张。样本较少时难以判断分类是否准确，错误合并可能导致新增照片分类错误。请确认后再合并。",
   "faces.merge": "合并人脸",
   "faces.merge_prompt": "将合并 {groups} 个分组（共 {photos} 张照片）。请选择要保留的分组。",
