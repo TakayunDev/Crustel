@@ -116,7 +116,7 @@ class Runtimes:
     def ready(self, variant):
         folder = self.folder(variant)
         return all((folder / name).is_file() for name in (
-            ".complete", "torch/__init__.py", "torchvision/__init__.py",
+            ".complete", "torch/__init__.py", "torchvision/__init__.py", "torchgen/__init__.py",
             "torch/lib/torch_cuda.dll" if variant == "gpu" else "torch/lib/torch_cpu.dll",
         ))
 

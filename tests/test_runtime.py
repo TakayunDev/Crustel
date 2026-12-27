@@ -20,7 +20,8 @@ class RuntimeTests(TestCase):
         root = Path(tmp.name)
         data = io.BytesIO()
         with ZipFile(data, "w") as archive:
-            for name in ("torch/__init__.py", "torchvision/__init__.py", "torch/lib/torch_cpu.dll"):
+            for name in ("torch/__init__.py", "torchvision/__init__.py", "torchgen/__init__.py",
+                         "torch/lib/torch_cpu.dll"):
                 archive.writestr(name, b"test")
         self.content = data.getvalue()
         digest = hashlib.sha256(self.content).hexdigest()
@@ -46,6 +47,12 @@ class RuntimeTests(TestCase):
         self.manager.remove("cpu")
         self.assertFalse(self.manager.ready("cpu"))
         self.assertIsNone(self.manager.selected())
+
+    def test_missing_torchgen_requires_repair(self):
+        self.partial.write_bytes(self.content)
+        self.manager.install("cpu", lambda _: None)
+        (self.manager.folder("cpu") / "torchgen/__init__.py").unlink()
+        self.assertFalse(self.manager.ready("cpu"))
 
     def test_bad_repair_preserves_previous_install(self):
         self.partial.write_bytes(self.content)

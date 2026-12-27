@@ -1084,6 +1084,49 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: self.files[0] in model.icons)
         self.assertEqual(notifications[-1], (0, 0))
 
+    def test_bundled_gui_activates_translation_runtime_before_window(self):
+        from crustel.ui import launcher
+
+        with (patch.object(sys, "frozen", True, create=True),
+              patch.object(sys, "argv", ["Crustel.exe"]),
+              patch.object(launcher, "MANIFEST"),
+              patch.object(launcher, "QApplication"),
+              patch.object(launcher, "Runtimes") as runtimes,
+              patch.object(launcher, "SingleWindowLauncher") as window):
+            manager = runtimes.return_value
+            manager.selected.return_value = "cpu"
+
+            def create_window():
+                manager.activate.assert_called_once_with("cpu")
+                return window.return_value
+
+            window.side_effect = create_window
+            launcher.main()
+            window.assert_called_once()
+
+    def test_windowed_progress_reaches_log_and_releases_display_lock(self):
+        from threading import RLock
+        from tqdm import tqdm
+        from crustel.ui.launcher import WindowedStderr
+
+        log = self.win.classifier.log
+        stream = WindowedStderr()
+        stream.forward_to(log)
+
+        def load():
+            with tqdm(total=2, desc="Loading model", mininterval=0) as progress:
+                progress.update()
+                progress.update()
+
+        lock = RLock()
+        with patch.object(sys, "stderr", stream), patch.object(tqdm, "_lock", lock, create=True):
+            self.win.tasks.pool.submit(load).result(timeout=5)
+            self.assertTrue(lock.acquire(timeout=1))
+            lock.release()
+            self.assertTrue(stream.lines)
+        self.wait_for(lambda: "Loading model: 100%" in log.toPlainText())
+        self.assertEqual(log.toPlainText().count("Loading model:"), 1)
+
     def test_fast_scroll_defers_intermediate_rows_and_fills_final_viewport(self):
         from crustel.ui.image_grid import ImageGrid, decode
 

@@ -43,7 +43,8 @@ def package(dist: Path, version: str):
     check_qt(root)
     if json.loads((internal / "app_version.json").read_text("utf-8"))["version"] != version:
         raise ValueError("Bundle version does not match app_version.json")
-    for name in ("licenses.json", "LICENSE", "build_commit.txt", "locales/ja.json", "assets/crustel.ico"):
+    for name in ("licenses.json", "LICENSE", "build_commit.txt", "locales/ja.json", "assets/crustel.ico",
+                 "kernels/_internals/python_depends.json"):
         if not (internal / name).is_file():
             raise FileNotFoundError(name)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

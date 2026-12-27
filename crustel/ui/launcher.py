@@ -3,6 +3,7 @@
 
 """Main window and desktop application setup."""
 import json
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 import subprocess
@@ -940,6 +941,36 @@ def confirm_cache_cleanup():
             QMessageBox.warning(None, "Crustel", t("uninstall.failed"))
 
 
+class WindowedStderr:
+    """Keep tqdm writes safe in console-free builds, even during shutdown."""
+    encoding = "utf-8"
+
+    def __init__(self):
+        self.lines = deque(maxlen=1200)
+
+    def write(self, text):
+        # Never call Qt while a worker holds tqdm's display lock.
+        for line in text.replace("\x1b[A", "").splitlines():
+            if line.strip():
+                self.lines.append(line)
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
+
+    def forward_to(self, log):
+        def drain():
+            for _ in range(min(50, len(self.lines))):
+                log.appendPlainText(self.lines.popleft())
+
+        timer = QTimer(log)
+        timer.timeout.connect(drain)
+        timer.start(100)
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Crustel")
@@ -964,7 +995,16 @@ def main():
             set_language(load_settings().lang)
             if not configure():
                 return 0
+            variant = manager.selected()
+        # Category and tag translation runs in the GUI process, not --worker.
+        manager.activate(variant)
+    # PyInstaller console=False leaves stderr unset. A failed display()
+    # can strand tqdm's lock and block the GUI during progress bar cleanup.
+    if sys.stderr is None:
+        sys.stderr = WindowedStderr()
     window = SingleWindowLauncher()
+    if isinstance(sys.stderr, WindowedStderr):
+        sys.stderr.forward_to(window.classifier.log)
     app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)
     window.show()
     return app.exec()
