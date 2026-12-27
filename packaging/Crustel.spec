@@ -52,6 +52,7 @@ for package in (
     'pandas',
     'timm',
     'tokenizers',
+    'sentencepiece',
     'huggingface_hub',
     'tqdm',
     'torch',

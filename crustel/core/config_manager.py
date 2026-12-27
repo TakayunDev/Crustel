@@ -78,6 +78,12 @@ SEMANTIC_MODELS = {
     "google/siglip2-base-patch16-384": ("f775b65a79762255128c981547af89addcfe0f88", 384),
 }
 DEFAULT_SEMANTIC_MODEL = next(iter(SEMANTIC_MODELS))
+ELAN_MODEL = "Mitsua/elan-mt-tiny-en-ja"
+QWEN_MODEL = "Qwen/Qwen3-0.6B"
+TRANSLATION_MODELS = {
+    ELAN_MODEL: ("b6d2a119e8742c20a0007420a0d9209b6a9bb753", "ElanMT Tiny · 34 MB"),
+    QWEN_MODEL: ("c1899de289a04d12100db370d81485cdf75e47ca", "Qwen3-0.6B · 1.5 GB"),
+}
 
 PICTURES_DIR = _get_windows_pictures_dir()
 DEFAULT_CACHE_DIR = _get_windows_cache_dir()
@@ -148,6 +154,7 @@ class LauncherSettings:
     face_detector: str = DEFAULT_DETECTOR
     face_model: str = ""
     semantic_model: str = DEFAULT_SEMANTIC_MODEL
+    translation_model: str = ELAN_MODEL
 
     @property
     def face_encoder(self):
@@ -185,6 +192,7 @@ class LauncherSettings:
             face_detector=self.face_detector if self.face_detector in tuple(FACE_DETECTORS) else DEFAULT_DETECTOR,
             face_model=self.face_model if self.face_model in TAG_MODELS else "",
             semantic_model=self.semantic_model if self.semantic_model in tuple(SEMANTIC_MODELS) else DEFAULT_SEMANTIC_MODEL,
+            translation_model=self.translation_model if self.translation_model in tuple(TRANSLATION_MODELS) else ELAN_MODEL,
             auto_analyze=self.auto_analyze,
             viewer_profile=self.viewer_profile if self.viewer_profile in PROFILES else "standard",
             viewer_custom=ViewerLimits.from_dict(asdict(self.viewer_custom)),
@@ -208,6 +216,7 @@ class LauncherSettings:
             "face_detector": n.face_detector,
             "face_model": n.face_model,
             "semantic_model": n.semantic_model,
+            "translation_model": n.translation_model,
             "auto_analyze": n.auto_analyze,
             "cpu_percent": n.cpu_percent,
             "gpu_limit": n.gpu_limit,
@@ -276,6 +285,7 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
         d.face_detector = data.get("face_detector", DEFAULT_DETECTOR)
         d.face_model = data.get("face_model", "")
         d.semantic_model = data.get("semantic_model", DEFAULT_SEMANTIC_MODEL)
+        d.translation_model = data.get("translation_model", ELAN_MODEL)
         d.auto_analyze = data.get("auto_analyze") is True
         if "cpu_percent" in data:
             d.cpu_percent = data["cpu_percent"]

@@ -39,9 +39,9 @@ Open **Details** to see the effective settings. Custom lets you change thumbnail
 
 ## Change how categories are grouped
 
-Open **⋯** beside the category list to select a view. Crustel remembers the selection on restart.
+Open **⋯** beside the category list to select a view. Crustel remembers the selection on restart. Use the magnifying glass to filter by name or original ID. Matches in subcategories also show their parent.
 
-- **Standard** uses saved categories. Analysis compares the main event and clothing tags and groups scenery by setting. Run ordinary category analysis to update existing labels using cached features.
+- **Standard** uses saved categories. In Japanese, choose **Category and tag translation model** in Settings. [ElanMT Tiny](https://huggingface.co/Mitsua/elan-mt-tiny-en-ja) (default, about 34 MB) translates distinctive tags in batches. [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) (about 1.5 GB) generates photo titles. Both run locally. The app asks before downloading missing models. Retry from **⋯** beside the category list. In the Japanese UI, **翻訳** beside Tags adds searchable Japanese names alongside the original tags. Existing aliases are reused and the selected model translates remaining tags. Titles are cached per model in `category_names.sqlite3` until the tag profile changes substantially. Original IDs remain visible if generation is unavailable. Analysis compares the main event and clothing tags and groups scenery by setting. Run ordinary category analysis to update existing labels using cached features.
 - **People & framing** estimates the number of people from tags, then groups by composition. The estimate can differ from the number of detected faces.
 - **Place & time** groups by setting, then by time of day.
 - **Outfit** groups by clothing style, then by garment.

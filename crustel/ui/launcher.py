@@ -26,7 +26,7 @@ from crustel.collection.discoveries import level
 from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
-from crustel.core.config_manager import FACE_DETECTORS, SEMANTIC_MODELS
+from crustel.core.config_manager import FACE_DETECTORS, SEMANTIC_MODELS, TRANSLATION_MODELS
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
@@ -160,6 +160,11 @@ class SettingsDialog(QDialog, FolderControls):
             self.semantic_model.addItem(f"SigLIP 2 Base · {size} × {size}", model)
         self.semantic_model.setCurrentIndex(self.semantic_model.findData(settings.semantic_model))
         form.addRow(t("viewer.semantic"), self.semantic_model)
+        self.translation_model = ThemedComboBox()
+        for model, (_, title) in TRANSLATION_MODELS.items():
+            self.translation_model.addItem(title, model)
+        self.translation_model.setCurrentIndex(self.translation_model.findData(settings.translation_model))
+        form.addRow(t("settings.translation_model"), self.translation_model)
         hint = label(t("settings.tag_model_hint"), muted=True)
         hint.setWordWrap(True)
         form.addRow(hint)
@@ -255,6 +260,7 @@ class SettingsDialog(QDialog, FolderControls):
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
                        face_detector=self.detector.currentData(), face_model=self.face_model.currentData(),
                        semantic_model=self.semantic_model.currentData(),
+                       translation_model=self.translation_model.currentData(),
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
@@ -348,6 +354,7 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.toggle_faces()
         self.classifier.location.setChecked(store.value("analysis/categoriesExpanded", True, type=bool))
         self.classifier.update_location()
+        self.viewer.translate_tags.setChecked(store.value("viewer/translateTags", False, type=bool))
         self.viewer.face_toggle.setChecked(store.value("viewer/face_boxes", True, type=bool))
         geometry = store.value("main")
         if isinstance(geometry, QByteArray):
@@ -372,6 +379,7 @@ class SingleWindowLauncher(QMainWindow):
         store.setValue("analysis/expanded", self.classifier.faces.isChecked())
         store.setValue("analysis/minimumPhotos", self.classifier.face_minimum.value())
         store.setValue("analysis/hideSparse", self.classifier.hide_sparse.isChecked())
+        store.setValue("viewer/translateTags", self.viewer.translate_tags.isChecked())
         store.setValue("viewer/face_boxes", self.viewer.face_toggle.isChecked())
         for key, grid in self.thumbnail_grids.items():
             store.setValue(key, grid.zoom_level)
@@ -507,6 +515,8 @@ class SingleWindowLauncher(QMainWindow):
         self.file_menu.insertMenu(self.actions_by_key["menu.reset_layout"], self.cache_menu)
 
     def cache_busy(self, kind):
+        if kind in ("models", "results") and self.classifier.naming_busy():
+            return True
         if (not self.classifier.run_btn.isEnabled() or not self.picker.run_btn.isEnabled()
                 or self.viewer.semantic_stop is not None):
             return True
@@ -739,11 +749,17 @@ class SingleWindowLauncher(QMainWindow):
                              self.classifier.face_strip):
                     grid.images.trim_icons()
             limits = {name: getattr(updated, name) for name in
-                      ("cpu_percent", "gpu_limit", "viewer_profile", "viewer_custom")}
+                      ("cpu_percent", "gpu_limit", "viewer_profile", "viewer_custom", "translation_model")}
             if replace(self.settings, **limits) == updated:
-                # Keep results from a running worker valid when only limits change.
+                # Re-label the existing albums without interrupting image analysis.
+                renamed = self.settings.translation_model != updated.translation_model
                 for name, value in limits.items():
                     setattr(self.settings, name, value)
+                if renamed:
+                    self.viewer.update_tag_translation()
+                    self.classifier.generated_titles = {}
+                    self.classifier.refresh_titles()
+                    self.classifier.schedule_naming()
             else:
                 self.settings = updated
                 self.classifier.result_key = None

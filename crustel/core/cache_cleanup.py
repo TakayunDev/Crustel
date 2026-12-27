@@ -10,8 +10,9 @@ import re
 import sqlite3
 from zipfile import BadZipFile, ZipFile
 
+from crustel.analysis import category_names
 from crustel.core.config_manager import (
-    FACE_DETECTORS, LEGACY_TAG_MODEL, SEMANTIC_MODELS, TAG_MODELS, LauncherSettings, model_repository,
+    ELAN_MODEL, TRANSLATION_MODELS, FACE_DETECTORS, LEGACY_TAG_MODEL, SEMANTIC_MODELS, TAG_MODELS, LauncherSettings, model_repository,
 )
 
 
@@ -42,6 +43,9 @@ def _model_files(root: Path, model: str):
             if _directory(revision) and re.fullmatch("[a-f0-9]{40}", revision.name):
                 for name in ("config.json", "tokenizer.json", "selected_tags.csv", "model.safetensors", "pytorch_model.bin"):
                     yield revision / name
+                if model == ELAN_MODEL:
+                    for filename in category_names.ELAN_FILES:
+                        yield revision / filename
                 if model == "deepghs/anime_face_detection":
                     for filename in FACE_DETECTORS:
                         path = revision / filename
@@ -75,6 +79,7 @@ def _analysis_files(settings, root):
             yield path
 
     for table, filename, expected in (
+        ("titles", category_names.DATABASE, ["category", "version", "profile", "title"]),
         ("vectors", "semantic.sqlite3", ["version", "path", "size", "stamp", "vector"]),
         ("photos", "collection.sqlite3", ["path", "stamp", "day", "world", "name"]),
         ("avatar_features", "avatar_features.sqlite3", ["model", "path", "stamp", "size", "vector"]),
@@ -131,6 +136,7 @@ def cache_files(settings: LauncherSettings, kind: str):
     if kind in ("models", "all"):
         repos = {model_repository(model) for model in TAG_MODELS}
         repos.update(SEMANTIC_MODELS)
+        repos.update(TRANSLATION_MODELS)
         repos.update((LEGACY_TAG_MODEL, "deepghs/anime_face_detection"))
         for repo in repos:
             for path in _model_files(root / "models", repo):
@@ -149,6 +155,7 @@ def clear_cache(settings: LauncherSettings, *, kind="all") -> bool:
     if kind in ("models", "all"):
         from crustel.analysis.semantic import get_encoder
         get_encoder.cache_clear()
+        category_names.get_generator.cache_clear()
     success = True
     try:
         for path in cache_files(settings, kind):

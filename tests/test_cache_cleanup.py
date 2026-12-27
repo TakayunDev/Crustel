@@ -64,6 +64,28 @@ class CacheCleanupTests(unittest.TestCase):
         self.assertFalse(any(path.exists() for path in weights))
         self.assertTrue(all(path.read_bytes() == b"keep" for path in saved))
 
+    def test_translation_model_cleanup_preserves_generated_titles(self):
+        from crustel.analysis import category_names
+        from crustel.core.config_manager import TRANSLATION_MODELS, ELAN_MODEL
+        files = []
+        for repo, (revision, _) in TRANSLATION_MODELS.items():
+            folder = self.root / "models" / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
+            folder.mkdir(parents=True)
+            extra = category_names.ELAN_FILES if repo == ELAN_MODEL else ("tokenizer.json",)
+            for name in ("model.safetensors", "config.json", *extra):
+                files.append(folder / name)
+                files[-1].write_bytes(b"model")
+        titles = self.root / category_names.DATABASE
+        with closing(sqlite3.connect(titles)) as db:
+            db.execute("CREATE TABLE titles(category TEXT, version TEXT, profile TEXT, title TEXT)")
+        with patch.object(category_names.get_generator, "cache_clear") as release:
+            self.assertTrue(clear_cache(self.settings, kind="models"))
+            release.assert_called_once()
+        self.assertTrue(titles.is_file())
+        self.assertFalse(any(path.exists() for path in files))
+        self.assertTrue(clear_cache(self.settings, kind="results"))
+        self.assertFalse(titles.exists())
+
     def test_shared_cache(self):
         root = self.root
         db = Path(self.settings.db_path())

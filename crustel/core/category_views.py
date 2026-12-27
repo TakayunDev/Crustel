@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Crustel contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Alternative two-level albums from the viewer's existing tag scores."""
+"""Localized standard category names and alternative albums from existing tag scores."""
 from crustel.core.i18n_manager import t
 from crustel.core.tag_aliases import japanese_terms
 
@@ -27,6 +27,15 @@ OUTFITS = {
 COUNTS = {f"{num}{kind}" + ("" if i == 1 else "s"): (kind, i)
           for kind in ("girl", "boy", "other")
           for i, num in enumerate(("1", "2", "3", "4", "5", "6+"), 1)}
+
+
+class StandardCategory(str):
+    """Keep the stored ID for filtering and the full path for generated labels."""
+
+    def __new__(cls, value, parent=()):
+        item = super().__new__(cls, value)
+        item.path = (*parent, value)
+        return item
 
 
 def people(scores):

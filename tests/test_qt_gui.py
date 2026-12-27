@@ -38,6 +38,9 @@ class QtGuiTests(TestCase):
 
     def setUp(self):
         self.addCleanup(set_language, get_language())
+        self.namer = self.enterContext(patch("crustel.analysis.category_names.get_generator")).return_value
+        self.namer.batch_size = 16
+        self.namer.batch.side_effect = lambda requests: [""] * len(requests)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -351,6 +354,69 @@ class QtGuiTests(TestCase):
             file.assert_called_once_with(str(self.files[1]))
         self.assertEqual(picker.items, [("[91%]", self.files[2])])
         self.assertNotIn(self.files[1], self.viewer.image_files)
+
+    def test_category_download_permission_and_retry(self):
+        from crustel.analysis import category_names
+        pane = self.win.classifier
+        self.wait_for(lambda: len(pane.locations) == 3)
+        set_language("ja")
+        root, model = pane.translation_key()
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.No) as ask, \
+                patch.object(category_names, "model_folder") as download, \
+                patch.object(category_names, "get_generator", side_effect=category_names.DownloadRequired(model)):
+            pane.schedule_naming()
+            self.wait_for(lambda: not pane.download_translation.isHidden())
+            self.assertIn(model, ask.call_args.args[2])
+            self.assertIn(str(root / "models"), ask.call_args.args[2])
+            pane.request_translation_download(root, model)
+            ask.assert_called_once()
+            download.assert_not_called()
+            ask.return_value = QMessageBox.Yes
+            pane.download_translation.click()
+            self.wait_for(lambda: download.called and not pane.active_downloads)
+            download.assert_called_once_with(root, model, download=True)
+            self.assertTrue(pane.download_translation.isHidden())
+            self.assertEqual(ask.call_count, 2)
+
+    def test_generated_category_titles_and_search(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: len(pane.locations) == 3)
+        set_language("ja")
+        pane.refresh_language()
+        self.namer.batch.side_effect = lambda requests: [
+            ("夜空" if broad else "月の光") if "alpha" in tags or "moon" in tags else ("海辺" if broad else "波打ち際")
+            for tags, broad in requests]
+        np.savez(self.settings.db_path(), files=list(map(str, self.files)),
+                 top_labels=["alpha", "alpha", "beta"], sub_labels=["sub1", "sub1", "sub2"])
+        pane.refresh_categories()
+        self.wait_for(lambda: "alpha" in pane.groups)
+        pane.set_category_tags({p.absolute(): {"moon" if i < 2 else "sea": .9}
+                                for i, p in enumerate(self.files)})
+        self.wait_for(lambda: len(pane.generated_titles) == 4)
+        self.assertIn("夜空", pane.categories.images.index(0).data())
+        pane.category_search.click()
+        pane.category_query.setText("月の")
+        self.assertEqual(pane.keys, ["alpha"])
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(pane.keys, ["sub1"])
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(pane.category_filter, ("alpha", "sub1"))
+        self.assertIn("月の光", pane.filters.item(1).text())
+        self.assertIn("夜空", pane.location.text())
+        self.assertEqual(self.viewer.crumb.text(), "夜空 / 月の光")
+        self.assertEqual(self.viewer.category_label.text(), self.viewer.crumb.text())
+        pane.category_query.setText("SUB2")
+        self.assertFalse(pane.keys)
+        pane.go_up()
+        self.assertEqual(pane.keys, ["beta"])
+        pane.category_search.click()
+        self.assertEqual(pane.keys, ["alpha", "beta"])
+        self.assertEqual(pane.category_label("sub1"), "sub1")
+        set_language("en")
+        pane.refresh_language()
+        self.viewer.refresh_language()
+        self.assertEqual(self.viewer.crumb.text(), "alpha / sub1")
+        self.assertEqual(pane.category_filter, ("alpha", "sub1"))
 
     def test_category_modes_reuse_viewer_tags(self):
         pane = self.win.classifier
@@ -2012,11 +2078,14 @@ class QtGuiTests(TestCase):
         dialog.detector.setCurrentIndex(1)
         dialog.face_model.setCurrentIndex(2)
         dialog.semantic_model.setCurrentIndex(1)
+        self.assertEqual(dialog.translation_model.currentIndex(), 0)
+        dialog.translation_model.setCurrentIndex(1)
         selected = dialog.values()
         self.assertEqual(selected.tag_model, self.settings.tag_model)
         self.assertEqual(selected.face_encoder, TAG_MODELS[1])
         self.assertIn("1.4_n", selected.face_detector)
         self.assertTrue(selected.semantic_model.endswith("384"))
+        self.assertEqual(selected.translation_model, "Qwen/Qwen3-0.6B")
         path = self.root / "model-settings.json"
         save_settings(selected, path)
         self.assertEqual(load_settings(path), selected)
@@ -2070,6 +2139,22 @@ class QtGuiTests(TestCase):
         self.assertIn(t("worker.elapsed"), view.log.toPlainText())
         self.assertTrue(view.log_btn.isVisible())
         self.assertTrue(view.semantic_status.isHidden())
+
+    def test_tag_translation_and_original_ids(self):
+        set_language("ja")
+        view = self.viewer
+        view.refresh_language()
+        self.namer.translate_tags.side_effect = lambda names: ["星の海"] * len(names)
+        view.set_tag_index({self.files[0].absolute(): {"custom_stars": .9, "sky": .8}})
+        view.translate_tags.click()
+        self.assertIn("空 (sky)", view.tags.toPlainText())
+        self.wait_for(lambda: "星の海 (custom_stars)" in view.tags.toPlainText())
+        view.search_tag("星の海")
+        self.assertEqual(view._result_tags, ("custom_stars",))
+        self.assertEqual(view.image_files, self.files[:1])
+        view.translate_tags.click()
+        self.assertNotIn("星の海", view.tags.toPlainText())
+        self.assertIn("custom_stars", view.tags.toPlainText())
 
     def test_japanese_tag_search_and_live_completion(self):
         view = self.viewer

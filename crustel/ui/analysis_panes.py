@@ -3,6 +3,7 @@
 
 """Qt controls for classification and similarity worker processes."""
 from datetime import datetime
+from collections import Counter
 from functools import partial
 from html import escape
 from pathlib import Path
@@ -25,9 +26,10 @@ from crustel.core.app_logic import (
     SimilaritySession, estimate_progress_from_line, remaining_seconds_from_line,
     run_classify_process, run_face_groups, run_similar_search_process,
 )
-from crustel.analysis import face_groups
+from crustel.analysis import category_names, face_groups
 from crustel.core.i18n_manager import get_language, t
 from crustel.core import category_views
+from crustel.core.config_manager import TRANSLATION_MODELS
 from crustel.core.live_tags import LiveTags, READY
 from crustel.ui.face_covers import representative
 from crustel.ui.image_grid import FaceStrip, ImageGrid
@@ -38,6 +40,7 @@ from crustel.ui.qt_support import AnalysisLog, IconButton, show_popup, ThemedCom
 
 
 def load_categories(db):
+    labels = {}
     grouped = {}
     locations = {}
     if db.exists():
@@ -49,6 +52,11 @@ def load_categories(db):
                 path = Path(name)
                 if not path.is_file():
                     continue
+                if (top,) not in labels:
+                    labels[top,] = category_views.StandardCategory(top)
+                if (top, sub) not in labels:
+                    labels[top, sub] = category_views.StandardCategory(sub, (top,))
+                top, sub = labels[top,], labels[top, sub]
                 album = grouped.setdefault(top, {}).setdefault(sub, [])
                 locations[path] = (top, sub, len(album))
                 album.append(path)
@@ -540,6 +548,8 @@ class ClassifierPane(WorkerPane):
     tags_ready = Signal(object, object)
     tags_updated = Signal(object)
     preview_discarded = Signal()
+    titles_ready = Signal(int, object)
+    translated_tags = Signal(int, object)
     categories_changed = Signal()
     faces_changed = Signal()
     selected = Signal(object, object, int)
@@ -565,6 +575,23 @@ class ClassifierPane(WorkerPane):
         for mode in category_views.MODES:
             self.category_mode.addItem("", mode)
         self.category_mode.currentIndexChanged.connect(self.switch_categories)
+        self.generated_titles = {}
+        self.translation_tags = ()
+        self.naming_version = 0
+        self.naming_jobs = set()
+        self.deferred_downloads = set()
+        self.active_downloads = set()
+        self.download_translation = button("", self.retry_translation)
+        self.download_translation.hide()
+        self.titles_ready.connect(self.update_titles)
+        self.naming_timer = QTimer(self)
+        self.naming_timer.setSingleShot(True)
+        self.naming_timer.timeout.connect(self.start_naming)
+        self.category_search = IconButton("search", self.toggle_category_search)
+        self.category_search.setCheckable(True)
+        self.category_query = QLineEdit()
+        self.category_query.setClearButtonEnabled(True)
+        self.category_query.textChanged.connect(lambda: self.show_level(self.level))
         self.category_tags = {}
         self.saved_categories = ({}, {})
         self.view_generation = 0
@@ -572,6 +599,8 @@ class ClassifierPane(WorkerPane):
         self.groups = {}
         self.locations = {}
         self.level = ()
+        self.keys = []
+        self.albums = []
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
         self.docked_margins = self.layout_box.contentsMargins()
@@ -663,7 +692,7 @@ class ClassifierPane(WorkerPane):
         self.run_menu, self.run_more = self.options_popup("down", self.rebuild_btn, align_left=True)
         self.analysis_options, self.analysis_settings = self.options_popup(
             "settings", self.category_check, self.face_check)
-        self.category_options, self.category_more = self.options_popup("more", self.category_mode)
+        self.category_options, self.category_more = self.options_popup("more", self.category_mode, self.download_translation)
         options.insertWidget(0, self.face_count)
         options.insertWidget(1, row(self.face_filter, self.face_order))
         options.insertWidget(2, row(self.similar_faces, self.expand_faces))
@@ -685,7 +714,8 @@ class ClassifierPane(WorkerPane):
         self.layout_box.addWidget(self.reference_row)
         self.layout_box.addWidget(self.empty_faces)
         self.layout_box.addWidget(self.face_strip)
-        self.layout_box.addWidget(row(self.location, self.up, self.category_more))
+        self.layout_box.addWidget(row(self.location, self.up, self.category_search, self.category_more))
+        self.layout_box.addWidget(self.category_query)
         self.layout_box.addWidget(self.categories, 1)
         self.category_spacer = self.layout_box.count()
         self.layout_box.addStretch(0)
@@ -717,7 +747,10 @@ class ClassifierPane(WorkerPane):
     def refresh_language(self):
         self.analysis_settings.describe("settings.title")
         self.run_more.describe("classifier.rebuild")
+        self.download_translation.setText(t("runtime.download") + " · " + t("settings.translation_model"))
         self.category_more.describe("category.mode")
+        self.category_search.describe("category.search")
+        self.category_query.setPlaceholderText(t("category.search"))
         self.face_search.describe("faces.query")
         self.category_check.setText(t("analysis.categories"))
         self.face_check.setText(t("faces.run"))
@@ -757,18 +790,143 @@ class ClassifierPane(WorkerPane):
             self.category_language = get_language()
             if self.category_mode.currentIndex():
                 self.switch_categories()
+            else:
+                self.refresh_titles()
+                self.schedule_naming()
         self.update_location()
 
+    def toggle_category_search(self):
+        self.category_query.setVisible(self.category_search.isChecked())
+        if self.category_search.isChecked():
+            self.category_query.setFocus()
+        else:
+            self.category_query.clear()
+
+    def category_label(self, key):
+        if get_language() == "ja" and isinstance(key, category_views.StandardCategory):
+            return self.generated_titles.get(key.path, key)
+        return key
+
+    def category_path(self, parts):
+        return " / ".join(map(self.category_label, parts))
+
+    def naming_busy(self):
+        return any(not job.done() for job in self.naming_jobs)
+
+    def translation_key(self):
+        return self.settings.cache_path(), self.settings.translation_model
+
+    def retry_translation(self):
+        self.category_options.hide()
+        self.deferred_downloads.discard(self.translation_key())
+        self.schedule_naming()
+
+    def request_translation_download(self, root, model):
+        key = root, model
+        if key in self.active_downloads or key in self.deferred_downloads:
+            return
+        self.active_downloads.add(key)
+        prompt = t("category.download_prompt", model=TRANSLATION_MODELS[model][1],
+                   repo=model, folder=root / "models")
+        answer = YesNoDialog.ask(self, t("settings.translation_model"), prompt)
+
+        def finish(error=None, *, declined=False):
+            self.active_downloads.discard(key)
+            if declined or error is not None:
+                self.deferred_downloads.add(key)
+            if self.tasks.closed or self.translation_key() != key:
+                return
+            if declined or error is not None:
+                self.download_translation.setVisible(True)
+                if error is not None:
+                    self.log.appendPlainText(f"{model}: {error}")
+                    self.log_btn.setChecked(True)
+            else:
+                self.schedule_naming()
+
+        if answer != QMessageBox.Yes or self.tasks.closed or self.translation_key() != key:
+            finish(declined=True)
+            return
+        work = partial(category_names.model_folder, root, model, download=True)
+        job = self.tasks.run(work, lambda _: finish(), finish)
+        if job is not None:
+            self.naming_jobs.add(job)
+
+    def schedule_naming(self):
+        self.naming_version += 1
+        self.naming_timer.stop()
+        enabled = get_language() == "ja" and (bool(self.translation_tags) or (not self.category_mode.currentIndex() and bool(self.saved_categories[1])))
+        self.download_translation.setVisible(bool(enabled and self.translation_key() in self.deferred_downloads))
+        if enabled:
+            self.naming_timer.start(350)
+
+    def start_naming(self):
+        version = self.naming_version
+        root = self.settings.cache_path()
+        locations = {} if self.category_mode.currentIndex() else self.saved_categories[1]
+        model = self.settings.translation_model
+        tags = self.category_tags
+
+        def stopped():
+            return self.tasks.closed or version != self.naming_version
+
+        def publish(titles):
+            if not stopped():
+                self.titles_ready.emit(version, titles)
+
+        def failed(error):
+            if stopped():
+                return
+            if isinstance(error, category_names.DownloadRequired):
+                self.request_translation_download(root, model)
+            else:
+                self.log.appendPlainText(f"{t('settings.translation_model')} · {model}: {error}")
+                self.log_btn.setChecked(True)
+
+        self.naming_jobs = {job for job in self.naming_jobs if not job.done()}
+        job = self.tasks.run(partial(category_names.generate, root, locations, tags, stopped, publish, model,
+                                     tags=self.translation_tags, publish_tags=partial(self.translated_tags.emit, version)),
+                             lambda _: None, failed)
+        if job is not None:
+            self.naming_jobs.add(job)
+
+    def update_titles(self, version, titles):
+        if version == self.naming_version:
+            counts = Counter((path[:-1], title) for path, title in titles.items())
+            self.generated_titles = {}
+            numbers = Counter()
+            for path, title in sorted(titles.items()):
+                group = path[:-1], title
+                numbers[group] += 1
+                self.generated_titles[path] = title if counts[group] == 1 else f"{title} ({numbers[group]})"
+            self.refresh_titles()
+
+    def refresh_titles(self):
+        if self.category_query.text().strip():
+            self.show_level(self.level)
+        else:
+            model = self.categories.images
+            for i, key in enumerate(self.keys):
+                model.items[i] = self.category_item(key, self.albums[i])
+            if model.items:
+                model.dataChanged.emit(model.index(0), model.index(len(model.items) - 1), [Qt.DisplayRole])
+            self.update_location()
+        self.update_filters()
+        self.categories_changed.emit()
+
     def update_location(self):
-        title = " / ".join(self.level) or t("classifier.categories")
+        title = self.category_path(self.level) or t("classifier.categories")
         opened = self.location.isChecked()
         count = len(self.groups.get(self.level[0], {})) if self.level else len(self.groups)
-        self.location.setText(f"{'▾' if opened else '▸'} {title}  {count}")
+        total = f"{len(self.keys)}/{count}" if len(self.keys) != count else str(count)
+        self.location.setText(f"{'▾' if opened else '▸'} {title}  {total}")
         self.location.setToolTip(title)
         self.categories.setVisible(opened)
         self.up.setVisible(opened and bool(self.level))
         self.up.setEnabled(bool(self.level))
         self.category_more.setVisible(opened)
+        self.category_search.setVisible(opened)
+        self.category_query.setVisible(opened and self.category_search.isChecked())
         self.layout_box.setStretch(self.category_spacer, 0 if opened else 1)
 
     def ensure_choice(self, checked, other):
@@ -1107,7 +1265,7 @@ class ClassifierPane(WorkerPane):
             self.filters.addItem(self.face_count.text() + "  ×")
         for depth, title in enumerate(self.category_filter):
             self.conditions.append(("category", depth))
-            self.filters.addItem(title + "  ×")
+            self.filters.addItem(self.category_label(title) + "  ×")
         self.filter_row.setVisible(bool(self.conditions))
 
     def remove_filter(self, index):
@@ -1331,22 +1489,32 @@ class ClassifierPane(WorkerPane):
                        self.cancel_event, rebuild=rebuild)
         self.run(work, done, t("worker.avatar"), continuing=continuing)
 
+    def category_item(self, key, paths):
+        return f"{self.category_label(key)}  ({len(paths):,})", paths[0]
+
     def show_level(self, level):
         self.level = level
-        self.update_location()
         groups = self.groups[level[0]] if level else self.groups
-        self.keys = sorted(groups)
+        query = self.category_query.text().strip().casefold()
+
+        def matches(key):
+            return query in key.casefold() or query in self.category_label(key).casefold()
+
+        self.keys = sorted(key for key in groups if not query or matches(key)
+                           or (level and matches(level[0]))
+                           or (not level and any(map(matches, groups[key]))))
         if self.category_mode.currentIndex():
             def size(key):
                 return len(groups[key]) if level else sum(map(len, groups[key].values()))
             self.keys.sort(key=lambda key: (key == t("category.unknown"), -size(key)))
+        self.update_location()
         self.albums = []
         items = []
         for key in self.keys:
             group = groups[key]
             paths = group if level else [p for child in group.values() for p in child]
             self.albums.append(paths)
-            items.append((f"{key}  ({len(paths):,})", paths[0]))
+            items.append(self.category_item(key, paths))
         self.categories.images.replace(items)
         self.categories.itemDelegate().albums = self.albums
         self.categories.scrollToTop()
@@ -1377,6 +1545,8 @@ class ClassifierPane(WorkerPane):
         self.category_filter = (top, sub)
         self.update_filters()
         self.show_level((top,))
+        if sub not in self.keys:
+            self.category_query.clear()
         self.categories.select(self.keys.index(sub))
         self.selected.emit((top, sub), self.groups[top][sub], number)
 
@@ -1384,8 +1554,11 @@ class ClassifierPane(WorkerPane):
         self.category_tags = index
         if self.category_mode.currentIndex():
             self.switch_categories()
+        else:
+            self.schedule_naming()
 
     def switch_categories(self):
+        self.schedule_naming()
         self.view_generation += 1
         generation = self.view_generation
         mode = self.category_mode.currentData()
@@ -1415,6 +1588,9 @@ class ClassifierPane(WorkerPane):
             self.tasks.run(work, display, failed)
 
     def refresh_categories(self):
+        self.generated_titles = {}
+        self.naming_version += 1
+        self.naming_timer.stop()
         self.generation += 1
         self.view_generation += 1
         self.saved_categories = ({}, {})

@@ -145,10 +145,17 @@ class ShelfButton(QPushButton):
 class TagNames(QStringListModel):
     """Keep the English tag in EditRole while matching bilingual display labels."""
 
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.translations = {}
+
+    def terms(self, name):
+        return japanese_terms(name) or ((self.translations[name],) if name in self.translations else ())
+
     def data(self, index, role=Qt.DisplayRole):
         original = super().data(index, role)
         if role == Qt.DisplayRole and original:
-            terms = japanese_terms(original)
+            terms = self.terms(original)
             if terms:
                 return f"{original}  ·  {' / '.join(terms)}"
         return original
@@ -307,6 +314,11 @@ class ViewerPane(QGroupBox):
         self.tags.anchorClicked.connect(lambda url: self._open_tag(
             int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier)))
         self.tag_label = label(muted=True)
+        self.translate_tags = QPushButton()
+        self.translate_tags.setCheckable(True)
+        self.translate_tags.setStyleSheet("padding: 1px 5px;")
+        self.translate_tags.toggled.connect(self.update_tag_translation)
+        self.classifier.translated_tags.connect(self.receive_tag_translations)
         self.tag_help = label("?")
         self.tag_help.setObjectName("helpIcon")
         self.tag_help.setFixedSize(18, 18)
@@ -331,7 +343,7 @@ class ViewerPane(QGroupBox):
         block.addWidget(self.favorite_btn, 0, 2, Qt.AlignRight | Qt.AlignVCenter)
         block.addWidget(self.category_title, 1, 0, Qt.AlignCenter)
         block.addWidget(self.category_label, 1, 1, 1, 2)
-        block.addWidget(row(self.tag_label, self.tag_help), 2, 0, Qt.AlignHCenter | Qt.AlignTop)
+        block.addWidget(row(self.tag_label, self.translate_tags, self.tag_help), 2, 0, Qt.AlignHCenter | Qt.AlignTop)
         block.addWidget(self.tags, 2, 1)
         block.addWidget(self.tag_more, 2, 2, Qt.AlignTop)
         self.tags.setObjectName("imageTags")
@@ -492,6 +504,10 @@ class ViewerPane(QGroupBox):
         self.tag_feedback.hide()
         self.category_title.setText(t("viewer.category"))
         self.tag_label.setText(t("viewer.tags"))
+        self.translate_tags.setText(t("viewer.translate_tags"))
+        self.translate_tags.setVisible(get_language() == "ja")
+        if self.translate_tags.isChecked():
+            self.update_tag_translation()
         self.tag_help.setToolTip(t("viewer.tag_and"))
         self.tag_help.setAccessibleName(t("viewer.tag_and"))
         self.find_btn.setText(t("viewer.to_similar"))
@@ -848,7 +864,7 @@ class ViewerPane(QGroupBox):
         folder = None if period else self.folder
         category = isinstance(folder, tuple)
         self.combo.setCurrentIndex(self.combo.findData(folder) if folder and not category else 0)
-        title = " / ".join(folder) if category else folder_title(folder or t("viewer.bc_all"))
+        title = self.classifier.category_path(folder) if category else folder_title(folder or t("viewer.bc_all"))
         if self._result_tags:
             title = " AND ".join(self._result_tags)
         elif self._search_result_badges and not category:
@@ -1214,6 +1230,8 @@ class ViewerPane(QGroupBox):
         added = {name for scores in index.values() for name in scores} - names
         if added:
             self.tag_names.setStringList(sorted(names | added, key=str.casefold))
+            if self.translate_tags.isChecked():
+                self.queue_tag_translation()
         if self.mode not in CARD_MODES and self.current_idx >= 0:
             if self.image_files[self.current_idx].absolute() in index:
                 self.refresh_tags()
@@ -1236,6 +1254,7 @@ class ViewerPane(QGroupBox):
         self.sync_analysis_count()
         names = {name for scores in index.values() for name in scores}
         self.tag_names.setStringList(sorted(names, key=str.casefold))
+        self.update_tag_translation()
         self.refresh_collection()
         self.tag_feedback.hide()
         self.refresh_tags()
@@ -1356,7 +1375,7 @@ class ViewerPane(QGroupBox):
         candidates = [model.index(i, 0) for i in range(model.rowCount())]
         exact = [item for item in candidates if query.casefold() in (
             item.data(Qt.EditRole).casefold(), item.data().casefold()
-        ) or query in japanese_terms(item.data(Qt.EditRole))]
+        ) or query in self.tag_names.terms(item.data(Qt.EditRole))]
         if len(exact or candidates) > 1:
             self.tag_candidates.complete()
             return
@@ -1441,7 +1460,39 @@ class ViewerPane(QGroupBox):
         self.tag_width = self.tags.document().idealWidth()
         self.layout_tags()
 
-    def refresh_tags(self):
+    def queue_tag_translation(self):
+        tags = ()
+        if self.translate_tags.isChecked() and get_language() == "ja":
+            visible = {}
+            if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
+                visible = self._tag_index.get(self.image_files[self.current_idx].absolute(), {})
+            ordered = dict.fromkeys((*visible, *self.tag_names.stringList()))
+            tags = tuple(name for name in ordered if not self.tag_names.terms(name))
+        if tags != self.classifier.translation_tags:
+            self.classifier.translation_tags = tags
+            self.classifier.schedule_naming()
+
+    def update_tag_translation(self):
+        self.tag_names.translations.clear()
+        self.queue_tag_translation()
+        self.update_tag_labels()
+
+    def receive_tag_translations(self, version, names):
+        if version != self.classifier.naming_version or not self.translate_tags.isChecked():
+            return
+        self.tag_names.translations.update(names)
+        self.update_tag_labels(names)
+
+    def update_tag_labels(self, changes=None):
+        model = self.tag_names
+        if model.rowCount():
+            model.dataChanged.emit(model.index(0), model.index(model.rowCount() - 1), [Qt.DisplayRole])
+        if changes is not None and not any(tag in changes for tag, _ in self._visible_tags):
+            return
+        if 0 <= self.current_idx < len(self.image_files):
+            self.refresh_tags(preserve=True)
+
+    def refresh_tags(self, *, preserve=False):
         self._visible_tags = []
         if self.mode in CARD_MODES or self.current_idx < 0:
             return
@@ -1453,18 +1504,30 @@ class ViewerPane(QGroupBox):
         self._visible_tags = list(scores.items())
         links = []
         for i, (name, score) in enumerate(self._visible_tags):
-            text = f"{escape(name)} {score:.0%}"
+            terms = self.tag_names.terms(name) if self.translate_tags.isChecked() and get_language() == "ja" else ()
+            caption = f"{terms[0]} ({name})" if terms else name
+            text = f"{escape(caption)} {score:.0%}"
             if name in self._result_tags:
                 text = f'<b style="background:#295ab9;color:white"> ✓ {text} </b>'
             links.append(f'<a href="{i}">{text}</a>')
+        expanded = preserve and self.tags_expanded
+        scroll = self.tags.verticalScrollBar().value() if expanded else 0
         self.tags.setHtml(" &nbsp; · &nbsp; ".join(links))
         self.measure_tags()
+        if expanded:
+            self.tags_expanded = True
+            self.layout_tags()
+            self.tags.verticalScrollBar().setValue(scroll)
 
     def refresh_category(self):
+        if isinstance(self.folder, tuple) and not self._result_tags:
+            title = self.classifier.category_path(self.folder)
+            self.crumb.setText(title)
+            self.crumb.setToolTip(title)
         location = None
         if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
             location = self.classifier.locations.get(self.image_files[self.current_idx])
-        text = f"{location[0]} / {location[1]}" if location else ""
+        text = self.classifier.category_path(location[:2]) if location else ""
         self.category_title.setVisible(bool(text))
         self.category_label.setText(text)
         self.category_label.setToolTip(text)

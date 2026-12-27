@@ -12,3 +12,4 @@ torchvision
 huggingface_hub
 tqdm
 transformers>=5,<6
+sentencepiece>=0.2.3
