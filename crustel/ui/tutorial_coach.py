@@ -88,7 +88,7 @@ class TutorialCoach(QWidget):
         focus = self.focus_rect()
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.Antialiasing)
-            if self.stage == 3:
+            if self.stage == 3 and self.message:
                 shade = QPainterPath()
                 panel = self.parentWidget().operation_panel()
                 shade.addRect(QRectF(panel.geometry()))
@@ -106,7 +106,7 @@ class TutorialCoach(QWidget):
             color.setAlphaF(.72 + .28 * strength)
             painter.setPen(QPen(color, 2))
             painter.drawRoundedRect(focus, 8, 8)
-            if self.stage >= 2:
+            if self.stage >= 2 and self.message:
                 self.draw_bubble(painter, focus)
 
     def draw_bubble(self, painter, focus):

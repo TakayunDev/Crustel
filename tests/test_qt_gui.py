@@ -2514,6 +2514,12 @@ class QtGuiTests(TestCase):
         self.assertTrue(guide.preview.isVisible())
         self.assertFalse(guide.folder_panel.isVisible())
         self.assertIn(t("tutorial.samples"), guide.body.text())
+        guide.next.click()
+        self.assertTrue(guide.skip_note.isVisible())
+        self.assertLess(guide.previous.x(), guide.next.x())
+        guide.skip_note.linkActivated.emit("samples")
+        self.assertEqual(STEPS[guide.index], "samples")
+        self.assertFalse(guide.skip_note.isVisible())
         guide.close()
 
     def test_tutorial_uses_library_samples_only_while_open(self):
@@ -2529,6 +2535,23 @@ class QtGuiTests(TestCase):
         self.viewer.images_loaded.emit()
         self.assertIsNone(guide.sample_job)
 
+    def test_tutorial_progress_uses_space_before_progress_bar(self):
+        set_language("ja")
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(lambda: bool(guide.preview.samples))
+        guide.go(STEPS.index("samples"))
+        guide.sample_pending = ["faces"]
+        guide.sample_cancel = Event()
+        guide.sample_count = 4
+        guide.refresh_sample_header()
+        self.app.processEvents()
+        status = guide.sample_status
+        self.assertIn("4枚を解析中", status.text())
+        self.assertGreaterEqual(status.width(), status.fontMetrics().horizontalAdvance(status.text()))
+        self.assertLess(status.geometry().right(), guide.sample_progress.x())
+        guide.close()
+
     def test_tutorial_analyzes_only_missing_samples(self):
         from crustel.analysis.face_groups import Albums
         guide = self.win.tutorial
@@ -2543,17 +2566,29 @@ class QtGuiTests(TestCase):
                    side_effect=lambda settings, kind, paths, cancel:
                    {p: {"sky": .9} if kind == "tags" else [[10, 10, 50, 50]] for p in paths}) as run:
             self.assertEqual(guide.index, 0)
-            self.assertTrue(guide.sample_button.isVisible())
+            self.assertFalse(guide.sample_button.isVisible())
             self.assertFalse(guide.sample_pending)
             run.assert_not_called()
-            guide.sample_button.click()
             guide.confirm.click()
+            self.assertEqual(guide.index, 1)
+            self.assertTrue(guide.sample_button.isVisible())
+            self.assertTrue(guide.privacy.isVisible())
+            self.assertLess(guide.sample_actions.geometry().bottom(), guide.preview.y())
+            self.assertGreater(guide.privacy.y(), guide.preview.geometry().bottom())
+            self.assertEqual(guide.sample_status.text(), t("tutorial.samples.count", count=3))
+            guide.sample_button.click()
+            self.assertTrue(guide.sample_progress.isVisible())
             guide.go(STEPS.index("tags"))
             self.wait_for(lambda: not guide.sample_pending)
+            self.assertFalse(guide.sample_button.isVisible())
+            self.assertFalse(guide.skip_note.isVisible())
             self.assertIn(first, guide.preview.results["tags"])
             self.assertFalse(guide.coach.isVisible())
             guide.go(STEPS.index("samples"))
             self.assertIsNone(guide.coach.target)
+            self.assertFalse(guide.sample_button.isVisible())
+            self.assertFalse(guide.sample_progress.isVisible())
+            self.assertIn(t("tutorial.samples.summary", tags=2, faces=2), guide.sample_status.text())
             self.assertIn("%", guide.body.text())
             self.assertEqual(run.call_args_list[0].args[1:3], ("tags", [first]))
             self.assertNotIn(first, self.viewer._tag_index)
@@ -2689,7 +2724,10 @@ class QtGuiTests(TestCase):
         guide.next.click()
         self.assertIn("分類エラー", guide.log.toPlainText())
         guide.log_toggle.click()
-        self.assertTrue(guide.preview.isVisible())
+        self.assertTrue(guide.options.isVisible())
+        self.assertIn(t("preset.avatar"), guide.face_check.accessibleDescription())
+        self.assertIn(t("picker.title"), guide.face_check.accessibleDescription())
+        self.assertFalse(guide.log.isVisible())
         self.assertTrue(pane.log.isVisible())
         pane.log.clear()
         self.assertEqual(guide.log.toPlainText(), "")
@@ -2714,9 +2752,42 @@ class QtGuiTests(TestCase):
         guide.close()
         self.assertIsNone(self.app.activeModalWidget())
 
+    def test_tutorial_analysis_defaults_and_skip(self):
+        guide = self.win.tutorial
+        pane = self.win.classifier
+        guide.show()
+        guide.go(STEPS.index("analysis"))
+        self.assertTrue(guide.options.isVisible())
+        self.assertTrue(guide.category_check.isChecked())
+        self.assertTrue(guide.face_check.isChecked())
+        self.wait_for(lambda: bool(guide.preview.samples))
+        photo = guide.preview.samples[0]
+        guide.preview.results["faces"][photo.path] = [[10, 10, 50, 50]]
+        guide.refresh_examples()
+        self.app.processEvents()
+        left, right = guide.category_check, guide.face_check
+        self.assertEqual(left.y(), right.y())
+        self.assertEqual(left.height(), right.height())
+        self.assertLessEqual(abs(left.width() - right.width()), 1)
+        self.assertEqual(left.title.y(), right.title.y())
+        self.assertEqual(left.strip.y(), right.strip.y())
+        self.assertEqual(left.description.y(), right.description.y())
+        for check in (guide.category_check, guide.face_check):
+            self.assertFalse(check.photos[0].pixmap().isNull())
+        QTest.mouseClick(guide.face_check, Qt.LeftButton, pos=guide.face_check.description.geometry().center())
+        self.assertFalse(pane.face_check.isChecked())
+        pane.face_check.click()
+        self.assertTrue(guide.face_check.isChecked())
+        guide.face_check.click()
+        guide.next.click()
+        pane = self.restart_window().classifier
+        self.assertTrue(pane.category_check.isChecked())
+        self.assertFalse(pane.face_check.isChecked())
+
     def test_optional_tutorial_classification(self):
         guide = self.win.tutorial
         pane = self.win.classifier
+        pane.face_check.setChecked(False)
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
         guide.go(STEPS.index("analysis"))
@@ -2734,8 +2805,7 @@ class QtGuiTests(TestCase):
             guide.refresh_language()
             self.assertFalse(guide.previous.isEnabled())
             self.assertFalse(guide.next.isEnabled())
-            self.assertFalse(guide.dismiss.isEnabled())
-            guide.dismiss.click()
+            self.assertTrue(guide.navigation_locked())
             QTest.keyClick(guide, Qt.Key_Escape)
             self.assertFalse(guide.close())
             self.assertTrue(guide.isVisible())
@@ -2754,7 +2824,7 @@ class QtGuiTests(TestCase):
             self.assertTrue(guide.analysis_status.isVisible())
             self.assertTrue(guide.run.isEnabled())
             self.assertTrue(guide.previous.isEnabled())
-            self.assertTrue(guide.dismiss.isEnabled())
+            self.assertFalse(guide.navigation_locked())
             guide.next.click()
             self.assertFalse(guide.isVisible())
         guide.close()
@@ -2762,6 +2832,7 @@ class QtGuiTests(TestCase):
     def test_cancel_classification_from_tutorial_and_restart(self):
         guide = self.win.tutorial
         pane = self.win.classifier
+        pane.face_check.setChecked(False)
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
         guide.go(STEPS.index("analysis"))
@@ -2774,8 +2845,8 @@ class QtGuiTests(TestCase):
             self.assertTrue(guide.stop.isVisible())
             guide.stop.click()
             self.assertFalse(guide.stop.isEnabled())
-            self.assertFalse(guide.dismiss.isEnabled())
-            self.wait_for(guide.dismiss.isEnabled)
+            self.assertTrue(guide.navigation_locked())
+            self.wait_for(guide.next.isEnabled)
         self.assertEqual(db.read_bytes(), previous)
         self.assertEqual(pane.result_key, "classifier.stopped")
         self.assertTrue(guide.next.isEnabled())
@@ -2965,7 +3036,7 @@ class QtGuiTests(TestCase):
             guide.run.click()
             self.assertFalse(guide.next.isEnabled())
             self.wait_for(guide.next.isEnabled)
-            self.assertTrue(guide.dismiss.isEnabled())
+            self.assertFalse(guide.navigation_locked())
             self.assertTrue(guide.run.isEnabled())
             guide.previous.click()
             self.assertEqual(guide.index, len(STEPS) - 2)
@@ -3036,6 +3107,7 @@ class QtGuiTests(TestCase):
         pane.up.click()
         self.assertEqual(pane.level, ())
         self.assertFalse(pane.up.isEnabled())
+        pane.face_check.setChecked(False)
         with patch("crustel.ui.analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             pane.run_btn.click()
             self.wait_for(pane.run_btn.isEnabled)

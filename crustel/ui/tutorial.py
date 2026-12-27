@@ -10,7 +10,10 @@ from random import sample
 from threading import Event
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QDialog, QMenu, QPlainTextEdit, QProgressBar, QSizePolicy, QVBoxLayout, QWidget,
+)
 from crustel.ui.folder_controls import FolderControls
 from crustel.ui.tutorial_coach import TutorialCoach
 from crustel.ui.qt_support import LogButton, button, label, row, stop_button
@@ -42,6 +45,65 @@ def step_text(step, example=""):
     )
 
 
+class AnalysisCard(QCheckBox):
+    PHOTO_HEIGHT = 64
+
+    def __init__(self, source, store, key):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setStyleSheet("""
+            QCheckBox { background: palette(base); border: 2px solid palette(mid);
+                        border-radius: 10px; padding-left: 12px; }
+            QCheckBox:checked { border-color: palette(highlight); background: palette(alternate-base); }
+            QCheckBox:hover { border-color: palette(link); }
+            QCheckBox::indicator { width: 18px; height: 18px; }
+            QLabel { background: transparent; border: none; }
+        """)
+        self.setChecked(source.isChecked())
+        self.toggled.connect(source.setChecked)
+        source.toggled.connect(self.setChecked)
+        self.toggled.connect(lambda checked: store.setValue(key, checked))
+        self.title = label(heading=True)
+        self.description = label()
+        self.description.setWordWrap(True)
+        self.photos = [label() for _ in range(3)]
+        for photo in self.photos:
+            photo.setAlignment(Qt.AlignCenter)
+        self.strip = row(*self.photos)
+        self.strip.setFixedHeight(self.PHOTO_HEIGHT)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(42, 14, 12, 14)
+        for widget in (self.title, self.strip, self.description):
+            widget.setAttribute(Qt.WA_TransparentForMouseEvents)
+            layout.addWidget(widget)
+        layout.addStretch()
+
+    def sizeHint(self):
+        return self.layout().sizeHint() if self.layout() else super().sizeHint()
+
+    def minimumSizeHint(self):
+        return self.layout().minimumSize() if self.layout() else super().minimumSizeHint()
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason):
+            self.title.setStyleSheet("text-decoration: underline;")
+
+    def focusOutEvent(self, event):
+        self.title.setStyleSheet("")
+        super().focusOutEvent(event)
+
+    def set_caption(self, title, description):
+        self.title.setText(title)
+        self.description.setText(description)
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(description)
+
+
 class Tutorial(QDialog, FolderControls):
     def __init__(self, parent, settings):
         super().__init__(parent)
@@ -60,6 +122,13 @@ class Tutorial(QDialog, FolderControls):
         self.heading = label(heading=True)
         self.body = label()
         self.body.setWordWrap(True)
+        self.skip_note = label()
+        self.skip_note.setTextFormat(Qt.RichText)
+        self.skip_note.setWordWrap(True)
+        self.skip_note.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.skip_note.linkActivated.connect(lambda _: self.go(STEPS.index("samples")))
+        self.skip_note.setStyleSheet("background: palette(alternate-base); border-radius: 6px; padding: 8px;")
+        self.skip_note.hide()
         self.body.setTextInteractionFlags(Qt.TextBrowserInteraction)
         self.body.linkActivated.connect(lambda link: settings() if link == "folders" else None)
         self.preview = TutorialPreview(parent.viewer)
@@ -68,6 +137,7 @@ class Tutorial(QDialog, FolderControls):
         self.sample_job = None
         self.sample_cancel = None
         self.sample_pending = []
+        self.sample_count = 0
         self.sample_errors = []
         self.samples_done = False
         self.sample_timer = QTimer(self)
@@ -75,8 +145,16 @@ class Tutorial(QDialog, FolderControls):
         self.sample_timer.timeout.connect(self.analyze_samples)
         self.sample_status = label()
         self.sample_status.setWordWrap(True)
-        self.sample_button = button("", self.toggle_samples)
-        self.sample_actions = row(self.sample_button, self.sample_status, None)
+        self.sample_button = button("", self.toggle_samples, True)
+        self.sample_progress = QProgressBar()
+        self.sample_progress.setFixedSize(86, 6)
+        self.sample_progress.setTextVisible(False)
+        self.sample_actions = row(self.sample_status, self.sample_progress, self.sample_button)
+        self.sample_actions.layout().setStretch(0, 1)
+        self.sample_actions.layout().setContentsMargins(14, 8, 14, 8)
+        self.sample_actions.setObjectName("sampleHeader")
+        self.sample_actions.setStyleSheet(
+            "#sampleHeader { background: palette(base); border-bottom: 1px solid palette(mid); }")
         parent.viewer.images_loaded.connect(self.refresh_samples)
         self.previous = button("", lambda: self.go(self.index - 1))
         self.next = button("", lambda: self.go(self.index + 1), True)
@@ -84,6 +162,12 @@ class Tutorial(QDialog, FolderControls):
         self.folder_status.setWordWrap(True)
         self.folder_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.classifier = parent.classifier
+        self.category_check = AnalysisCard(self.classifier.category_check, self.store, "analysis/categories")
+        self.face_check = AnalysisCard(self.classifier.face_check, self.store, "analysis/faces")
+        self.options = row(self.category_check, self.face_check)
+        self.options.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        for i in range(2):
+            self.options.layout().setStretch(i, 1)
         self.log_toggle = LogButton()
         self.log_toggle.toggled.connect(self.refresh_log)
         self.log = QPlainTextEdit()
@@ -107,23 +191,30 @@ class Tutorial(QDialog, FolderControls):
         model = self.folders.model()
         for signal in (model.rowsInserted, model.rowsRemoved, model.dataChanged, model.modelReset):
             signal.connect(self.folder_changed)
-        self.dismiss = button("", self.close)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
         layout.addWidget(row(self.heading, None, self.badge, self.contents))
         layout.addWidget(self.progress)
         layout.addWidget(self.body)
+        layout.addWidget(self.skip_note)
         layout.addWidget(self.folder_status)
         layout.addWidget(self.folder_panel, 1)
+        layout.addWidget(self.options)
         layout.addWidget(self.run)
         layout.addWidget(self.analysis_actions)
         layout.addWidget(self.analysis_status)
-        layout.addWidget(self.preview, 1)
-        layout.addWidget(self.sample_actions)
+        gallery = QVBoxLayout()
+        gallery.setSpacing(0)
+        gallery.addWidget(self.sample_actions)
+        gallery.addWidget(self.preview, 1)
+        layout.addLayout(gallery)
+        self.privacy = label(t("tutorial.analysis.privacy"))
+        self.privacy.setWordWrap(True)
+        layout.addWidget(self.privacy)
         layout.addWidget(self.log, 1)
         self.coach = TutorialCoach(self)
         self.hint_button = button("", lambda: self.coach.advance(manual=True))
-        self.navigation = row(self.previous, self.hint_button, None, self.dismiss, self.confirm, self.next)
+        self.navigation = row(self.hint_button, None, self.previous, self.confirm, self.next)
         layout.addWidget(self.navigation)
         self.refresh_language()
 
@@ -285,7 +376,7 @@ class Tutorial(QDialog, FolderControls):
             if self.samples_done:
                 self.coach.point_to()
             elif self.sample_button.isEnabled():
-                self.coach.point_to(self.sample_button, t("tutorial.coach.try"), automatic=automatic)
+                self.coach.point_to(self.sample_button, automatic=automatic)
             else:
                 self.coach.point_to()
         elif self.preview.practice.step and not self.sample_pending:
@@ -298,7 +389,15 @@ class Tutorial(QDialog, FolderControls):
 
     def refresh_examples(self):
         step = STEPS[self.index]
+        show_actions = step == "samples" or bool(self.sample_pending)
+        skipped = not self.samples_done and not self.sample_pending
+        self.skip_note.setVisible(skipped and step in ("tags", "semantic", "faces", "face_click"))
+        self.sample_actions.setVisible(show_actions)
+        self.privacy.setVisible(show_actions or step == "analysis")
+        if show_actions:
+            self.refresh_sample_header()
         if step == "analysis":
+            self.refresh_cards()
             self.badge.setText(t("tutorial.optional"))
         elif step not in ("folder", "cache") and not self.preview.samples:
             self.badge.setText(t("tutorial.guide"))
@@ -336,6 +435,7 @@ class Tutorial(QDialog, FolderControls):
             self.sample_job.cancel()
             self.sample_job = None
         self.preview.samples = []
+        self.refresh_cards()
         self.sample_button.setEnabled(False)
         self.update_coach()
         self.preview.update()
@@ -364,6 +464,33 @@ class Tutorial(QDialog, FolderControls):
         job = self.parent().tasks.run(lambda: load_samples(paths), loaded)
         self.sample_job = job
 
+    def refresh_sample_header(self):
+        samples = self.preview.samples
+        pending = self.sample_pending
+        self.sample_button.setVisible(bool(samples) and not self.samples_done)
+        self.sample_button.setText(t("classifier.stop" if pending else "tutorial.samples"))
+        self.sample_progress.setVisible(bool(pending))
+        if pending:
+            total = len(self.preview.results)
+            stage = total - len(pending) + 1
+            self.sample_progress.setRange(0, 0 if stage == 1 else total)
+            if stage > 1:
+                self.sample_progress.setValue(stage - 1)
+            title = t("viewer.tags" if pending[0] == "tags" else "faces.tab")
+            status = t("tutorial.analyzing", count=self.sample_count) if self.sample_cancel else t("common.waiting")
+            text = f"{stage}/{total}  ·  {title}  ·  {status}"
+        elif self.sample_errors:
+            text = t("common.error") + " · " + " / ".join(self.sample_errors)
+        elif self.samples_done:
+            tags = {tag for photo in samples for tag in (self.preview.scores(photo) or {})}
+            known = getattr(self.classifier.face_groups, "faces", {})
+            faces = sum(len(known.get(photo.path, self.preview.results["faces"].get(photo.path, ())))
+                        for photo in samples)
+            text = "✓ " + t("tutorial.samples.summary", tags=len(tags), faces=faces)
+        else:
+            text = t("tutorial.samples.count", count=len(samples)) if samples else t("viewer.no_images")
+        self.sample_status.setText(text)
+
     def stop_sample_analysis(self):
         self.sample_timer.stop()
         self.sample_pending.clear()
@@ -371,8 +498,6 @@ class Tutorial(QDialog, FolderControls):
         if self.sample_cancel:
             self.sample_cancel.set()
             self.sample_cancel = None
-        self.sample_status.hide()
-        self.sample_button.setText(t("tutorial.samples"))
         self.update_coach()
 
     def toggle_samples(self):
@@ -382,8 +507,6 @@ class Tutorial(QDialog, FolderControls):
         self.sample_errors.clear()
         self.sample_pending = list(self.preview.results)
         self.update_coach()
-        self.sample_button.setText(t("classifier.stop"))
-        self.sample_status.hide()
         self.analyze_samples()
 
     def analyze_samples(self):
@@ -391,15 +514,10 @@ class Tutorial(QDialog, FolderControls):
         if not self.isVisible() or self.sample_cancel or not self.preview.samples:
             return
         if not self.sample_pending:
-            self.sample_button.setText(t("tutorial.samples"))
-            self.sample_status.setText(t("common.done"))
-            self.sample_status.show()
             self.samples_done = not self.sample_errors
             if self.samples_done:
                 self.mark_done("samples")
             self.folder_changed()
-            if self.sample_errors:
-                self.sample_status.setText(t("common.error") + " · " + " / ".join(self.sample_errors))
             return
         kind = self.sample_pending[0]
         if (not self.classifier.run_btn.isEnabled() or
@@ -415,13 +533,14 @@ class Tutorial(QDialog, FolderControls):
         self.preview.update()
         if not paths:
             self.sample_pending.pop(0)
+            self.refresh_sample_header()
             self.analyze_samples()
             return
         cancel = self.sample_cancel = Event()
         settings = window.settings
         title = t("viewer.tags" if kind == "tags" else "faces.tab")
-        self.sample_status.setText(title + " · " + t("tutorial.analyzing", count=len(paths)))
-        self.sample_status.show()
+        self.sample_count = len(paths)
+        self.refresh_sample_header()
 
         def done(data):
             if cancel is not self.sample_cancel:
@@ -480,13 +599,36 @@ class Tutorial(QDialog, FolderControls):
         if bar.value() >= bar.maximum() - 1 and not self.log.textCursor().hasSelection():
             bar.setValue(bar.maximum())
 
+    def refresh_cards(self):
+        photos = [sample.image for sample in self.preview.samples[:3]]
+        faces = []
+        for sample in self.preview.samples:
+            image = sample.image
+            w, h = sample.original_size
+            for _, (x, y, right, bottom) in self.preview.photo_faces(sample):
+                if len(faces) == 3:
+                    break
+                left, top = int(x * image.width() / w), int(y * image.height() / h)
+                width = int(right * image.width() / w) - left
+                height = int(bottom * image.height() / h) - top
+                if width > 0 and height > 0:
+                    faces.append(image.copy(left, top, width, height))
+        for check, images in ((self.category_check, photos), (self.face_check, faces)):
+            check.strip.setVisible(bool(photos))
+            for i, slot in enumerate(check.photos):
+                slot.clear()
+                slot.setVisible(i < len(images))
+                if i < len(images):
+                    slot.setPixmap(QPixmap.fromImage(images[i]).scaled(
+                        84, check.PHOTO_HEIGHT, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
     def refresh_log(self):
         analysis = STEPS[self.index] == "analysis"
         show = analysis and self.log_toggle.isChecked()
         self.analysis_actions.setVisible(analysis)
         self.log.setPlaceholderText(t("tutorial.analysis.empty_log"))
         self.log_toggle.refresh_language()
-        self.preview.setVisible(not show and self.index != 0)
+        self.preview.setVisible(not analysis and self.index != 0)
         self.log.setVisible(show)
         if show:
             bar = self.log.verticalScrollBar()
@@ -515,13 +657,13 @@ class Tutorial(QDialog, FolderControls):
     def refresh_analysis(self):
         analysis = STEPS[self.index] == "analysis"
         running = self.navigation_locked()
+        self.options.setVisible(analysis and not running)
         # The setup instructions mention skipping, which is unavailable during a run.
         self.body.setVisible(not running)
         self.previous.setEnabled(self.index > 0 and not running)
         if self.index != 0:
             self.contents.setEnabled(not running)
         self.next.setEnabled(not running)
-        self.dismiss.setEnabled(not running)
         self.stop.setVisible(running)
         self.background.setVisible(running)
         self.background.setText(t("worker.background"))
@@ -560,9 +702,12 @@ class Tutorial(QDialog, FolderControls):
         self.body.setText(body)
         self.coach.point_to()
         self.preview.show_step(step)
-        self.sample_actions.setVisible(step in ("folder", "samples", "tags", "faces", "face_click", "semantic")
-                                       or bool(self.sample_pending))
-        self.sample_button.setText(t("classifier.stop" if self.sample_pending else "tutorial.samples"))
+        self.privacy.setText(t("tutorial.analysis.privacy"))
+        self.skip_note.setText(escape(t("tutorial.samples.skipped")) +
+                               '  <a href="samples">' + escape(t("tutorial.samples.title")) + '</a>')
+        self.category_check.set_caption(t("analysis.categories"), t("tutorial.analysis.categories"))
+        self.face_check.set_caption(t("faces.run"), t("tutorial.analysis.faces",
+                                    picker=t("picker.title"), avatar=t("preset.avatar")))
         self.refresh_log()
         self.refresh_analysis()
         self.folder_status.setVisible(first)
@@ -592,5 +737,4 @@ class Tutorial(QDialog, FolderControls):
             self.folder_changed()
         self.previous.setText(t("common.back"))
         self.next.setText(t("common.done" if self.index == len(STEPS)-1 else "tutorial.next"))
-        self.dismiss.setText(t("tutorial.close"))
         self.update_coach()

@@ -178,9 +178,15 @@ class TutorialPreview(QWidget):
                 self._diagram(painter)
 
     def _diagram(self, painter):
-        scale = min(self.width() / 660, self.height() / 270)
-        painter.translate((self.width() - 660 * scale) / 2, (self.height() - 270 * scale) / 2)
+        samples = self.step == "samples"
+        height = 208 if samples else 270
+        if samples:
+            painter.fillRect(self.rect(), self.palette().base())
+        scale = min(self.width() / 660, self.height() / height)
+        painter.translate((self.width() - 660 * scale) / 2, (self.height() - height * scale) / 2)
         painter.scale(scale, scale)
+        if samples:
+            painter.translate(0, -62)
         painter.setRenderHint(QPainter.Antialiasing)
         pal = self.palette()
         p = dict(bg_card=pal.base().color(), bg_btn_active=pal.mid().color(),
@@ -250,10 +256,11 @@ class TutorialPreview(QWidget):
         first = self.samples[0] if self.samples else None
         info = self.viewer.collection.info if first else {}
         box(14, 12, 632, 246, p["bg_card"])
-        heading = {"samples": "tutorial.samples.title", "analysis": "classifier.title",
-                   "cache": "cache.title", "faces": "faces.tab"}.get(step, "viewer.title")
-        label(36, 40, t(heading), 18, True)
-        box(36, 62, 588, 1, p["bg_btn_active"])
+        if not samples:
+            heading = {"analysis": "classifier.title", "cache": "cache.title",
+                       "faces": "faces.tab"}.get(step, "viewer.title")
+            label(36, 40, t(heading), 18, True)
+            box(36, 62, 588, 1, p["bg_btn_active"])
         if step == "face_click":
             self.face_target = None
             button(36, 81, 209, "✓ " + t("viewer.face_boxes"), True)

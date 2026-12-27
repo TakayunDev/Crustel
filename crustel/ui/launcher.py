@@ -342,7 +342,7 @@ class SingleWindowLauncher(QMainWindow):
     def restore_layout(self):
         store = self.layout_store
         self.default_geometry()
-        self.classifier.face_check.setChecked(store.value("analysis/faces", False, type=bool))
+        self.classifier.face_check.setChecked(store.value("analysis/faces", True, type=bool))
         self.classifier.category_check.setChecked(store.value("analysis/categories", True, type=bool))
         mode = self.classifier.category_mode
         mode.setCurrentIndex(max(0, mode.findData(store.value("analysis/categoryView", "standard"))))
