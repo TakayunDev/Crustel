@@ -1101,8 +1101,14 @@ class QtGuiTests(TestCase):
             grid.grab()
             self.assertTrue(model.scroll_idle.isActive())
             self.assertFalse(model.pending)
-            grid.scrollToBottom()
-            self.wait_for(lambda: paths[-1] in model.icons)
+            # The final viewport must load even if no paint is delivered
+            # (unexposed/offscreen viewport); finish_scroll cannot rely on it.
+            grid.setUpdatesEnabled(False)
+            try:
+                grid.scrollToBottom()
+                self.wait_for(lambda: paths[-1] in model.icons)
+            finally:
+                grid.setUpdatesEnabled(True)
             self.assertFalse(model.scroll_idle.isActive())
             self.assertTrue(all(paths.index(call.args[0]) > 400 for call in reader.call_args_list))
             self.assertFalse(model.icons[paths[-1]].isNull())

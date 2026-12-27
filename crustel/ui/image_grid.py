@@ -186,7 +186,25 @@ class ImageList(QAbstractListModel):
     def finish_scroll(self):
         view = self.parent()
         self.cancel_outside(view)
-        # Paint requests only the cells in the final viewport.
+        # Request the final viewport directly. Relying on the paint that
+        # update() schedules leaves placeholders forever when that paint is
+        # coalesced away or the viewport is not exposed (offscreen tests,
+        # minimized window), because nothing else retries the request.
+        viewport = view.viewport().rect()
+        rows = [view.indexAt(QPoint(x, y)).row()
+                for x in (viewport.left(), viewport.center().x(), viewport.right())
+                for y in (viewport.top(), viewport.center().y(), viewport.bottom())]
+        rows = [row for row in rows if row >= 0]
+        if rows:
+            # Probes can miss the ends of a partially filled final row;
+            # extend over every neighbouring row the viewport intersects.
+            start, end = min(rows), max(rows)
+            while start > 0 and viewport.intersects(view.visualRect(self.index(start - 1))):
+                start -= 1
+            while end + 1 < self.rowCount() and viewport.intersects(view.visualRect(self.index(end + 1))):
+                end += 1
+            for row in range(start, end + 1):
+                self.request(self.index(row))
         view.viewport().update()
 
     def cancel_outside(self, view):
