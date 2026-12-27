@@ -489,6 +489,7 @@ class SingleWindowLauncher(QMainWindow):
             group.triggered.connect(lambda action, key=field: self.change_theme(key, action))
         self.help_menu = self.menuBar().addMenu("")
         self.cache_menu = QMenu(self.file_menu)
+        self.translation_menu = QMenu(self.cache_menu)
         self.actions_by_key = {}
         for menu, key, callback, shortcut in (
             (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
@@ -499,6 +500,12 @@ class SingleWindowLauncher(QMainWindow):
             (self.cache_menu, "cache.models", lambda: self.delete_cache("models"), ""),
             (self.cache_menu, "cache.results", lambda: self.delete_cache("results"), ""),
             (self.cache_menu, "cache.faces", lambda: self.delete_cache("faces"), ""),
+            (self.translation_menu, "cache.translation_categories",
+             lambda: self.delete_cache("translation_categories"), ""),
+            (self.translation_menu, "cache.translation_tags",
+             lambda: self.delete_cache("translation_tags"), ""),
+            (self.translation_menu, "cache.translation_all",
+             lambda: self.delete_cache("translation_all"), ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
@@ -512,10 +519,12 @@ class SingleWindowLauncher(QMainWindow):
                 action.setShortcut(shortcut)
             self.actions_by_key[key] = action
 
+        self.cache_menu.addMenu(self.translation_menu)
         self.file_menu.insertMenu(self.actions_by_key["menu.reset_layout"], self.cache_menu)
 
     def cache_busy(self, kind):
-        if kind in ("models", "results") and self.classifier.naming_busy():
+        if (kind in ("models", "results") or kind.startswith("translation_")) \
+                and self.classifier.naming_busy():
             return True
         if (not self.classifier.run_btn.isEnabled() or not self.picker.run_btn.isEnabled()
                 or self.viewer.semantic_stop is not None):
@@ -537,13 +546,18 @@ class SingleWindowLauncher(QMainWindow):
         except OSError as error:
             QMessageBox.warning(self, title, str(error))
             return
+        translations = kind.startswith("translation_")
         if not count:
-            QMessageBox.information(self, title, t("cache.empty"))
+            QMessageBox.information(
+                self, title, t("cache.empty_translations" if translations else "cache.empty"))
             return
         root = settings.cache_path().absolute()
+        from crustel.analysis.category_names import DATABASE
         prompt = t("cache." + kind + "_prompt") + "\n\n" + t(
-            "cache.confirm", count=count, size=QLocale().formattedDataSize(size),
-            path=root / "models" if kind == "models" else root)
+            "cache.confirm_translations" if translations else "cache.confirm",
+            count=count, size=QLocale().formattedDataSize(size),
+            path=root / "models" if kind == "models"
+            else root / DATABASE if translations else root)
         if YesNoDialog.ask(self, title, prompt) != QMessageBox.Yes:
             return
         if settings is not self.settings or self.cache_busy(kind):
@@ -561,6 +575,16 @@ class SingleWindowLauncher(QMainWindow):
             self.classifier.refresh_categories()
             self.viewer.clear_analysis_results()
             self.reload_tags()
+        if kind.startswith("translation_") and success:
+            # Drop the in-memory copies and retranslate from the kept model
+            # and analysis results.
+            if kind != "translation_tags":
+                self.classifier.generated_titles = {}
+                self.classifier.refresh_titles()
+            if kind != "translation_categories":
+                self.viewer.tag_names.translations.clear()
+                self.viewer.update_tag_labels()
+            self.classifier.schedule_naming()
         if success:
             QMessageBox.information(self, title, t("common.done"))
         else:
@@ -699,6 +723,7 @@ class SingleWindowLauncher(QMainWindow):
         self.setWindowTitle(t("app.title"))
         self.file_menu.setTitle(t("menu.file"))
         self.cache_menu.setTitle(t("cache.title"))
+        self.translation_menu.setTitle(t("cache.translations"))
         self.theme_menu.setTitle(t("menu.theme"))
         self.refresh_theme_labels()
         self.help_menu.setTitle(t("menu.help"))

@@ -85,18 +85,95 @@ def _analysis_files(settings, root):
         ("avatar_features", "avatar_features.sqlite3", ["model", "path", "stamp", "size", "vector"]),
     ):
         index = root / filename
-        if not index.is_file() or index.is_symlink():
-            continue
-        uri = index.absolute().as_uri() + "?mode=ro&immutable=1"
-        try:
-            with closing(sqlite3.connect(uri, uri=True)) as db:
-                tables = db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-                columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
-        except sqlite3.DatabaseError:
-            # This directory may also contain unrelated files with the same name.
-            continue
-        if tables == [(table,)] and columns == expected:
+        if _recognized_sqlite(index, table, expected, immutable=True):
             yield index
+
+
+def _recognized_sqlite(path, table, expected, *, immutable=False):
+    """True only for a regular file holding exactly the expected single table."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    uri = path.absolute().as_uri() + "?mode=ro" + ("&immutable=1" if immutable else "")
+    try:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            tables = db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
+    except sqlite3.DatabaseError:
+        # This directory may also contain unrelated files with the same name.
+        return False
+    return tables == [(table,)] and columns == expected
+
+
+# Translation results share one database: category titles carry a "ja-" version
+# prefix and tag translations a "tag-" prefix (see category_names.generate).
+TRANSLATION_KINDS = {
+    "translation_categories": "ja-",
+    "translation_tags": "tag-",
+    "translation_all": None,
+}
+
+
+def _translation_database(root):
+    path = root / category_names.DATABASE
+    if _recognized_sqlite(path, "titles", ["category", "version", "profile", "title"]):
+        return path
+    return None
+
+
+def _translation_filter(kind):
+    prefix = TRANSLATION_KINDS[kind]
+    if prefix is None:
+        return "", ()
+    return " WHERE substr(version, 1, ?) = ?", (len(prefix), prefix)
+
+
+def _translation_summary(root, kind):
+    path = _translation_database(root)
+    if path is None:
+        return 0, 0
+    where, params = _translation_filter(kind)
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+            count, size = db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(category AS BLOB))"
+                " + LENGTH(CAST(COALESCE(version, '') AS BLOB))"
+                " + LENGTH(CAST(COALESCE(profile, '') AS BLOB))"
+                " + LENGTH(CAST(COALESCE(title, '') AS BLOB))), 0)"
+                f" FROM titles{where}", params).fetchone()
+    except sqlite3.DatabaseError:
+        return 0, 0
+    if kind == "translation_all":
+        size = path.stat().st_size
+    return count, size
+
+
+def _clear_translations(settings, kind) -> bool:
+    root = settings.cache_path()
+    if not _directory(root):
+        return True
+    path = _translation_database(root)
+    if path is None:
+        # Nothing to delete, unless an unrecognized file occupies the name.
+        return not (root / category_names.DATABASE).exists()
+    # Serialize with category_names.generate so a naming job cannot rewrite
+    # rows while they are being removed.
+    with category_names.naming_lock:
+        try:
+            if kind == "translation_all":
+                for suffix in ("", "-journal", "-wal", "-shm"):
+                    Path(str(path) + suffix).unlink(missing_ok=True)
+                return True
+            where, params = _translation_filter(kind)
+            with closing(sqlite3.connect(path)) as db:
+                with db:
+                    db.execute(f"DELETE FROM titles{where}", params)
+                try:
+                    db.execute("VACUUM")
+                except sqlite3.DatabaseError:
+                    pass  # Rows are gone; reclaiming space is best-effort.
+            return True
+        except (OSError, sqlite3.Error):
+            return False
 
 
 def _face_database(path):
@@ -126,10 +203,15 @@ def _face_database(path):
 
 def cache_files(settings: LauncherSettings, kind: str):
     """Enumerate only recognized cache files, including all supported model variants."""
-    if kind not in ("models", "results", "faces", "all"):
+    if kind not in ("models", "results", "faces", "all", *TRANSLATION_KINDS):
         raise ValueError(kind)
     root = settings.cache_path()
     if not _directory(root):
+        return
+    if kind in TRANSLATION_KINDS:
+        path = _translation_database(root)
+        if path is not None:
+            yield path
         return
     if kind == "faces" and _face_database(root / "face_groups.sqlite3"):
         yield root / "face_groups.sqlite3"
@@ -147,11 +229,17 @@ def cache_files(settings: LauncherSettings, kind: str):
 
 
 def cache_summary(settings, kind):
+    """(count, bytes); translation kinds count stored entries, not files."""
+    if kind in TRANSLATION_KINDS:
+        root = settings.cache_path()
+        return _translation_summary(root, kind) if _directory(root) else (0, 0)
     sizes = [path.lstat().st_size for path in cache_files(settings, kind)]
     return len(sizes), sum(sizes)
 
 
 def clear_cache(settings: LauncherSettings, *, kind="all") -> bool:
+    if kind in TRANSLATION_KINDS:
+        return _clear_translations(settings, kind)
     if kind in ("models", "all"):
         from crustel.analysis.semantic import get_encoder
         get_encoder.cache_clear()

@@ -2070,6 +2070,49 @@ class QtGuiTests(TestCase):
             self.assertFalse(self.win.classifier.locations)
             start.assert_not_called()
 
+    def test_translation_cache_menu(self):
+        import sqlite3
+        from contextlib import closing
+        from crustel.analysis import category_names
+        self.wait_for(lambda: self.viewer.collection.ready
+                      and not self.win.cache_busy("translation_all"))
+        titles = self.root / category_names.DATABASE
+        with closing(sqlite3.connect(titles)) as db:
+            with db:
+                db.execute("CREATE TABLE titles (category TEXT PRIMARY KEY,"
+                           " version TEXT, profile TEXT, title TEXT)")
+                db.executemany("INSERT INTO titles VALUES (?,?,?,?)", [
+                    ('["nature"]', "ja-2:rev", "{}", "自然"),
+                    ('["tag", "model", "sky"]', "tag-1:rev", "{}", "空"),
+                ])
+        self.win.classifier.generated_titles = {("nature",): "自然"}
+        self.viewer.tag_names.translations["sky"] = "空"
+        self.assertEqual(self.win.translation_menu.title(), t("cache.translations"))
+        with patch("crustel.ui.launcher.YesNoDialog.ask", return_value=QMessageBox.No) as ask, \
+                patch.object(QMessageBox, "information"), \
+                patch.object(self.win.classifier, "schedule_naming") as schedule:
+            self.win.actions_by_key["cache.translation_categories"].trigger()
+            self.assertIn(str(titles), ask.call_args.args[2])
+            self.assertTrue(titles.exists())
+            schedule.assert_not_called()
+            ask.return_value = QMessageBox.Yes
+            self.win.actions_by_key["cache.translation_categories"].trigger()
+            self.assertEqual(self.win.classifier.generated_titles, {})
+            self.assertEqual(self.viewer.tag_names.translations, {"sky": "空"})
+            schedule.assert_called_once()
+            with closing(sqlite3.connect(titles)) as db:
+                self.assertEqual([v for v, in db.execute("SELECT version FROM titles")],
+                                 ["tag-1:rev"])
+            self.win.actions_by_key["cache.translation_tags"].trigger()
+            self.assertEqual(self.viewer.tag_names.translations, {})
+            self.assertTrue(Path(self.settings.db_path()).exists())
+            with closing(sqlite3.connect(titles)) as db:
+                with db:
+                    db.execute("INSERT INTO titles VALUES ('[\"nature\"]', 'ja-2:rev', '{}', '自然')")
+            self.win.actions_by_key["cache.translation_all"].trigger()
+            self.assertFalse(titles.exists())
+            self.assertTrue(Path(self.settings.db_path()).exists())
+
     def test_model_choices_round_trip(self):
         from crustel.core.config_manager import load_settings, save_settings
         from crustel.core.app_logic import _build_child_env

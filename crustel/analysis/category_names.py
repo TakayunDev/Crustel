@@ -12,11 +12,12 @@ import sqlite3
 from threading import Lock
 
 from crustel.core.config_manager import ELAN_MODEL, QWEN_MODEL, TRANSLATION_MODELS
+from crustel.core.tag_aliases import japanese_terms
 
 ELAN_FILES = ("source.spm", "target.spm", "vocab.json", "special_tokens_map.json",
               "tokenizer_config.json", "generation_config.json")
 DATABASE = "category_names.sqlite3"
-_lock = Lock()
+naming_lock = Lock()
 
 
 def profiles(locations, index):
@@ -185,20 +186,69 @@ def translate_tags(db, root, model, tags, stopped, publish):
         results = engine.translate_tags([tag for tag, _ in batch])
         if stopped():
             return
-        translated = {}
+        translated, failed = {}, []
         with db:
             for (tag, token), text in zip(batch, results, strict=True):
                 name = clean_title(text)
                 if name:
                     translated[tag] = name
                     db.execute("INSERT OR REPLACE INTO titles VALUES (?,?,?,?)", (token, version, "{}", name))
+                else:
+                    failed.append((tag, token))
         if translated:
             publish(translated)
+        if failed and not stopped():
+            recovered = split_translation(db, engine, version, failed, stopped)
+            if recovered:
+                publish(recovered)
+
+
+def split_translation(db, engine, version, failed, stopped):
+    """Retry rejected compound tags word by word: dictionary first, then the model.
+
+    Only tags the model already failed on are split, and a tag is kept only when
+    every word resolves and the joined name passes clean_title.
+    """
+    plans, parts, unknown = {}, {}, []
+    for tag, _ in failed:
+        words = re.findall(r"[a-z0-9]+", tag.lower())
+        if len(words) < 2:
+            continue
+        plans[tag] = words
+        for word in words:
+            if word.isdigit() or word in parts or word in unknown:
+                continue
+            terms = japanese_terms(word)
+            if terms:
+                parts[word] = terms[0]
+            else:
+                unknown.append(word)
+    for start in range(0, len(unknown), engine.batch_size):
+        if stopped():
+            return {}
+        chunk = unknown[start:start + engine.batch_size]
+        for word, text in zip(chunk, engine.translate_tags(chunk), strict=True):
+            name = clean_title(text)
+            if name:
+                parts[word] = name
+    if stopped():
+        return {}
+    recovered = {}
+    with db:
+        for tag, token in failed:
+            words = plans.get(tag)
+            if not words or not all(word.isdigit() or word in parts for word in words):
+                continue
+            name = clean_title("".join(word if word.isdigit() else parts[word] for word in words))
+            if name:
+                recovered[tag] = name
+                db.execute("INSERT OR REPLACE INTO titles VALUES (?,?,?,?)", (token, version, "{}", name))
+    return recovered
 
 
 def generate(root, locations, index, stopped, publish, model=ELAN_MODEL, *, tags=(), publish_tags=None):
     version = ("ja-2:" if model == ELAN_MODEL else "ja-1:") + TRANSLATION_MODELS[model][0]
-    with _lock:
+    with naming_lock:
         if stopped():
             return
         path = root / DATABASE

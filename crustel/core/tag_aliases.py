@@ -37,6 +37,8 @@ _WORDS = {
     "train": "電車 列車", "car": "車 自動車", "food": "食べ物 料理", "drink": "飲み物",
     "1girl": "女の子 女性 女の子1人", "2girls": "女の子2人", "multiple_girls": "複数の女の子",
     "1boy": "男の子 男性 男の子1人", "2boys": "男の子2人", "multiple_boys": "複数の男の子",
+    "girl": "女の子 少女", "boy": "男の子 少年", "woman": "女性 女の人", "man": "男性 男の人",
+    "female": "女性 雌 メス", "male": "男性 雄 オス",
     "solo": "一人 ひとり ソロ", "no_humans": "人物なし 無人", "crowd": "群衆 大人数",
     "smile": "笑顔 微笑み えがお スマイル", "grin": "にっこり 歯を見せた笑顔",
     "happy": "嬉しい 幸せ", "laughing": "笑う 笑い", "smirk": "にやり", "serious": "真顔",
@@ -98,6 +100,12 @@ _ANIMALS = {
     "dog": ("犬", "いぬ", "イヌ"), "wolf": ("狼", "おおかみ", "オオカミ"),
     "rabbit": ("兎", "うさぎ", "ウサギ"), "bunny": ("兎", "うさぎ", "ウサギ"),
 }
+# Person suffixes compose with a known head: furry_female -> ケモノ娘 / 獣人女性.
+# The first form makes the display name; the rest are search aliases.
+_PERSON_SUFFIXES = {
+    "female": ("娘", "女性"), "girl": ("娘", "女の子"), "woman": ("女性", "女の人"),
+    "male": ("男性", "男"), "boy": ("少年", "男の子"), "man": ("男性", "男の人"),
+}
 
 
 @cache
@@ -124,4 +132,18 @@ def japanese_terms(tag: str) -> tuple[str, ...]:
                     forms.append(color + "色の")
                 nouns = ("目", "瞳") if noun == "eyes" else (word,)
                 return tuple(form + part for part in nouns for form in forms)
+    head, _, suffix = tag.rpartition("_")
+    if head and suffix in _PERSON_SUFFIXES:
+        heads = japanese_terms(head)
+        if heads:
+            forms = _PERSON_SUFFIXES[suffix]
+            # 魔女 or 猫娘 already say it; do not stack another 娘/女性 on the display name.
+            if suffix in ("female", "girl", "woman") and heads[0].endswith(("娘", "女")):
+                return tuple(dict.fromkeys((heads[0], *(name + form for name in heads for form in forms))))[:12]
+            if suffix in ("male", "boy", "man") and heads[0].endswith("男"):
+                return tuple(dict.fromkeys((heads[0], *(name + form for name in heads for form in forms))))[:12]
+            terms = [heads[0] + forms[0]]
+            terms += [name + form for name in heads[1:] for form in forms]
+            terms += [heads[0] + form for form in forms[1:]]
+            return tuple(dict.fromkeys(terms))[:12]
     return ()
