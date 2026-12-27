@@ -1971,12 +1971,17 @@ class QtGuiTests(TestCase):
         QTest.keyClick(editor, Qt.Key_Escape)
         self.app.processEvents()
         self.assertEqual(pane.face_title(pane.face_keys[0]), "ミナ")
+        # A face reload finishing while the name editor is open must not
+        # discard the edit or restore the old name afterwards.
+        pane.load_faces()
         QTest.keyClick(grid, Qt.Key_F2)
         editor = next(e for e in grid.viewport().findChildren(QLineEdit) if not e.isHidden())
         self.assertEqual(editor.text(), "ミナ")
         editor.selectAll()
         QTest.keyClick(editor, Qt.Key_Backspace)
         QTest.keyClick(editor, Qt.Key_Return)
+        self.wait_for(lambda: grid.images.names[0] == "")
+        self.wait_for(lambda: pane.face_load_job is None and not pane.face_reload_pending)
         self.app.processEvents()
         self.assertEqual(grid.images.names[0], "")
         self.assertFalse(face_groups.albums(self.settings)[pane.face_keys[0]][0])

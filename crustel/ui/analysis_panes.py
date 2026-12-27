@@ -17,7 +17,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QSortFilterProxyModel, QStringListModel, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
+    QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
     QLineEdit, QListView, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
@@ -684,7 +684,9 @@ class ClassifierPane(WorkerPane):
         self.face_groups = {}
         self.face_generation = 0
         self.face_load_job = None
+        self.face_reload_pending = False
         self.face_strip.images.renameRequested.connect(self.rename_face)
+        self.face_strip.itemDelegate().closeEditor.connect(self.face_editor_closed)
         self.face_count = QSpinBox()
         self.face_count.setRange(-1, 8)
         self.face_count.setValue(-1)
@@ -963,6 +965,13 @@ class ClassifierPane(WorkerPane):
         def loaded(groups):
             if generation == self.face_generation:
                 self.face_load_job = None
+                if self.face_strip.state() == QAbstractItemView.EditingState:
+                    # Resetting the model would orphan the name editor and
+                    # silently discard the rename being typed. Reload fresh
+                    # data once editing ends instead of showing this result,
+                    # which may predate the rename.
+                    self.face_reload_pending = True
+                    return
                 self.face_groups = groups
                 self.display_faces()
 
@@ -972,6 +981,11 @@ class ClassifierPane(WorkerPane):
                 self.face_error(error)
 
         self.face_load_job = self.tasks.run(partial(face_groups.albums, self.settings), loaded, failed)
+
+    def face_editor_closed(self, editor, hint):
+        if self.face_reload_pending:
+            self.face_reload_pending = False
+            QTimer.singleShot(0, self.load_faces)
 
     def face_error(self, error):
         self.status.setText(t("common.error"))
@@ -1452,6 +1466,16 @@ class ClassifierPane(WorkerPane):
             self.face_error(error)
             return
         self.face_groups[group] = name, self.face_groups[group][1]
+        if self.face_load_job is not None:
+            # A load already in flight may hold the old name; do not let it
+            # overwrite this rename, but reload after editing to pick up
+            # any other changes it carried.
+            self.face_generation += 1
+            self.face_load_job = None
+            if self.face_strip.state() == QAbstractItemView.EditingState:
+                self.face_reload_pending = True
+            else:
+                QTimer.singleShot(0, self.load_faces)
         if not self.face_strip.organizing and (self.face_query.text() or self.face_filter.currentIndex()
                                                or self.face_order.currentData() == "name"):
             QTimer.singleShot(0, self.refresh_face_visibility)
