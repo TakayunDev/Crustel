@@ -238,6 +238,7 @@
   "faces.merge": "顔をまとめる",
   "faces.merge_prompt": "選択した{groups}グループ（計{photos}枚）をまとめます。残すグループを選んでください。",
   "faces.undo_merge": "直前の統合を取り消す",
+  "faces.merge_named": "統合後は「{target}」の名前が残ります。次のグループ名は失われます。\n\n{names}\n\nこのまま統合しますか？",
   "faces.merge_unnamed": "統合先の「{target}」は未命名です。統合すると次の名前が失われます。\n\n{names}\n\nこのまま統合しますか？",
   "faces.merge_warning": "選んだグループの名前が残ります。非表示の写真も対象です。再読み込みまでは、直前の統合だけ取り消せます。",
   "faces.delete_one": "この顔の検出結果を削除",

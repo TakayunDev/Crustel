@@ -238,6 +238,7 @@
   "faces.merge": "Merge faces",
   "faces.merge_prompt": "Merge {groups} groups across {photos} photos. Choose the group to keep.",
   "faces.undo_merge": "Undo last face merge",
+  "faces.merge_named": "The merged group will keep the name “{target}”. The following group names will be lost.\n\n{names}\n\nMerge anyway?",
   "faces.merge_unnamed": "The destination group “{target}” is unnamed. The following names will be lost.\n\n{names}\n\nMerge anyway?",
   "faces.merge_warning": "The selected group keeps its name. Hidden photos are included. Only the last merge can be undone before reloading.",
   "faces.delete_one": "Delete this face detection",

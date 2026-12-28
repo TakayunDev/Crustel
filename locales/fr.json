@@ -238,6 +238,7 @@
   "faces.merge": "Fusionner",
   "faces.merge_prompt": "Fusionner {groups} groupes sur {photos} photos. Choisissez le groupe à conserver.",
   "faces.undo_merge": "Annuler la dernière fusion de visages",
+  "faces.merge_named": "Le nom « {target} » sera conservé. Les noms de groupe suivants seront perdus.\n\n{names}\n\nFusionner quand même ?",
   "faces.merge_unnamed": "Le groupe de destination « {target} » est sans nom. Les noms suivants seront perdus.\n\n{names}\n\nFusionner quand même ?",
   "faces.merge_warning": "Le groupe choisi conserve son nom. Les photos masquées sont incluses. Seule la dernière fusion peut être annulée avant le rechargement.",
   "faces.delete_one": "Supprimer cette détection",

@@ -1975,7 +1975,8 @@ class QtGuiTests(TestCase):
             view.face_actions(self.files[0], point)[2][1]()
         self.assertEqual(fg.albums(self.settings).faces[self.files[0]], [before[1]])
         self.assertEqual(len(photo.face_labels), 1)
-        with patch.object(FaceTargetDialog, "exec", choose):
+        with patch.object(FaceTargetDialog, "exec", choose), \
+                patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             pane.face_strip.addRequested.emit(pane.face_keys.index(1))
         self.assertNotIn(1, fg.albums(self.settings))
         self.assertCountEqual(pane.face_groups[2][1], self.files[:2])
@@ -2200,9 +2201,10 @@ class QtGuiTests(TestCase):
         pane.load_faces()
         self.wait_for(lambda: len(pane.face_keys) == 3)
         self.assertTrue(pane.undo_merge_btn.isHidden())
-        pane.commit_merge([1, 2], 1)
-        before = fg.albums(self.settings)
-        pane.commit_merge([1, 3], 1)
+        with patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
+            pane.commit_merge([1, 2], 1)
+            before = fg.albums(self.settings)
+            pane.commit_merge([1, 3], 1)
         self.assertEqual(len(pane.face_groups), 1)
         self.assertTrue(pane.undo_merge_btn.isVisible())
         pane.undo_merge_btn.click()
@@ -2250,7 +2252,17 @@ class QtGuiTests(TestCase):
             dialog.targets.setCurrentRow(1)
             return dialog.DialogCode.Accepted
 
-        with patch.object(MergeFacesDialog, "exec", choose_target):
+        def decline(dialog):
+            self.assertEqual(dialog.text(), t("faces.merge_named", target="B", names="A"))
+            self.assertEqual(dialog.defaultButton(), dialog.button(QMessageBox.No))
+            return QMessageBox.No
+
+        with patch.object(YesNoDialog, "exec", decline):
+            pane.commit_merge([1, 2], 2)
+        self.assertEqual(len(fg.albums(self.settings)), 2)
+        self.assertIsNone(pane.last_merge)
+        with patch.object(MergeFacesDialog, "exec", choose_target), \
+                patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             grid.context_menu(1, grid.mapToGlobal(grid.rect().center()))
             menu = grid.findChild(QMenu)
             self.assertEqual(menu.actions()[-1].text(), t("faces.merge"))
