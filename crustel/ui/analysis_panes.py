@@ -14,7 +14,7 @@ from math import ceil
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QSortFilterProxyModel, QStringListModel, QTimer, QVariantAnimation, Signal, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QSignalBlocker, QSortFilterProxyModel, QStringListModel, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
@@ -464,6 +464,11 @@ class SuggestedMergesDialog(QDialog):
         hint = label(t("faces.suggest_hint"), muted=True)
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        self.select_all = button(t("faces.select_all"), lambda: self.set_checks("all"))
+        self.clear_all = button(t("faces.clear_all"), lambda: self.set_checks("none"))
+        self.select_auto = button(t("faces.select_auto"), lambda: self.set_checks("auto"))
+        self.selection_count = label()
+        layout.addWidget(row(self.select_all, self.clear_all, self.select_auto, None, self.selection_count))
         self.listing = MergeCandidateList()
         self.listing.setRootIsDecorated(False)
         self.listing.setUniformRowHeights(True)
@@ -481,8 +486,13 @@ class SuggestedMergesDialog(QDialog):
         self.listing.setSortingEnabled(True)
         self.pair = ImageGrid(pane.tasks, size=112)
         self.pair.set_thumbnail_layout(QSize(190, 166), fit_width=False)
-        self.pair.setFixedHeight(174)
-        layout.addWidget(self.pair)
+        self.pair.setFixedSize(398, 174)
+        source, target = label(t("faces.suggest_source")), label(t("faces.suggest_target"))
+        for heading in (source, target):
+            heading.setFixedWidth(170)
+            heading.setAlignment(Qt.AlignCenter)
+        layout.addWidget(row(source, label("→"), target), 0, Qt.AlignHCenter)
+        layout.addWidget(self.pair, 0, Qt.AlignHCenter)
         self.confirm = button("", self.accept, True)
         layout.addWidget(row(None, button(t("common.cancel"), self.reject), self.confirm))
         self.listing.currentItemChanged.connect(self.show_pair)
@@ -502,10 +512,37 @@ class SuggestedMergesDialog(QDialog):
     def selected(self):
         return [item.candidate for item in self.rows if item.checkState(0) == Qt.Checked]
 
+    def set_checks(self, mode):
+        with QSignalBlocker(self.listing):
+            for item in self.rows:
+                checked = mode == "all" or (mode == "auto" and item.candidate.automatic)
+                item.setCheckState(0, Qt.Checked if checked else Qt.Unchecked)
+        self.update_count()
+        self.listing.setFocus()
+
     def update_count(self):
-        count = len(self.selected())
+        selected = self.selected()
+        count = len(selected)
+        review = sum(not c.automatic for c in selected)
+        text = t("faces.selected_count", count=count)
+        if review:
+            text += "  (" + t("faces.review_count", count=review) + ")"
+        self.selection_count.setText(text)
+        self.selection_count.setStyleSheet("color: #b45309; background: #fff1d6; padding: 3px;"
+                                          if review else "")
         self.confirm.setEnabled(bool(count))
         self.confirm.setText(f"{t('faces.merge')} ({count})")
+
+    def accept(self):
+        selected = self.selected()
+        if not selected:
+            return
+        review = sum(not c.automatic for c in selected)
+        if review:
+            prompt = t("faces.confirm_review", count=len(selected), review=review)
+            if YesNoDialog.ask(self, self.windowTitle(), prompt) != QMessageBox.Yes:
+                return
+        super().accept()
 
 
 class MergeFacesDialog(QDialog):

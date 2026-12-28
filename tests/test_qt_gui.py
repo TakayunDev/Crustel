@@ -2187,6 +2187,49 @@ class QtGuiTests(TestCase):
             self.assertEqual(pane.chosen_faces(), [1])
             read.assert_called_once()
 
+    def test_bulk_face_candidate_checks_keep_position_and_confirm_review(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.analysis_panes import SuggestedMergesDialog
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = fg.Albums()
+        pane.face_groups[1] = ("Anna", self.files[:1])
+        candidates = []
+        for group in range(2, 102):
+            pane.face_groups[group] = ("", self.files[1:2])
+            candidates.append(fg.MergeCandidate(group, 1, .9, group < 22))
+        dialog = SuggestedMergesDialog(pane, candidates)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        self.addCleanup(dialog.deleteLater)
+        listing = dialog.listing
+        listing.sortItems(1, Qt.DescendingOrder)
+        listing.setCurrentItem(dialog.rows[50])
+        self.app.processEvents()
+        bar = listing.verticalScrollBar()
+        offset = bar.value()
+        self.assertGreater(offset, 0)
+        dialog.clear_all.click()
+        self.assertFalse(dialog.confirm.isEnabled())
+        dialog.select_auto.click()
+        self.assertEqual(dialog.selected(), candidates[:20])
+        dialog.select_all.click()
+        self.app.processEvents()
+        self.assertEqual(dialog.selected(), candidates)
+        self.assertIn(t("faces.review_count", count=80), dialog.selection_count.text())
+        self.assertEqual(bar.value(), offset)
+        self.assertIs(listing.currentItem(), dialog.rows[50])
+        self.assertEqual(listing.topLevelItem(0).candidate.source, 101)
+        with patch.object(YesNoDialog, "ask", return_value=QMessageBox.No) as ask:
+            dialog.confirm.click()
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(ask.call_args.args[2], t("faces.confirm_review", count=100, review=80))
+            dialog.select_auto.click()
+            dialog.confirm.click()
+            ask.assert_called_once()
+        self.assertEqual(dialog.result(), dialog.DialogCode.Accepted)
+
     def test_sort_face_merge_candidates_by_destination(self):
         from crustel.analysis import face_groups as fg
         from crustel.ui.analysis_panes import SuggestedMergesDialog
