@@ -437,6 +437,17 @@ class MergeCandidateItem(QTreeWidgetItem):
         return self.sort_keys[column] < other.sort_keys[column]
 
 
+class MergeCandidateList(QTreeWidget):
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Space and not event.modifiers():
+            item = self.currentItem()
+            if item is not None and not event.isAutoRepeat():
+                item.setCheckState(0, Qt.Unchecked if item.checkState(0) == Qt.Checked else Qt.Checked)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class SuggestedMergesDialog(QDialog):
     def __init__(self, pane, candidates):
         super().__init__(pane)
@@ -453,7 +464,7 @@ class SuggestedMergesDialog(QDialog):
         hint = label(t("faces.suggest_hint"), muted=True)
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self.listing = QTreeWidget()
+        self.listing = MergeCandidateList()
         self.listing.setRootIsDecorated(False)
         self.listing.setUniformRowHeights(True)
         self.listing.setHeaderLabels([t("faces.suggest_" + key) for key in ("kind", "source", "target", "score")])

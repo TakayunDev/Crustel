@@ -2204,6 +2204,12 @@ class QtGuiTests(TestCase):
             dialog.listing.sortItems(column, Qt.DescendingOrder)
             self.assertEqual(dialog.listing.topLevelItem(0).candidate, candidates[0])
             self.assertEqual(dialog.selected(), candidates[:1])
+        for column in range(4):
+            dialog.listing.setCurrentItem(dialog.rows[1], column)
+            QTest.keyClick(dialog.listing, Qt.Key_Space)
+            self.assertEqual(dialog.selected(), candidates)
+            QTest.keyClick(dialog.listing, Qt.Key_Space)
+            self.assertEqual(dialog.selected(), candidates[:1])
         dialog.deleteLater()
 
     def test_suggested_face_merges_preview_selection_and_cancel(self):
