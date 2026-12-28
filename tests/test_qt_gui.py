@@ -1661,6 +1661,38 @@ class QtGuiTests(TestCase):
             pane.face_filter.setCurrentIndex(0)
             pane.face_order.setCurrentIndex(pane.face_order.findData("name"))
 
+    def test_face_shift_click_range(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {i: (str(i), [self.files[i % 3]]) for i in range(1, 13)}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        self.wait_for_grid_layout(grid)
+
+        def click(row, modifiers=Qt.NoModifier):
+            index = grid.images.index(row)
+            grid.scrollTo(index)
+            self.app.processEvents()
+            QTest.mouseClick(grid.viewport(), Qt.LeftButton, modifiers, grid.visualRect(index).center())
+
+        click(1)
+        click(6, Qt.ShiftModifier)
+        self.assertCountEqual(pane.chosen_faces(), pane.face_keys[1:7])
+        click(3, Qt.ShiftModifier)
+        self.assertCountEqual(pane.chosen_faces(), pane.face_keys[1:4])
+        click(6)
+        click(2, Qt.ShiftModifier)
+        self.assertCountEqual(pane.chosen_faces(), pane.face_keys[2:7])
+        pane.populate_strip(pane.face_keys)
+        pane.set_organizing(True)
+        click(3, Qt.ShiftModifier)
+        self.assertEqual(grid.checked, {0, 1, 2, 3})
+        click(8)
+        click(6, Qt.ShiftModifier)
+        self.assertEqual(grid.checked, {0, 1, 2, 3, 6, 7, 8})
+
     def test_unnamed_face_pencil(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[0] in pane.locations)

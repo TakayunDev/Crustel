@@ -9,7 +9,8 @@ from time import monotonic
 
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
-from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (QAbstractListModel, QEvent, QItemSelection, QItemSelectionModel,
+                            QModelIndex, QPersistentModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QLineEdit, QMenu, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
@@ -976,6 +977,7 @@ class FaceStrip(ImageGrid):
         self.grid_height = 0
         self.reference = -1
         self.organizing = False
+        self.range_anchor = QPersistentModelIndex()
         self.checked = set()
         self.sparse = set()
         self.setResizeMode(QListView.Adjust)
@@ -1052,11 +1054,20 @@ class FaceStrip(ImageGrid):
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(position)
 
-    def toggle_candidate(self, index):
-        if index.isValid() and index.row() > 0:
+    def toggle_candidate(self, index, extend=False):
+        if not index.isValid():
+            return
+        if extend:
+            start, end = sorted((max(0, self.range_anchor.row()), index.row()))
+            self.checked.update(range(start, end + 1))
+            self.viewport().update()
+        else:
+            self.range_anchor = QPersistentModelIndex(index)
+            if index.row() == 0:
+                return
             self.checked.symmetric_difference_update({index.row()})
             self.viewport().update(self.visualRect(index))
-            self.checksChanged.emit()
+        self.checksChanged.emit()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and not event.modifiers():
@@ -1067,9 +1078,27 @@ class FaceStrip(ImageGrid):
                 event.accept()
                 return
         if self.organizing and event.button() == Qt.LeftButton:
-            self.toggle_candidate(self.indexAt(event.position().toPoint()))
+            self.toggle_candidate(self.indexAt(event.position().toPoint()),
+                                  bool(event.modifiers() & Qt.ShiftModifier))
             event.accept()
             return
+        if event.button() == Qt.LeftButton:
+            index = self.indexAt(event.position().toPoint())
+            if index.isValid() and event.modifiers() & Qt.ShiftModifier:
+                # Select in display order, including across wrapped rows.
+                anchor = self.range_anchor.row()
+                if anchor < 0:
+                    anchor = max(0, self.currentIndex().row())
+                    self.range_anchor = QPersistentModelIndex(self.images.index(anchor))
+                start, end = sorted((anchor, index.row()))
+                selection = QItemSelection(self.images.index(start), self.images.index(end))
+                flags = (QItemSelectionModel.Select if event.modifiers() & Qt.ControlModifier
+                         else QItemSelectionModel.ClearAndSelect)
+                self.selectionModel().setCurrentIndex(index, QItemSelectionModel.NoUpdate)
+                self.selectionModel().select(selection, flags)
+                event.accept()
+                return
+            self.range_anchor = QPersistentModelIndex(index)
         super().mousePressEvent(event)
 
     def keyPressEvent(self, event):
