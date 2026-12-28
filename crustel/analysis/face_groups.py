@@ -34,15 +34,25 @@ def image_keys(files, roots):
                 break
 
 
-def assign(vectors, previous, next_id, threshold=0.86):
+NAMED_CENTER_MIN = 0.80
+NAMED_EXAMPLE_MIN = 0.87
+
+
+def assign(vectors, previous, next_id, threshold=0.86, *, named=()):
     """Seed centroids from existing memberships, then assign only new pictures."""
     ids = list(dict.fromkeys(g for g in previous if g is not None))
     lookup = {g: i for i, g in enumerate(ids)}
     capacity = max(32, len(ids))
     sums = np.zeros((capacity, vectors.shape[1]), dtype=np.float32)
-    for group, vector in zip(previous, vectors):
+    examples = {}
+    for row, (group, vector) in enumerate(zip(previous, vectors)):
         if group is not None:
             sums[lookup[group]] += vector
+            if group in named:
+                examples.setdefault(lookup[group], []).append(row)
+    # Use only established members as examples, never predictions from this batch.
+    named_indices = np.array(list(examples), dtype=np.intp)
+    references = {}
     centers = sums / np.maximum(np.linalg.norm(sums, axis=1, keepdims=True), 1e-8)
     result = list(previous)
     for i, vector in enumerate(vectors):
@@ -50,7 +60,18 @@ def assign(vectors, previous, next_id, threshold=0.86):
             continue
         scores = np.einsum("ij,j->i", centers[:len(ids)], vector)
         best = int(scores.argmax()) if ids else 0
-        if not ids or scores[best] < threshold:
+        matched = bool(ids) and scores[best] >= threshold
+        if not matched and examples:
+            # Merged groups can contain several distinct looks. Require both
+            # a close individual match and support from the group centroid.
+            closest = -1.
+            for candidate in named_indices[scores[named_indices] >= NAMED_CENTER_MIN]:
+                if candidate not in references:
+                    references[candidate] = vectors[examples[candidate]]
+                similarity = np.einsum("ij,j->i", references[candidate], vector).max()
+                if similarity >= NAMED_EXAMPLE_MIN and similarity > closest:
+                    best, closest, matched = candidate, similarity, True
+        if not matched:
             best = len(ids)
             if best == len(sums):
                 sums = np.vstack((sums, np.zeros_like(sums)))
@@ -292,7 +313,9 @@ def classify(files, directory, model, roots, *, rebuild=False):
         groups = {}
         if entries:
             vectors = np.stack([face.vector for _, _, face in entries]).astype(np.float32)
-            groups = {(i, n): group for (i, n, _), group in zip(entries, assign(vectors, previous, start))}
+            named = {g for g, in db.execute("SELECT group_id FROM names WHERE trim(name) != ''")}
+            assigned = assign(vectors, previous, start, named=named)
+            groups = {(i, n): group for (i, n, _), group in zip(entries, assigned)}
         for i, key in indexed.items():
             if i not in rows or (key in old and i not in refresh and not rebuild and not stale):
                 continue

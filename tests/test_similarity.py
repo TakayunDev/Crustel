@@ -17,6 +17,21 @@ from crustel.core.app_logic import SimilaritySession, run_similar_search_process
 
 
 class SimilarityTests(TestCase):
+    def test_named_face_examples_only_supplement_uncertain_centroids(self):
+        from crustel.analysis.face_groups import assign
+
+        # Two distinct looks in one merged group, centroid similarity ~0.82.
+        vectors = np.array([[1, 0, 0], [.36, .933, 0], [1, 0, 0]], np.float32)
+        previous = [7, 7, None]
+        self.assertEqual(assign(vectors, previous, 8), [7, 7, 8])
+        self.assertEqual(assign(vectors, previous, 8, named={7}), [7, 7, 7])
+        # A confident centroid match still wins over an individual example.
+        other = np.insert(vectors, 2, [.9, 0, .436], axis=0)
+        self.assertEqual(assign(other, [7, 7, 8, None], 9, named={7}), [7, 7, 8, 8])
+        # An isolated outlier cannot pull a face into a dissimilar group.
+        vectors[1] = [0, 1, 0]
+        self.assertEqual(assign(vectors, previous, 8, named={7}), [7, 7, 8])
+
     def test_face_batches_reuse_negative_results_and_retry_unreadable_files(self):
         from crustel.analysis import avatar_features, face_groups
         from crustel.core.config_manager import LauncherSettings
