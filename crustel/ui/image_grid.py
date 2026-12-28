@@ -853,6 +853,51 @@ class FaceDelegate(PreviewDelegate):
     def updateEditorGeometry(self, editor, option, index):
         editor.setGeometry(self.caption_rect(option.rect, option.fontMetrics))
 
+    def pencil_rect(self, index):
+        if not index.isValid() or index.data(Qt.EditRole) or not index.model().editable:
+            return QRect()
+        rect = self.caption_rect(self.view.visualRect(index), self.view.fontMetrics())
+        rect.setLeft(rect.right() - rect.height() - 2)
+        return rect
+
+    def paint_name(self, painter, option, index, name, rect):
+        painter.save()
+        rect = rect.adjusted(3, 0, -3, 0)
+        if index.data(Qt.EditRole):
+            font = painter.font()
+            font.setBold(True)
+            painter.setFont(font)
+            metrics = painter.fontMetrics()
+            name = metrics.elidedText(name, Qt.ElideRight, rect.width() - 12)
+            center = rect.center()
+            rect.setWidth(metrics.horizontalAdvance(name) + 12)
+            rect.moveCenter(center)
+            tint = option.palette.highlight().color()
+            tint.setAlpha(55)
+            painter.setBrush(tint)
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(rect, 6, 6)
+            painter.setPen(option.palette.text().color())
+        else:
+            if option.state & QStyle.State_MouseOver and index.model().editable:
+                pencil = self.pencil_rect(index)
+                rect.setRight(pencil.left() - 1)
+                painter.save()
+                painter.translate(pencil.center())
+                painter.rotate(-45)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(option.palette.text())
+                painter.drawRect(-4, -2, 9, 4)
+                painter.drawRect(6, -2, 2, 4)
+                painter.drawPolygon([QPoint(-8, 0), QPoint(-5, -2), QPoint(-5, 2)])
+                painter.restore()
+            name = option.fontMetrics.elidedText(name, Qt.ElideRight, rect.width())
+            muted = option.palette.text().color()
+            muted.setAlpha(175)
+            painter.setPen(muted)
+        painter.drawText(rect, Qt.AlignCenter, name)
+        painter.restore()
+
     def paint(self, painter, option, index):
         index.model().request(index)
         painter.save()
@@ -873,8 +918,8 @@ class FaceDelegate(PreviewDelegate):
         name, _, details = index.data().rpartition("\n")
         count, _, score = details.partition(" · ")
         rect = self.caption_rect(option.rect, option.fontMetrics)
+        self.paint_name(painter, option, index, name, rect)
         painter.setPen(option.palette.text().color())
-        painter.drawText(rect, Qt.AlignCenter, option.fontMetrics.elidedText(name, Qt.ElideRight, rect.width()))
         font = painter.font()
         font.setPixelSize(max(11, option.fontMetrics.height() * 2 // 3))
         painter.setFont(font)
@@ -1014,6 +1059,13 @@ class FaceStrip(ImageGrid):
             self.checksChanged.emit()
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and not event.modifiers():
+            pos = event.position().toPoint()
+            index = self.indexAt(pos)
+            if self.itemDelegate().pencil_rect(index).contains(pos):
+                self.edit(index)
+                event.accept()
+                return
         if self.organizing and event.button() == Qt.LeftButton:
             self.toggle_candidate(self.indexAt(event.position().toPoint()))
             event.accept()

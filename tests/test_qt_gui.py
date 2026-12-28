@@ -1661,6 +1661,30 @@ class QtGuiTests(TestCase):
             pane.face_filter.setCurrentIndex(0)
             pane.face_order.setCurrentIndex(pane.face_order.findData("name"))
 
+    def test_unnamed_face_pencil(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {1: ("One", self.files[:2]), 2: ("", self.files[2:])}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        self.app.processEvents()
+        delegate = grid.itemDelegate()
+        self.assertTrue(delegate.pencil_rect(grid.images.index(0)).isEmpty())
+        index = grid.images.index(1)
+        pencil = delegate.pencil_rect(index)
+        self.assertFalse(pencil.isEmpty())
+        QTest.mouseMove(grid.viewport(), pencil.center())
+        grid.viewport().repaint()
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=pencil.center())
+        editor = grid.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        self.assertEqual(editor.text(), "")
+        QTest.keyClick(editor, Qt.Key_Escape)
+        grid.images.editable = False
+        self.assertTrue(delegate.pencil_rect(index).isEmpty())
+
     def test_face_strip_hover_rename(self):
         from crustel.analysis import face_groups as fg
         pane = self.win.classifier
