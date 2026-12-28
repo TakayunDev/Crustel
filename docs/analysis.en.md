@@ -8,9 +8,12 @@ Use the gear in **Image analysis** to select one or both options. Both are enabl
 - **Categories** tags images and groups similar ones.
 - **Faces** detects faces and groups photos by person.
 
+[![Analysis options on the last tutorial page](images/analysis-en.png)](images/analysis-en.png)
+
 Choose **Start analysis** to process all registered folders. Choose **Done** on the last tutorial page to save your choices without running analysis.
 
 Crustel analyzes images on your PC and does not upload them to the internet or external servers. Initial library and model downloads require an internet connection.
+
 
 ## Change how categories are grouped
 

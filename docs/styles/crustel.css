@@ -1,0 +1,55 @@
+/* SPDX-FileCopyrightText: 2026 Crustel contributors
+   SPDX-License-Identifier: Apache-2.0 */
+
+/* Light and Bond palettes from crustel/ui/theme_manager.py. */
+[data-md-color-scheme="default"] {
+  --md-default-bg-color: #fff;
+  --md-default-fg-color: #182439;
+  --md-default-fg-color--light: #53647b;
+  --md-primary-fg-color: #245ac8;
+  --md-typeset-a-color: #245ac8;
+  --md-accent-fg-color: #245ac8;
+  --crustel-panel: #f0f3f8;
+  --crustel-border: #ccd5e2;
+}
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #202124;
+  --md-default-fg-color: #fff5df;
+  --md-default-fg-color--light: #cdbfa7;
+  --md-primary-fg-color: #88621f;
+  --md-typeset-a-color: #f6ce83;
+  --md-accent-fg-color: #f6ce83;
+  --crustel-panel: #101113;
+  --crustel-border: #574d39;
+}
+body[data-md-color-scheme] {
+  --md-typeset-color: var(--md-default-fg-color);
+  --md-code-bg-color: var(--crustel-panel);
+  --md-footer-bg-color: var(--crustel-panel);
+  --md-footer-fg-color: var(--md-default-fg-color);
+  --md-footer-fg-color--light: var(--md-default-fg-color--light);
+  --md-footer-bg-color--dark: #101113;
+}
+.md-header {
+  background: var(--crustel-panel);
+  color: var(--md-default-fg-color);
+  border-bottom: 2px solid var(--md-primary-fg-color);
+}
+.md-header__button.md-logo img { height: 1.6rem; width: auto; }
+.md-header .md-search__input:not(:focus) {
+  background-color: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  border: 1px solid var(--crustel-border);
+}
+.md-header .md-search__input:not(:focus)::placeholder,
+.md-header .md-search__input:not(:focus) + .md-search__icon {
+  color: var(--md-default-fg-color--light);
+}
+.md-nav__link--active, .md-typeset h2 { font-weight: 600; }
+.md-typeset h1 { color: var(--md-typeset-color); font-weight: 600; }
+.md-typeset img[src$=".png"] {
+  display: block;
+  margin: 1em auto;
+  border: 1px solid var(--crustel-border);
+  border-radius: .4rem;
+}

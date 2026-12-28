@@ -3,7 +3,7 @@
 
 # Viewer and shortcuts
 
-![Crustel viewer and Similarity Picker](viewer-en.png)
+[![Crustel viewer and Similarity Picker](viewer-en.png)](viewer-en.png)
 
 *Demo images and search scores are illustrative.*
 

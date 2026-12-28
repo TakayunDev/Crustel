@@ -7,7 +7,9 @@ Crustel is a Windows app for organizing screenshots and photos. Start with a fav
 
 **[Download for Windows](https://github.com/TakayunDev/Crustel/releases)**
 
-![Crustel viewer and Similarity Picker](viewer-en.png)
+*The screenshots use sample images and simulated analysis results. Click an image to enlarge it.*
+
+[![Crustel viewer and Similarity Picker](viewer-en.png)](viewer-en.png)
 
 *Demo images and search scores are illustrative.*
 

@@ -23,9 +23,13 @@ Change folders under **File → Settings**. Press **F1** for the online manual o
 
 ## Try analysis
 
+[![Try analysis above the sample images](images/try-en.png)](images/try-en.png)
+
 Use **Contents** to jump to a page or resume from your last visit. Check marks indicate completed exercises. **Show hint** highlights the next control. Try filtering by tag or date, searching by sentence, naming faces, and rotating photos. The similarity exercise compares color and layout. Practice names and rotations do not change your library.
 
 Each time you open the tutorial, it displays up to four random photos from your library. Keep this in mind when sharing your screen. On page 2, click **Try analysis** to compute missing tags and face detections for the samples. Full library analysis is optional at the final step. Required models download on first use. Preview results are discarded on close and do not change library classifications.
+
+[![Tag scores and face boxes after analysis](images/results-en.png)](images/results-en.png)
 
 Crustel analyzes images on your PC and does not upload them to the internet or external servers. Initial library and model downloads require an internet connection.
 

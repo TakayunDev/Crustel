@@ -7,7 +7,10 @@
 
 Settings lets you choose models for tagging, face detection, face embeddings and natural language search. Face detection offers DeepGHS v1.4 S (default) and the lighter N. Face embeddings follow the tagging model by default or use a separate WD model. Run face analysis after changing face models. Groups and names are stored per embedding model. Natural language search offers SigLIP 2 Base at 224px (default) or [384px](https://huggingface.co/google/siglip2-base-patch16-384), with separate cached embeddings.
 
+[![Model selectors in Settings](images/settings-en.png)](images/settings-en.png)
+
 For faster CPU tagging, select **WD ViT v3 · CPU Lite (INT8)** under **File → Settings → Tagging model**. It reuses the standard WD ViT v3 download. Tag predictions can differ, so Crustel stores results separately.
+
 
 ## Japanese category titles
 

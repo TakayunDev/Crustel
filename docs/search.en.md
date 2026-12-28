@@ -7,10 +7,16 @@
 
 Click the calendar icon beside tag search and choose a day to see its photos. Dots mark days with photos. Enable **Date range** and select two dates to include both endpoints. Choose **Today** for today’s photos. Select **All** to see the entire library. Dates come from VRChat filenames or, if unavailable, file modification dates.
 
+[![Calendar for selecting dates](images/calendar-en.png)](images/calendar-en.png)
+
+
 ## Combine tags
 
 - **Search by tag** — Type an English tag or a Japanese term such as 桜, 猫耳 or 青髪. The suggestions show Japanese aliases for tags in the built-in dictionary.
 - **Filter by tag** — Click a tag above the image. Hold Ctrl and click another tag to find images that match both.
+
+[![Filtering by solo and smile to find 12 pictures of a single smiling character](images/tags-en.png)](images/tags-en.png)
+
 
 ## Search by description or face name
 

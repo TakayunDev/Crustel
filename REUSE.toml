@@ -11,6 +11,8 @@ path = [
     "assets/crustel.ico",
     "assets/crustel_icon.png",
     "docs/viewer-*.png",
+    "docs/images/*.png",
+    "docs/images/samples/*.svg",
     "config/crustel_launcher_config.json",
     "config/crustel_launcher_settings.json",
     "locales/*.json",

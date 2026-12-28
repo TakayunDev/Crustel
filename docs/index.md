@@ -7,7 +7,9 @@ Crustel は、撮りためたスクリーンショットや写真を整理でき
 
 **[Windows 版をダウンロード](https://github.com/TakayunDev/Crustel/releases)**
 
-![Crustelの画像ビューアーと類似ピックアップ](viewer-ja.png)
+*画面例の画像と解析結果は説明用のサンプルです。画像をクリックすると拡大できます。*
+
+[![Crustelの画像ビューアーと類似ピックアップ](viewer-ja.png)](viewer-ja.png)
 
 ※ 画面内の画像と検索スコアは説明用のサンプルです。
 

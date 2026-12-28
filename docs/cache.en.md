@@ -5,6 +5,8 @@
 
 ## Clear cache
 
+[![Cache deletion options](images/cache-en.png)](images/cache-en.png)
+
 Choose **File → Clear cache** and review the folder, item count and size before confirming. Wait for active analysis and searches to finish.
 
 - **Downloaded models** keeps analysis results. Models download again when needed.
@@ -14,7 +16,10 @@ Choose **File → Clear cache** and review the folder, item count and size befor
 
 All options keep original photos, achievements and favorites. Clearing models, analysis results or translation results also keeps face groups and names.
 
+
 ## Move achievements and favorites to another PC
+
+[![Export and import in the File menu](images/file-en.png)](images/file-en.png)
 
 1. Choose **File → Export achievements and favorites…** and save the JSON file.
 2. Copy the JSON and images to the new PC. Keep filenames and subfolders intact. Configure the same number of image folders in the same order.

@@ -7,7 +7,10 @@
 2. Hover over a thumbnail and click the magnifying glass at the top right. Click the same icon on a match to search from that image.
 3. Double-click a match to see it at a larger size. Use the history thumbnails or arrows to revisit results and their settings.
 
+[![Reference image and results ranked by similarity](images/similar-en.png)](images/similar-en.png)
+
 Open **Balanced** to choose a preset. Color emphasizes color distribution, Composition emphasizes brightness patterns and edges, Outfit emphasizes clothing tags, and Mood emphasizes lighting, weather and scenery tags. Choosing a preset adjusts the tag weight and reruns the current search. You can combine presets with the existing filters.
+
 
 ## Avatar preset
 
