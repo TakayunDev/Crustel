@@ -681,6 +681,9 @@ class ClassifierPane(WorkerPane):
         self.filters.clicked.connect(self.remove_filter)
         self.clear_btn = button("", self.clear_filters)
         self.merge_btn = button("", self.merge_faces)
+        self.last_merge = None
+        self.undo_merge_btn = IconButton("rotate_left", self.undo_merge)
+        self.undo_merge_btn.hide()
         self.merge_btn.hide()
         self.face_strip.mergeRequested.connect(self.merge_faces)
         self.face_strip.addRequested.connect(lambda row: self.add_to_group(self.face_keys[row]))
@@ -717,7 +720,8 @@ class ClassifierPane(WorkerPane):
         self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings, self.manual))
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(self.filter_row)
-        self.layout_box.addWidget(row(self.faces, self.similar_faces, self.face_search, self.expand_faces, self.organize, self.face_options_btn))
+        self.layout_box.addWidget(row(self.faces, self.undo_merge_btn, self.similar_faces, self.face_search,
+                                      self.expand_faces, self.organize, self.face_options_btn))
         self.layout_box.addWidget(self.face_query)
         self.layout_box.addWidget(self.reference_row)
         self.layout_box.addWidget(self.empty_faces)
@@ -790,6 +794,7 @@ class ClassifierPane(WorkerPane):
         self.similar_faces.setToolTip(t("faces.similar_hint"))
         self.clear_btn.setText(t("analysis.clear"))
         self.merge_btn.setText(t("faces.merge"))
+        self.undo_merge_btn.describe("faces.undo_merge")
         self.face_strip.setToolTip(t("faces.filter"))
         self.toggle_faces()
         self.face_count.setSpecialValueText(t("faces.any"))
@@ -977,6 +982,7 @@ class ClassifierPane(WorkerPane):
         self.organize.setEnabled(not self.loading_vectors and (shown > 1 or self.organize.isChecked()))
         self.reference_row.setVisible(opened and self.face_strip.organizing)
         self.face_options_btn.setVisible(opened)
+        self.undo_merge_btn.setVisible(opened and self.last_merge is not None)
         self.face_strip.setVisible(opened and bool(shown))
         self.face_count.setVisible(opened and bool(getattr(self.face_groups, "faces", {})))
         self.expand_faces.setVisible(opened and bool(shown))
@@ -993,7 +999,7 @@ class ClassifierPane(WorkerPane):
         grid.doItemsLayout()
         bar.setValue(offset)
 
-    def load_faces(self, *, preserve_scroll=False):
+    def load_faces(self, *, preserve_scroll=False, restored_target=None):
         self.face_generation += 1
         generation = self.face_generation
         if not self.settings.image_roots:
@@ -1011,7 +1017,12 @@ class ClassifierPane(WorkerPane):
                     self.face_reload_pending = True
                     return
                 self.face_groups = groups
-                if preserve_scroll:
+                if restored_target is not None:
+                    self.refresh_edited_faces([restored_target])
+                    self.apply_filters()
+                    if restored_target in self.face_keys:
+                        self.face_strip.scrollTo(self.face_strip.images.index(self.face_keys.index(restored_target)))
+                elif preserve_scroll:
                     self.keep_face_scroll(self.display_faces)
                 else:
                     self.display_faces()
@@ -1440,6 +1451,7 @@ class ClassifierPane(WorkerPane):
         self.refresh_edited_faces(selected)
 
     def clear_face_data(self):
+        self.last_merge = None
         filtered = bool(self.chosen_faces()) or self.face_count.value() >= 0
         self.face_generation += 1
         self.face_load_job = None
@@ -1492,10 +1504,24 @@ class ClassifierPane(WorkerPane):
         if self.similar_faces.isChecked():
             self.sort_faces()
 
+    def undo_merge(self):
+        undo = self.last_merge
+        if undo is None or not self.run_btn.isEnabled():
+            return
+        try:
+            face_groups.undo_merge(self.settings, undo)
+        except Exception as error:
+            self.face_error(error)
+            return
+        self.last_merge = None
+        self.face_groups = face_groups.Albums()
+        self.refresh_edited_faces([])
+        self.load_faces(restored_target=undo.target)
+
     def commit_merge(self, groups, target):
         albums = self.face_groups
         try:
-            face_groups.merge(self.settings, groups, target)
+            self.last_merge = face_groups.merge(self.settings, groups, target)
         except Exception as error:
             self.face_error(error)
             return
@@ -1674,6 +1700,7 @@ class ClassifierPane(WorkerPane):
             self.tasks.run(work, display, failed)
 
     def refresh_categories(self):
+        self.last_merge = None
         self.generated_titles = {}
         self.naming_version += 1
         self.naming_timer.stop()
@@ -1711,6 +1738,7 @@ class ClassifierPane(WorkerPane):
         self.category_check.setEnabled(self.run_btn.isEnabled())
         self.face_check.setEnabled(self.run_btn.isEnabled())
         self.merge_btn.setEnabled(self.run_btn.isEnabled())
+        self.undo_merge_btn.setEnabled(self.run_btn.isEnabled())
         self.face_strip.images.editable = self.run_btn.isEnabled()
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
         self.run_more.setVisible(self.run_btn.isEnabled())

@@ -2177,6 +2177,35 @@ class QtGuiTests(TestCase):
             self.assertEqual(pane.chosen_faces(), [1])
             read.assert_called_once()
 
+    def test_undo_latest_face_merge_restores_names_pins_and_members(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        for i, name in enumerate(("A", "B", "C"), 1):
+            fg.rename(self.settings, i, name)
+        face = fg.albums(self.settings).faces[self.files[2]][0]
+        fg.pin_face(self.settings, face.group, face.id)
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 3)
+        self.assertTrue(pane.undo_merge_btn.isHidden())
+        pane.commit_merge([1, 2], 1)
+        before = fg.albums(self.settings)
+        pane.commit_merge([1, 3], 1)
+        self.assertEqual(len(pane.face_groups), 1)
+        self.assertTrue(pane.undo_merge_btn.isVisible())
+        pane.undo_merge_btn.click()
+        self.wait_for(lambda: len(pane.face_keys) == 2)
+        self.assertEqual(pane.face_groups, before)
+        self.assertEqual(pane.face_groups.faces, before.faces)
+        self.assertEqual(pane.face_groups.pins, {face.group: face.id})
+        self.assertEqual(pane.chosen_faces(), [1])
+        self.assertEqual(fg.albums(self.settings), before)
+        self.assertTrue(pane.undo_merge_btn.isHidden())
+        self.assertIsNone(pane.last_merge)
+
     def test_merge_face_groups_keeps_target_and_individual_faces(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.analysis_panes import MergeFacesDialog

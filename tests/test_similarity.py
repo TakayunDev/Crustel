@@ -71,10 +71,19 @@ class SimilarityTests(TestCase):
                 with self.assertRaises(ValueError):
                     fg.merge(settings, [1, 2, 99], 1)
                 self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1, 2, 3})
-                fg.merge(settings, [1, 2, 3], 1)
+                undo = fg.merge(settings, [1, 2, 3], 1)
                 self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1})
                 self.assertEqual(set(fg.memberships(db, "other").values()), {1, 2, 3})
                 self.assertEqual(db.execute("SELECT name FROM names WHERE group_id=2").fetchone(), ("other name",))
+                fg.undo_merge(settings, undo)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1, 2, 3})
+                first = fg.merge(settings, [1, 2], 1)
+                last = fg.merge(settings, [1, 3], 1)
+                with self.assertRaises(ValueError):
+                    fg.undo_merge(settings, first)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1})
+                fg.undo_merge(settings, last)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1, 3})
 
     def test_multiple_faces_preserve_legacy_names_and_individual_ids(self):
         import sqlite3

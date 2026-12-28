@@ -473,6 +473,27 @@ def move_face(settings, face, target):
             raise ValueError("Face changed. Reload the library and try again.")
 
 
+class MergeUndo(NamedTuple):
+    database: Path
+    model: str
+    groups: frozenset
+    target: int
+    members: list
+    faces: list
+    names: list
+    pins: list
+    merged: tuple
+
+
+def _merge_state(db, model):
+    members = db.execute("SELECT path,size,stamp,group_id FROM members WHERE model=? "
+                         "AND group_id IN chosen ORDER BY path", (model,)).fetchall()
+    faces = db.execute("SELECT f.id,image_id,x0,y0,x1,y1,group_id FROM faces f "
+                       "JOIN images i ON i.id=f.image_id WHERE model=? AND group_id IN chosen "
+                       "ORDER BY f.id", (model,)).fetchall()
+    return members, faces
+
+
 def merge(settings, groups, target):
     """Move whole groups within one model, including legacy and offline members."""
     chosen = set(groups)
@@ -484,18 +505,45 @@ def merge(settings, groups, target):
         schema(db)
         db.execute("CREATE TEMP TABLE chosen (id INTEGER PRIMARY KEY)")
         db.executemany("INSERT INTO chosen VALUES (?)", ((g,) for g in chosen))
-        found = db.execute("SELECT group_id FROM members WHERE model=? AND group_id IN chosen "
-                           "UNION SELECT group_id FROM faces JOIN images ON images.id=faces.image_id "
-                           "WHERE images.model=? AND group_id IN chosen", (model, model))
-        if {g for g, in found} != chosen:
+        members, faces = _merge_state(db, model)
+        if {row[-1] for rows in (members, faces) for row in rows} != chosen:
             raise ValueError("Face groups changed. Reload the library and try again.")
         db.execute("DELETE FROM chosen WHERE id=?", (target,))
+        names = db.execute("SELECT group_id,name FROM names WHERE group_id IN chosen").fetchall()
+        pins = db.execute("SELECT group_id,face_id FROM face_pins WHERE group_id IN chosen").fetchall()
         db.execute("DELETE FROM face_pins WHERE group_id IN chosen")
         db.execute("UPDATE members SET group_id=? WHERE model=? AND group_id IN chosen", (target, model))
         db.execute("UPDATE faces SET group_id=? WHERE group_id IN chosen AND "
                    "image_id IN (SELECT id FROM images WHERE model=?)", (target, model))
         db.execute("DELETE FROM names WHERE group_id IN chosen AND group_id NOT IN "
                    "(SELECT group_id FROM faces UNION SELECT group_id FROM members WHERE group_id IS NOT NULL)")
+        merged = tuple([(*row[:-1], target) for row in rows] for rows in (members, faces))
+        return MergeUndo(database(settings.cache_path()), model, frozenset(chosen), target,
+                         [(g, path) for path, _, _, g in members if g != target],
+                         [(row[-1], row[0]) for row in faces if row[-1] != target],
+                         names, pins, merged)
+
+
+def undo_merge(settings, undo):
+    """Restore only rows moved by the last merge, never overwrite newer edits."""
+    path = database(settings.cache_path())
+    if path != undo.database or _face_model(settings) != undo.model or not path.is_file():
+        raise ValueError("Face library changed.")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TEMP TABLE chosen (id INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO chosen VALUES (?)", ((g,) for g in undo.groups))
+        if _merge_state(db, undo.model) != undo.merged:
+            raise ValueError("Face groups changed. Reload the library and try again.")
+        # A new pin on a moved face would point outside its group after undo.
+        pin = db.execute("SELECT face_id FROM face_pins WHERE group_id=?", (undo.target,)).fetchone()
+        if pin and any(fid == pin[0] for _, fid in undo.faces):
+            raise ValueError("Reset the new cover before undoing this merge.")
+        db.executemany("UPDATE members SET group_id=? WHERE model=? AND path=?",
+                       ((g, undo.model, name) for g, name in undo.members))
+        db.executemany("UPDATE faces SET group_id=? WHERE id=?", undo.faces)
+        db.executemany("INSERT OR IGNORE INTO names VALUES (?,?)", undo.names)
+        db.executemany("INSERT INTO face_pins VALUES (?,?)", undo.pins)
 
 
 def pin_face(settings, group, face_id):
