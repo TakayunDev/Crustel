@@ -19,7 +19,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPain
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
     QLineEdit, QListView, QMessageBox, QProgressBar, QSizePolicy,
-    QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget,
+    QPushButton, QSpinBox, QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
 from crustel.core.app_logic import (
@@ -424,6 +424,72 @@ class WorkerPane(QGroupBox):
         self.state_changed.emit()
 
 
+class MergeCandidateItem(QTreeWidgetItem):
+    def __init__(self, pane, candidate):
+        c = self.candidate = candidate
+        kind = t("faces.suggest_auto" if c.automatic else "faces.suggest_review")
+        super().__init__([kind, pane.face_title(c.source), pane.face_title(c.target), f"{c.similarity:.1%}"])
+        if c.automatic:
+            self.setCheckState(0, Qt.Checked)
+        else:
+            self.setFlags(self.flags() & ~Qt.ItemIsUserCheckable)
+
+
+class SuggestedMergesDialog(QDialog):
+    def __init__(self, pane, candidates):
+        super().__init__(pane)
+        self.pane = pane
+        self.setWindowTitle(t("faces.suggest"))
+        self.resize(570, 600)
+        layout = QVBoxLayout(self)
+        auto = sum(c.automatic for c in candidates)
+        unnamed = sum(not name.strip() for name, _ in pane.face_groups.values())
+        summary = label(t("faces.suggest_summary", auto=auto, review=len(candidates)-auto,
+                          skipped=unnamed-len(candidates)))
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        self.listing = QTreeWidget()
+        self.listing.setRootIsDecorated(False)
+        self.listing.setUniformRowHeights(True)
+        self.listing.setHeaderLabels([t("faces.suggest_" + key) for key in ("kind", "source", "target", "score")])
+        header = self.listing.header()
+        header.setStretchLastSection(False)
+        for column in (0, 3):
+            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        for column in (1, 2):
+            header.setSectionResizeMode(column, QHeaderView.Stretch)
+        layout.addWidget(self.listing)
+        self.rows = [MergeCandidateItem(pane, c) for c in candidates]
+        self.listing.addTopLevelItems(self.rows)
+        self.pair = ImageGrid(pane.tasks, size=112)
+        self.pair.set_thumbnail_layout(QSize(190, 166), fit_width=False)
+        self.pair.setFixedHeight(174)
+        layout.addWidget(self.pair)
+        self.confirm = button("", self.accept, True)
+        layout.addWidget(row(None, button(t("common.cancel"), self.reject), self.confirm))
+        self.listing.currentItemChanged.connect(self.show_pair)
+        self.listing.itemChanged.connect(self.update_count)
+        if self.rows:
+            self.listing.setCurrentItem(self.rows[0])
+        self.update_count()
+
+    def show_pair(self, item):
+        if item is None:
+            return
+        c = item.candidate
+        self.pair.images.replace([
+            (self.pane.face_title(g), representative(self.pane.settings, self.pane.face_groups, g))
+            for g in (c.source, c.target)])
+
+    def selected(self):
+        return [item.candidate for item in self.rows if item.checkState(0) == Qt.Checked]
+
+    def update_count(self):
+        count = len(self.selected())
+        self.confirm.setEnabled(bool(count))
+        self.confirm.setText(f"{t('faces.merge')} ({count})")
+
+
 class MergeFacesDialog(QDialog):
     def __init__(self, pane, groups):
         super().__init__(pane)
@@ -625,6 +691,8 @@ class ClassifierPane(WorkerPane):
         self.minimum_label = label()
         options.addWidget(row(self.minimum_label, self.face_minimum))
         options.addWidget(self.hide_sparse)
+        self.suggest_btn = button("", self.suggest_merges)
+        options.addWidget(self.suggest_btn)
         self.face_options_btn = IconButton("more", lambda: show_popup(self.face_options, self.face_options_btn))
         self.hide_sparse.toggled.connect(self.refresh_face_visibility)
         self.face_minimum.valueChanged.connect(self.refresh_face_visibility)
@@ -787,6 +855,7 @@ class ClassifierPane(WorkerPane):
                 key = control.itemData(i)
                 control.setItemText(i, t("common.all" if key == "all" else "faces." + key))
         self.face_options_btn.describe("faces.options")
+        self.suggest_btn.setText(t("faces.suggest"))
         self.minimum_label.setText(t("faces.minimum"))
         self.face_minimum.setAccessibleName(t("faces.minimum"))
         self.hide_sparse.setText(t("faces.hide_sparse"))
@@ -982,6 +1051,7 @@ class ClassifierPane(WorkerPane):
         self.organize.setEnabled(not self.loading_vectors and (shown > 1 or self.organize.isChecked()))
         self.reference_row.setVisible(opened and self.face_strip.organizing)
         self.face_options_btn.setVisible(opened)
+        self.suggest_btn.setVisible(bool(count))
         self.undo_merge_btn.setVisible(opened and self.last_merge is not None)
         self.face_strip.setVisible(opened and bool(shown))
         self.face_count.setVisible(opened and bool(getattr(self.face_groups, "faces", {})))
@@ -1503,6 +1573,60 @@ class ClassifierPane(WorkerPane):
         self.update_filters()
         if self.similar_faces.isChecked():
             self.sort_faces()
+
+    def suggest_merges(self):
+        self.face_options.hide()
+        albums = self.face_groups
+        settings = self.settings
+        if not self.run_btn.isEnabled() or not albums:
+            return
+        generation = self.face_generation
+        names = {g: name for g, (name, _) in albums.items()}
+        pins = albums.pins.copy()
+        self.suggest_btn.setEnabled(False)
+        progress = t("faces.suggest") + "…"
+        self.status.setText(progress)
+
+        def current():
+            return (albums is self.face_groups and settings is self.settings
+                    and generation == self.face_generation and self.run_btn.isEnabled()
+                    and pins == albums.pins and names == {g: name for g, (name, _) in albums.items()})
+
+        def finish():
+            self.suggest_btn.setEnabled(True)
+            if self.status.text() == progress:
+                self.status.setText(t("common.done"))
+
+        def failed(error):
+            finish()
+            if current():
+                self.face_error(error)
+
+        def ready(candidates):
+            finish()
+            if not current():
+                return
+            dialog = SuggestedMergesDialog(self, candidates)
+            try:
+                if dialog.exec() != QDialog.Accepted or not current():
+                    return
+                selected = dialog.selected()
+            finally:
+                dialog.pair.images.cancel_pending()
+                dialog.deleteLater()
+            if not selected:
+                return
+            try:
+                self.last_merge = face_groups.merge_suggestions(settings, albums, selected)
+            except Exception as error:
+                self.face_error(error)
+                return
+            for target in {c.target for c in selected}:
+                albums.combine([target, *(c.source for c in selected if c.target == target)], target)
+            self.refresh_edited_faces([])
+            self.apply_filters()
+
+        self.tasks.run(partial(face_groups.suggest_merges, settings, albums), ready, failed)
 
     def undo_merge(self):
         undo = self.last_merge

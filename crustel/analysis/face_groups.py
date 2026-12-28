@@ -402,15 +402,14 @@ def albums(settings):
     return result
 
 
-def group_vectors(settings, albums):
+def _cached_faces(settings, albums):
     """Read existing embeddings only. Match by box, never by photo alone."""
     from crustel.analysis.avatar_features import cache_version, unpack
 
     path = settings.cache_path() / "avatar_features.sqlite3"
     if not path.is_file() or path.is_symlink():
-        return {}
+        return
     version = cache_version(_face_model(settings), getattr(settings, "face_detector", None))
-    totals = {}
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
         for photo, (stamp, size) in albums.stamps.items():
             row = db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
@@ -421,16 +420,70 @@ def group_vectors(settings, albums):
                                  ("v2:" + _face_model(settings), str(photo), stamp, size)).fetchone()
             if not row or not row[0]:
                 continue
-            groups = {face.box: face.group for face in albums.faces[photo]}
+            faces = {face.box: face for face in albums.faces[photo]}
             for detection in unpack(row[0]):
-                group = groups.get(detection.box)
-                if group is None:
-                    continue
-                if group not in totals:
-                    totals[group] = detection.vector.astype(np.float32)
-                else:
-                    totals[group] += detection.vector
+                face = faces.pop(detection.box, None)
+                if face is not None:
+                    yield face, detection.vector.astype(np.float32)
+
+
+def group_vectors(settings, albums):
+    totals = {}
+    for face, vector in _cached_faces(settings, albums):
+        if face.group not in totals:
+            totals[face.group] = vector
+        else:
+            totals[face.group] += vector
     return totals
+
+
+class MergeCandidate(NamedTuple):
+    source: int
+    target: int
+    similarity: float
+    automatic: bool
+
+
+def suggest_merges(settings, albums):
+    """Score intact groups against a fixed set of named groups, without inference."""
+    from collections import Counter
+    model = _face_model(settings)
+    path = database(settings.cache_path())
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+        counts = Counter(g for g, in db.execute(
+            "SELECT group_id FROM faces JOIN images ON image_id=images.id WHERE model=?", (model,)))
+        excluded = {g for g, in db.execute("SELECT group_id FROM members WHERE model=?", (model,))}
+    vectors = {}
+    for face, vector in _cached_faces(settings, albums):
+        norm = np.linalg.norm(vector)
+        if np.isfinite(norm) and norm > 0:
+            vectors.setdefault(face.group, []).append(vector / norm)
+    # Partial named groups still compete, but never move an unscored source face.
+    samples = {g: np.stack(v) for g, v in vectors.items() if g in albums}
+    named = [g for g in samples if albums[g][0].strip()]
+    sources = [g for g in samples if not albums[g][0].strip()
+               and len(samples[g]) == counts[g] and g not in excluded]
+    if not named or not sources:
+        return []
+    centers = np.stack([samples[g].mean(axis=0) for g in named])
+    centers /= np.maximum(np.linalg.norm(centers, axis=1, keepdims=True), 1e-8)
+    results = []
+    for group in sources:
+        scores = np.einsum("ij,kj->ik", samples[group], centers)
+        winners = scores.argmax(axis=1)
+        if not np.all(winners == winners[0]):
+            continue
+        target = named[winners[0]]
+        top = scores[:, winners[0]]
+        minimum = float(top.min())
+        if minimum < .78:
+            continue
+        margin = len(named) == 1 or np.all(top - np.partition(scores, -2, axis=1)[:, -2] >= .03)
+        automatic = (group not in albums.pins and minimum >= NAMED_CENTER_MIN and margin
+                     and all(np.einsum("ij,j->i", samples[target], v).max() >= .88
+                             for v in samples[group]))
+        results.append(MergeCandidate(group, target, minimum, bool(automatic)))
+    return sorted(results, key=lambda c: (not c.automatic, -c.similarity, c.source))
 
 
 def similarity_scores(vectors, anchor):
@@ -522,6 +575,19 @@ def merge(settings, groups, target):
     chosen = set(groups)
     if target not in chosen or len(chosen) < 2:
         raise ValueError("Select at least two groups including the destination")
+    return _merge_groups(settings, {g: target for g in chosen if g != target})
+
+
+def merge_suggestions(settings, albums, candidates):
+    moves = {c.source: c.target for c in candidates if c.automatic}
+    if not moves or set(moves).intersection(moves.values()):
+        raise ValueError("Invalid merge selection")
+    return _merge_groups(settings, moves, albums)
+
+
+def _merge_groups(settings, moves, albums=None):
+    targets = set(moves.values())
+    chosen = set(moves) | targets
     model = _face_model(settings)
     with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -531,20 +597,31 @@ def merge(settings, groups, target):
         members, faces = _merge_state(db, model)
         if {row[-1] for rows in (members, faces) for row in rows} != chosen:
             raise ValueError("Face groups changed. Reload the library and try again.")
-        db.execute("DELETE FROM chosen WHERE id=?", (target,))
+        if albums is not None:
+            expected = sorted((f.id, f.image_id, *f.box, f.group) for detections in albums.faces.values()
+                              for f in detections if f.group in moves)
+            current = dict(db.execute("SELECT group_id,name FROM names WHERE group_id IN chosen"))
+            if (any(row[-1] in moves for row in members) or expected != [r for r in faces if r[-1] in moves]
+                    or any(current.get(g, "") != albums[g][0] for g in chosen)
+                    or any(albums[g][0].strip() for g in moves)
+                    or any(not albums[g][0].strip() for g in targets)):
+                raise ValueError("Face groups changed. Reload the library and try again.")
+        db.executemany("DELETE FROM chosen WHERE id=?", ((g,) for g in targets))
         names = db.execute("SELECT group_id,name FROM names WHERE group_id IN chosen").fetchall()
         pins = db.execute("SELECT group_id,face_id FROM face_pins WHERE group_id IN chosen").fetchall()
+        if albums is not None and pins:
+            raise ValueError("A source group's pinned cover changed.")
         db.execute("DELETE FROM face_pins WHERE group_id IN chosen")
-        db.execute("UPDATE members SET group_id=? WHERE model=? AND group_id IN chosen", (target, model))
-        db.execute("UPDATE faces SET group_id=? WHERE group_id IN chosen AND "
-                   "image_id IN (SELECT id FROM images WHERE model=?)", (target, model))
+        moved_members = [(g, path) for path, _, _, g in members if g in moves]
+        moved_faces = [(row[-1], row[0]) for row in faces if row[-1] in moves]
+        db.executemany("UPDATE members SET group_id=? WHERE model=? AND path=?",
+                       ((moves[g], model, p) for g, p in moved_members))
+        db.executemany("UPDATE faces SET group_id=? WHERE id=?", ((moves[g], fid) for g, fid in moved_faces))
         db.execute("DELETE FROM names WHERE group_id IN chosen AND group_id NOT IN "
                    "(SELECT group_id FROM faces UNION SELECT group_id FROM members WHERE group_id IS NOT NULL)")
-        merged = tuple([(*row[:-1], target) for row in rows] for rows in (members, faces))
-        return MergeUndo(database(settings.cache_path()), model, frozenset(chosen), target,
-                         [(g, path) for path, _, _, g in members if g != target],
-                         [(row[-1], row[0]) for row in faces if row[-1] != target],
-                         names, pins, merged)
+        merged = tuple([(*row[:-1], moves.get(row[-1], row[-1])) for row in rows] for rows in (members, faces))
+        return MergeUndo(database(settings.cache_path()), model, frozenset(chosen), next(iter(moves.values())),
+                         moved_members, moved_faces, names, pins, merged)
 
 
 def undo_merge(settings, undo):
@@ -559,8 +636,8 @@ def undo_merge(settings, undo):
         if _merge_state(db, undo.model) != undo.merged:
             raise ValueError("Face groups changed. Reload the library and try again.")
         # A new pin on a moved face would point outside its group after undo.
-        pin = db.execute("SELECT face_id FROM face_pins WHERE group_id=?", (undo.target,)).fetchone()
-        if pin and any(fid == pin[0] for _, fid in undo.faces):
+        pins = {fid for fid, in db.execute("SELECT face_id FROM face_pins WHERE group_id IN chosen")}
+        if any(fid in pins for _, fid in undo.faces):
             raise ValueError("Reset the new cover before undoing this merge.")
         db.executemany("UPDATE members SET group_id=? WHERE model=? AND path=?",
                        ((g, undo.model, name) for g, name in undo.members))

@@ -2187,6 +2187,36 @@ class QtGuiTests(TestCase):
             self.assertEqual(pane.chosen_faces(), [1])
             read.assert_called_once()
 
+    def test_suggested_face_merges_preview_selection_and_cancel(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import SuggestedMergesDialog
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename(self.settings, 1, "A")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 3)
+        candidates = [fg.MergeCandidate(2, 1, .96, True), fg.MergeCandidate(3, 1, .81, False)]
+        dialog = SuggestedMergesDialog(pane, candidates)
+        self.assertEqual(dialog.selected(), candidates[:1])
+        dialog.rows[0].setCheckState(0, Qt.Unchecked)
+        self.assertFalse(dialog.confirm.isEnabled())
+        dialog.deleteLater()
+
+        with patch.object(fg, "suggest_merges", return_value=candidates):
+            with patch.object(SuggestedMergesDialog, "exec", return_value=SuggestedMergesDialog.Rejected):
+                pane.suggest_btn.click()
+                self.wait_for(pane.suggest_btn.isEnabled)
+            self.assertEqual(set(fg.albums(self.settings)), {1, 2, 3})
+            with patch.object(SuggestedMergesDialog, "exec", return_value=SuggestedMergesDialog.Accepted):
+                pane.suggest_btn.click()
+                self.wait_for(lambda: len(pane.face_keys) == 2)
+        self.assertEqual(set(fg.albums(self.settings)), {1, 3})
+        pane.undo_merge_btn.click()
+        self.wait_for(lambda: len(pane.face_keys) == 3)
+
     def test_undo_latest_face_merge_restores_names_pins_and_members(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         pane = self.win.classifier

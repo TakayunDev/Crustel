@@ -190,6 +190,54 @@ class ClassifyMigrationTests(TestCase):
         self.assertEqual(redetected.faces[path][0], kept)
         self.assertEqual(len(redetected.faces[self.files[1]]), 1)
 
+    def test_suggested_merges_use_cached_faces_and_undo_as_one_batch(self):
+        def detection(i, vector):
+            return av.Detection((i*45, 0, i*45+40, 40), .9, np.array(vector))
+
+        a, b = [1., 0., 0.], [0., 1., 0.]
+        self.classify([[detection(0, a), detection(1, b)],
+                       [detection(0, a), detection(1, b), detection(2, [.81, 0., .586]),
+                        detection(3, a), detection(4, b), detection(5, a)]])
+        with closing(sqlite3.connect(fg.database(self.root))) as db, db:
+            for ordinal, group in enumerate([3, 4, 5, 6, 6, 7]):
+                db.execute("UPDATE faces SET group_id=? WHERE image_id=2 AND ordinal=?", (group, ordinal))
+        fg.rename(self.settings, 1, "A")
+        fg.rename(self.settings, 2, "B")
+        original = fg.albums(self.settings)
+        fg.pin_face(self.settings, 1, original.faces[self.files[0]][0].id)
+        fg.pin_face(self.settings, 7, original.faces[self.files[1]][5].id)
+        original = fg.albums(self.settings)
+        with patch.object(av, "make_encoder", side_effect=AssertionError("unexpected inference")):
+            candidates = fg.suggest_merges(self.settings, original)
+        self.assertEqual({(c.source, c.target) for c in candidates if c.automatic}, {(3, 1), (4, 2)})
+        self.assertEqual({c.source for c in candidates if not c.automatic}, {5, 7})
+        self.assertEqual(fg.albums(self.settings), original)
+        # Two equally close named groups must not trigger an automatic merge.
+        cached = list(fg._cached_faces(self.settings, original))
+        with patch.object(fg, "_cached_faces", return_value=[
+                (f, np.array(a) if f.group == 2 else v) for f, v in cached]):
+            tied = fg.suggest_merges(self.settings, original)
+        self.assertFalse(any(c.automatic for c in tied))
+        with patch.object(fg, "_cached_faces", return_value=[
+                (f, v) for f, v in cached if f.group != 3]):
+            incomplete = fg.suggest_merges(self.settings, original)
+        self.assertNotIn(3, [c.source for c in incomplete])
+        fg.rename(self.settings, 4, "New name")
+        with self.assertRaises(ValueError):
+            fg.merge_suggestions(self.settings, original, candidates)
+        self.assertIn(3, fg.albums(self.settings))
+        fg.rename(self.settings, 4, "")
+        undo = fg.merge_suggestions(self.settings, original, candidates)
+        merged = fg.albums(self.settings)
+        self.assertEqual(set(merged), {1, 2, 5, 6, 7})
+        self.assertEqual(merged.pins, original.pins)
+        self.assertEqual([f.group for f in merged.faces[self.files[1]]], [1, 2, 5, 6, 6, 7])
+        fg.undo_merge(self.settings, undo)
+        restored = fg.albums(self.settings)
+        self.assertEqual(restored, original)
+        self.assertEqual(restored.faces, original.faces)
+        self.assertEqual(restored.pins, original.pins)
+
     def test_plain_analysis_migrates_boxes_and_keeps_names(self):
         old = av.Detection((0, 0, 300, 240), 0.5, np.array([1.0, 0.0]))
         self.classify([[old], [old]])
