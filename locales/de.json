@@ -238,6 +238,7 @@
   "faces.merge": "Gesichter verbinden",
   "faces.merge_prompt": "{groups} Gruppen mit {photos} Fotos zusammenführen. Welche Gruppe soll bleiben?",
   "faces.undo_merge": "Letzte Zusammenführung rückgängig machen",
+  "faces.merge_unnamed": "Die Zielgruppe „{target}“ hat keinen Namen. Folgende Namen gehen verloren.\n\n{names}\n\nTrotzdem zusammenführen?",
   "faces.merge_warning": "Der gewählte Gruppenname bleibt erhalten. Ausgeblendete Fotos sind eingeschlossen. Bis zum Neuladen kann nur die letzte Zusammenführung rückgängig gemacht werden.",
   "faces.delete_one": "Diese Erkennung löschen",
   "faces.delete_group": "Gesichtsgruppe löschen",

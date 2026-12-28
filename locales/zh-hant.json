@@ -238,6 +238,7 @@
   "faces.merge": "合併臉孔",
   "faces.merge_prompt": "將合併 {groups} 個群組（共 {photos} 張相片）。請選擇要保留的群組。",
   "faces.undo_merge": "復原上一次臉孔合併",
+  "faces.merge_unnamed": "目標群組「{target}」尚未命名。合併後將失去以下名稱。\n\n{names}\n\n仍要合併嗎？",
   "faces.merge_warning": "保留所選群組的名稱。包含隱藏的相片。重新載入前只能復原上一次合併。",
   "faces.delete_one": "刪除此臉部偵測結果",
   "faces.delete_group": "刪除臉部分組",

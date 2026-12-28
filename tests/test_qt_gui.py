@@ -2123,7 +2123,16 @@ class QtGuiTests(TestCase):
         grid.toggle_candidate(grid.images.index(1))
         self.assertEqual(pane.chosen_faces(), [2])
         self.assertTrue(pane.combine_checked.isEnabled())
-        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted):
+        prompts = []
+        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted), \
+                patch.object(YesNoDialog, "exec", lambda dialog: prompts.append(dialog.text()) or QMessageBox.No):
+            pane.combine_checked.click()
+        self.assertIn("Mina", prompts[0])
+        self.assertIn(pane.face_title(2), prompts[0])
+        self.assertEqual(fg.albums(self.settings)[1][0], "Mina")
+        self.assertTrue(grid.organizing)
+        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted), \
+                patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             pane.combine_checked.click()
         self.assertEqual(pane.face_keys, [2])
         self.assertFalse(grid.organizing)

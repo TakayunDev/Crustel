@@ -1520,6 +1520,17 @@ class ClassifierPane(WorkerPane):
 
     def commit_merge(self, groups, target):
         albums = self.face_groups
+        names = [albums[g][0] for g in groups if g != target and albums[g][0].strip()]
+        if names and not albums[target][0].strip():
+            summary = ", ".join(names[:5]) + ("…" if len(names) > 5 else "")
+            prompt = t("faces.merge_unnamed", target=self.face_title(target), names=summary)
+            warning = YesNoDialog(self, t("faces.merge"), prompt)
+            warning.setIcon(QMessageBox.Warning)
+            warning.setTextFormat(Qt.PlainText)
+            answer = warning.exec()
+            warning.deleteLater()
+            if answer != QMessageBox.Yes or albums is not self.face_groups or not self.run_btn.isEnabled():
+                return
         try:
             self.last_merge = face_groups.merge(self.settings, groups, target)
         except Exception as error:

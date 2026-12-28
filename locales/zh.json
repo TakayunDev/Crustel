@@ -238,6 +238,7 @@
   "faces.merge": "合并人脸",
   "faces.merge_prompt": "将合并 {groups} 个分组（共 {photos} 张照片）。请选择要保留的分组。",
   "faces.undo_merge": "撤销上一次人脸合并",
+  "faces.merge_unnamed": "目标分组“{target}”尚未命名。合并后将丢失以下名称。\n\n{names}\n\n仍要合并吗？",
   "faces.merge_warning": "保留所选分组的名称。包含隐藏的照片。重新加载前只能撤销上一次合并。",
   "faces.delete_one": "删除此人脸检测结果",
   "faces.delete_group": "删除人脸分组",
