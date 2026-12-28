@@ -630,7 +630,14 @@ class ClassifierPane(WorkerPane):
         self.face_minimum.valueChanged.connect(self.refresh_face_visibility)
         self.face_query = QLineEdit()
         self.face_query.setClearButtonEnabled(True)
-        self.face_query.textChanged.connect(self.refresh_face_visibility)
+        self.face_query.textChanged.connect(self.filter_face_query)
+        self.reveal_face = QTimer(self)
+        self.reveal_face.setSingleShot(True)
+        self.reveal_face.timeout.connect(self.center_selected_face)
+        self.face_strip.images.modelAboutToBeReset.connect(self.reveal_face.stop)
+        for bar in (self.face_strip.verticalScrollBar(), self.face_strip.horizontalScrollBar()):
+            bar.actionTriggered.connect(self.reveal_face.stop)
+            bar.sliderPressed.connect(self.reveal_face.stop)
         self.face_filter = ThemedComboBox()
         self.face_order = ThemedComboBox()
         for control, keys in ((self.face_filter, ("all", "named", "unnamed", "sparse")),
@@ -1158,6 +1165,26 @@ class ClassifierPane(WorkerPane):
         self.reference_text.setToolTip(caption)
         self.combine_checked.setText(f"{t('faces.merge')} ({len(grid.checked)})")
         self.combine_checked.setEnabled(len(grid.checked) > 1)
+
+    def filter_face_query(self, text):
+        self.refresh_face_visibility()
+        if not text.strip() and self.face_strip.selectedIndexes():
+            # Closing the search field changes the viewport after the model reset.
+            self.reveal_face.start(0)
+
+    def center_selected_face(self):
+        grid = self.face_strip
+        index = grid.currentIndex()
+        if not index.isValid() or not grid.selectionModel().isSelected(index):
+            return
+        grid.doItemsLayout()
+        bar = grid.verticalScrollBar() if grid.isWrapping() else grid.horizontalScrollBar()
+        rect = grid.visualRect(index)
+        if grid.isWrapping():
+            offset = rect.top() - (grid.viewport().height() - rect.height()) // 2
+        else:
+            offset = rect.left() - (grid.viewport().width() - rect.width()) // 2
+        bar.setValue(bar.value() + offset)
 
     def refresh_face_visibility(self):
         if not self.face_groups:

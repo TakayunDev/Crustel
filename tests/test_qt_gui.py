@@ -1661,6 +1661,34 @@ class QtGuiTests(TestCase):
             pane.face_filter.setCurrentIndex(0)
             pane.face_order.setCurrentIndex(pane.face_order.findData("name"))
 
+    def test_clear_face_search_reveals_selected_group(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {i: (f"Person {i:03}", [self.files[i % 3]]) for i in range(200)}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        for wrapped in (True, False):
+            if grid.isWrapping() != wrapped:
+                pane.expand_faces.click()
+            for close in (False, True):
+                if not pane.face_search.isChecked():
+                    pane.face_search.click()
+                pane.face_query.setText("Person 147")
+                self.app.processEvents()
+                grid.select(0)
+                self.app.processEvents()
+                if close:
+                    pane.face_search.click()
+                else:
+                    pane.face_query.clear()
+                self.app.processEvents()
+                self.app.processEvents()
+                self.assertEqual(pane.chosen_faces(), [147])
+                index = grid.images.index(pane.face_keys.index(147))
+                self.assertTrue(grid.viewport().rect().contains(grid.visualRect(index)))
+
     def test_face_grid_distributes_unused_width(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[0] in pane.locations)
