@@ -26,6 +26,8 @@ Right-click a face box in single-image view to rename its group inline or choose
 
 [![Face markers in single-image view](images/face-view-en.png)](images/face-view-en.png)
 
+Press **F3** to choose an existing group. Hover over a face box to move just that face, or hover over a thumbnail in the face list to merge the entire group. F3 also works on the current keyboard item. Renaming preserves the scroll position.
+
 Hover over a face box or a face thumbnail and press **F2** to rename the group. Press Enter to save or Esc to cancel.
 
 Right-click a face box to **Delete this face detection**, or a thumbnail in the face strip to **Delete face group**. Photos stay intact. The next face analysis rechecks affected photos even without a full rebuild. Faces you kept retain their IDs and assignments. Deleted faces are eligible for detection again and receive new face IDs if detected.

@@ -1584,6 +1584,36 @@ class QtGuiTests(TestCase):
             self.app.processEvents()
             self.assertEqual(grid.indexAt(grid.viewport().rect().topLeft()).row(), first)
 
+    def test_rename_preserves_face_scroll_after_filter_and_sort(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_load_job = None
+        pane.face_groups = {i: ("", self.files) for i in range(120)}
+        pane.display_faces()
+        grid = pane.face_strip
+        pane.face_filter.setCurrentIndex(pane.face_filter.findData("unnamed"))
+        for wrapped in (True, False):
+            if grid.isWrapping() != wrapped:
+                pane.expand_faces.click()
+            self.app.processEvents()
+            bar = grid.verticalScrollBar() if wrapped else grid.horizontalScrollBar()
+            offset = bar.maximum() // 2 + 3
+            bar.setValue(offset)
+            index = grid.indexAt(grid.viewport().rect().center())
+            self.assertTrue(index.isValid())
+            group = pane.face_keys[index.row()]
+            with patch("crustel.analysis.face_groups.rename"):
+                grid.images.setData(index, "Mina")
+            if wrapped:
+                self.wait_for(lambda: group not in pane.face_keys)
+            else:
+                self.wait_for(lambda: pane.face_keys == pane.visible_face_keys())
+            self.app.processEvents()
+            self.assertEqual(bar.value(), offset)
+            pane.face_filter.setCurrentIndex(0)
+            pane.face_order.setCurrentIndex(pane.face_order.findData("name"))
+
     def test_face_strip_hover_rename(self):
         from crustel.analysis import face_groups as fg
         pane = self.win.classifier
@@ -1600,6 +1630,9 @@ class QtGuiTests(TestCase):
         pos = grid.visualRect(grid.images.index(1)).center()
         self.app.sendEvent(grid.viewport(), QMouseEvent(
             QEvent.MouseMove, pos, grid.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        with patch.object(pane, "add_to_group") as add:
+            QTest.keyClick(self.win, Qt.Key_F3)
+            add.assert_called_once_with(2)
         QTest.keyClick(self.win, Qt.Key_F2)
         editor = grid.viewport().findChild(QLineEdit)
         self.assertIsNotNone(editor)
@@ -1628,10 +1661,10 @@ class QtGuiTests(TestCase):
         photo.turn(90)
         point = photo.viewport().mapToGlobal(next(photo.face_rects())[0].center())
         actions = view.face_actions(self.files[0], point)
-        self.assertEqual([title for title, _ in actions], [t("faces.rename"), t("faces.add"), t("faces.delete_one")])
+        self.assertEqual([title for title, _ in actions], [t("faces.rename"), t("faces.add") + "\tF3", t("faces.delete_one")])
         def rename(menu, pos):
             self.assertEqual(menu.actions()[0].text(), t("faces.rename"))
-            self.assertEqual(menu.actions()[1].text(), t("faces.add"))
+            self.assertEqual(menu.actions()[1].text(), t("faces.add") + "\tF3")
             menu.actions()[0].trigger()
 
         from PySide6.QtWidgets import QMenu
@@ -1651,6 +1684,9 @@ class QtGuiTests(TestCase):
         pos = list(photo.face_rects())[1][0].center()
         self.app.sendEvent(photo.viewport(), QMouseEvent(
             QEvent.MouseMove, pos, photo.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        with patch.object(pane, "add_to_group") as add:
+            QTest.keyClick(view, Qt.Key_F3)
+            add.assert_called_once_with(2, self.files[0], pane.face_groups.faces[self.files[0]][1])
         QTest.keyClick(view, Qt.Key_F2)
         hovered = next(e for e in photo.viewport().findChildren(FaceNameEdit) if e.isVisible())
         self.assertEqual(hovered.text(), "ミナ")

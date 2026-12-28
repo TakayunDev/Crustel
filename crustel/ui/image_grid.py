@@ -941,13 +941,18 @@ class FaceStrip(ImageGrid):
         self.rename_hover.setAutoRepeat(False)
         self.rename_hover.setEnabled(False)
         self.rename_hover.activated.connect(self.edit_hovered)
+        self.add_hover = QShortcut(QKeySequence("F3"), self)
+        self.add_hover.setAutoRepeat(False)
+        self.add_hover.setEnabled(False)
+        self.add_hover.activated.connect(self.add_hovered)
         self.hover_point = None
         self.setMouseTracking(True)
 
     def viewportEvent(self, event):
-        if hasattr(self, "rename_hover") and event.type() in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide):
+        if hasattr(self, "add_hover") and event.type() in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide):
             self.hover_point = event.position().toPoint() if event.type() == QEvent.MouseMove else None
             self.rename_hover.setEnabled(self.hover_point is not None and self.indexAt(self.hover_point).isValid())
+            self.add_hover.setEnabled(self.rename_hover.isEnabled())
         return super().viewportEvent(event)
 
     def edit_hovered(self):
@@ -957,6 +962,14 @@ class FaceStrip(ImageGrid):
                 self.setFocus()
                 self.setCurrentIndex(index)
                 self.edit(index)
+
+    def add_hovered(self):
+        if self.hover_point is not None:
+            self.request_add(self.indexAt(self.hover_point))
+
+    def request_add(self, index):
+        if index.isValid() and self.images.editable and self.state() != QAbstractItemView.EditingState:
+            self.addRequested.emit(index.row())
 
     def context_menu(self, number, position):
         index = self.images.index(number)
@@ -975,7 +988,7 @@ class FaceStrip(ImageGrid):
             if items is self.images.items and self.images.editable:
                 self.addRequested.emit(number)
 
-        menu.addAction(t("faces.add"), add_to_group)
+        menu.addAction(t("faces.add") + "\tF3", add_to_group)
 
         def delete_group():
             if items is self.images.items and self.images.editable:
@@ -1002,6 +1015,10 @@ class FaceStrip(ImageGrid):
         super().mousePressEvent(event)
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_F3 and not event.modifiers():
+            if not event.isAutoRepeat():
+                self.request_add(self.currentIndex())
+            return
         if self.organizing and event.key() == Qt.Key_Space:
             self.toggle_candidate(self.currentIndex())
             return

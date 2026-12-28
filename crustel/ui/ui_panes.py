@@ -381,7 +381,11 @@ class ViewerPane(QGroupBox):
         self.rename_hover = QShortcut(QKeySequence("F2"), self.photo)
         self.rename_hover.setAutoRepeat(False)
         self.rename_hover.setEnabled(False)
-        self.rename_hover.activated.connect(self.rename_hovered_face)
+        self.rename_hover.activated.connect(self.edit_hovered_face)
+        self.add_hover = QShortcut(QKeySequence("F3"), self.photo)
+        self.add_hover.setAutoRepeat(False)
+        self.add_hover.setEnabled(False)
+        self.add_hover.activated.connect(partial(self.edit_hovered_face, add=True))
         self.classifier.faces_changed.connect(self.refresh_face_labels)
         self.rotate_left = IconButton("rotate_left", lambda: self.photo.turn(-90))
         self.rotate_right = IconButton("rotate_right", lambda: self.photo.turn(90))
@@ -460,6 +464,7 @@ class ViewerPane(QGroupBox):
         if kind in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide) and watched is self.photo.viewport():
             self.rename_hover.setEnabled(kind == QEvent.MouseMove and
                                          self.photo.face_at(event.position().toPoint()) is not None)
+            self.add_hover.setEnabled(self.rename_hover.isEnabled())
         if kind == QEvent.Resize and watched is self.tags.viewport():
             self.layout_tags()
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
@@ -1033,14 +1038,17 @@ class ViewerPane(QGroupBox):
             self.go("grid", paths, paths.index(path), folder=(self.collection.world_name(world),))
             self.grid.setFocus()
 
-    def rename_hovered_face(self):
+    def edit_hovered_face(self, *, add=False):
         pointer = self.photo.face_pointer
         if pointer is None or self.current_idx < 0 or isinstance(QApplication.focusWidget(), FaceNameEdit):
             return
         hit = self.face_hit(self.image_files[self.current_idx], pointer)
         if hit:
             face, rect = hit
-            self.edit_face_name(self.classifier.face_groups, face.group, rect)
+            if add:
+                self.classifier.add_to_group(face.group, self.image_files[self.current_idx], face)
+            else:
+                self.edit_face_name(self.classifier.face_groups, face.group, rect)
 
     def face_hit(self, path, point):
         pane = self.classifier
@@ -1080,7 +1088,7 @@ class ViewerPane(QGroupBox):
         face, rect = hit
         pane = self.classifier
         return [(t("faces.rename"), partial(self.edit_face_name, pane.face_groups, face.group, rect)),
-                (t("faces.add"), partial(pane.add_to_group, face.group, path, face)),
+                (t("faces.add") + "\tF3", partial(pane.add_to_group, face.group, path, face)),
                 (t("faces.delete_one"), partial(pane.delete_face, face.group, path, face))]
 
     def context(self, number, pos):

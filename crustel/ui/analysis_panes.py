@@ -956,7 +956,15 @@ class ClassifierPane(WorkerPane):
         self.empty_faces.setVisible(opened and not shown)
         self.faces_changed.emit()
 
-    def load_faces(self):
+    def keep_face_scroll(self, refresh):
+        grid = self.face_strip
+        bar = grid.verticalScrollBar() if grid.isWrapping() else grid.horizontalScrollBar()
+        offset = bar.value()
+        refresh()
+        grid.doItemsLayout()
+        bar.setValue(offset)
+
+    def load_faces(self, *, preserve_scroll=False):
         self.face_generation += 1
         generation = self.face_generation
         if not self.settings.image_roots:
@@ -974,7 +982,10 @@ class ClassifierPane(WorkerPane):
                     self.face_reload_pending = True
                     return
                 self.face_groups = groups
-                self.display_faces()
+                if preserve_scroll:
+                    self.keep_face_scroll(self.display_faces)
+                else:
+                    self.display_faces()
 
         def failed(error):
             if generation == self.face_generation:
@@ -986,7 +997,7 @@ class ClassifierPane(WorkerPane):
     def face_editor_closed(self, editor, hint):
         if self.face_reload_pending:
             self.face_reload_pending = False
-            QTimer.singleShot(0, self.load_faces)
+            QTimer.singleShot(0, partial(self.load_faces, preserve_scroll=True))
 
     def face_error(self, error):
         self.status.setText(t("common.error"))
@@ -1476,10 +1487,10 @@ class ClassifierPane(WorkerPane):
             if self.face_strip.state() == QAbstractItemView.EditingState:
                 self.face_reload_pending = True
             else:
-                QTimer.singleShot(0, self.load_faces)
+                QTimer.singleShot(0, partial(self.load_faces, preserve_scroll=True))
         if not self.face_strip.organizing and (self.face_query.text() or self.face_filter.currentIndex()
                                                or self.face_order.currentData() == "name"):
-            QTimer.singleShot(0, self.refresh_face_visibility)
+            QTimer.singleShot(0, partial(self.keep_face_scroll, self.refresh_face_visibility))
         if group not in self.face_keys:
             self.faces_changed.emit()
             return
