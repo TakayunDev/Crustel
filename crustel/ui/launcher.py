@@ -331,12 +331,30 @@ class SingleWindowLauncher(QMainWindow):
             pane.toggle_window.connect(lambda pane=pane: self.toggle_panel(pane))
         horizontal.setSizes(self.DEFAULT_COLUMNS)
         vertical.setSizes(self.DEFAULT_PANELS)
+        self.face_grid_fitted = False
+        self.classifier.faces_changed.connect(self.fit_face_grid, Qt.QueuedConnection)
+        self.classifier.expand_faces.clicked.connect(self.fit_face_grid, Qt.QueuedConnection)
         box.addWidget(horizontal, 1)
         self.refresh_language()
         self.reload()
         self.restore_layout()
         if first_run:
             QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def fit_face_grid(self):
+        grid = self.classifier.face_strip
+        if (self.face_grid_fitted or not grid.isVisible() or not grid.isWrapping()
+                or self.sidebar.count() != 2):
+            return
+        self.face_grid_fitted = True
+        # The outer splitter can leave both lists at their minimum heights.
+        # Give the inner handle room to move on first display.
+        splitter = self.classifier.face_splitter
+        low, high = splitter.getRange(1)
+        if high <= low:
+            picker, analysis = self.sidebar.sizes()
+            extra = max(64, grid.sizeHint().height() - low)
+            self.sidebar.setSizes([max(1, picker - extra), analysis + extra])
 
     def default_geometry(self):
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
@@ -353,7 +371,8 @@ class SingleWindowLauncher(QMainWindow):
         mode.setCurrentIndex(max(0, mode.findData(store.value("analysis/categoryView", "standard"))))
         expanded = store.value("analysis/faceGrid", True, type=bool)
         self.classifier.expand_faces.setChecked(expanded)
-        self.classifier.face_strip.expand(expanded, store.value("analysis/faceSize", 96, type=int))
+        self.classifier.face_strip.grid_height = store.value("analysis/faceHeight", 0, type=int)
+        self.classifier.toggle_face_grid(store.value("analysis/faceSize", 96, type=int))
         self.classifier.faces.setChecked(store.value("analysis/expanded", True, type=bool))
         self.classifier.face_minimum.setValue(store.value("analysis/minimumPhotos", 3, type=int))
         self.classifier.hide_sparse.setChecked(store.value("analysis/hideSparse", False, type=bool))
@@ -380,6 +399,7 @@ class SingleWindowLauncher(QMainWindow):
         store.setValue("analysis/categoryView", self.classifier.category_mode.currentData())
         store.setValue("analysis/faces", self.classifier.face_check.isChecked())
         store.setValue("analysis/faceGrid", self.classifier.expand_faces.isChecked())
+        store.setValue("analysis/faceHeight", self.classifier.face_strip.grid_height)
         store.setValue("analysis/faceSize", self.classifier.face_strip.iconSize().width())
         store.setValue("analysis/categoriesExpanded", self.classifier.location.isChecked())
         store.setValue("analysis/expanded", self.classifier.faces.isChecked())
@@ -401,6 +421,8 @@ class SingleWindowLauncher(QMainWindow):
 
     def reset_layout(self):
         self.layout_store.clear()
+        self.classifier.face_strip.grid_height = 0
+        self.classifier.toggle_face_grid()
         self.layout_store.sync()
         for pane in self.panels:
             if pane.isWindow():

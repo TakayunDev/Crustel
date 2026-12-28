@@ -19,7 +19,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPain
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
     QLineEdit, QListView, QMessageBox, QProgressBar, QSizePolicy,
-    QPushButton, QSpinBox, QVBoxLayout,
+    QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
 from crustel.core.app_logic import (
@@ -659,7 +659,7 @@ class ClassifierPane(WorkerPane):
         self.sort_timer = QTimer(self)
         self.sort_timer.setSingleShot(True)
         self.sort_timer.timeout.connect(self.sort_faces)
-        self.expand_faces = IconButton("grid", lambda: self.face_strip.expand(self.expand_faces.isChecked()))
+        self.expand_faces = IconButton("grid", self.toggle_face_grid)
         self.expand_faces.setCheckable(True)
         self.empty_faces = label(muted=True)
         self.empty_faces.setWordWrap(True)
@@ -697,8 +697,6 @@ class ClassifierPane(WorkerPane):
         self.category_options, self.category_more = self.options_popup("more", self.category_mode, self.download_translation)
         options.insertWidget(0, self.face_count)
         options.insertWidget(1, row(self.face_filter, self.face_order))
-        options.insertWidget(2, self.similar_faces)
-        self.similar_faces.clicked.connect(self.face_options.hide)
         self.category_mode.activated.connect(self.category_options.hide)
         for header in (self.faces, self.location):
             header.setObjectName("analysisSection")
@@ -711,16 +709,27 @@ class ClassifierPane(WorkerPane):
         self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings, self.manual))
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(self.filter_row)
-        self.layout_box.addWidget(row(self.faces, self.face_search, self.expand_faces, self.organize, self.face_options_btn))
+        self.layout_box.addWidget(row(self.faces, self.similar_faces, self.face_search, self.expand_faces, self.organize, self.face_options_btn))
         self.layout_box.addWidget(self.face_query)
         self.layout_box.addWidget(self.reference_row)
         self.layout_box.addWidget(self.empty_faces)
-        self.layout_box.addWidget(self.face_strip)
-        self.layout_box.addWidget(row(self.location, self.up, self.category_search, self.category_more))
-        self.layout_box.addWidget(self.category_query)
-        self.layout_box.addWidget(self.categories, 1)
-        self.category_spacer = self.layout_box.count()
-        self.layout_box.addStretch(0)
+        self.face_splitter = QSplitter(Qt.Vertical)
+        self.face_splitter.setObjectName("faceSplitter")
+        self.face_splitter.setChildrenCollapsible(False)
+        self.face_splitter.setHandleWidth(8)
+        self.face_splitter.addWidget(self.face_strip)
+        panel = QWidget()
+        self.category_layout = QVBoxLayout(panel)
+        self.category_layout.setContentsMargins(0, 0, 0, 0)
+        self.category_layout.addWidget(row(self.location, self.up, self.category_search, self.category_more))
+        self.category_layout.addWidget(self.category_query)
+        self.category_layout.addWidget(self.categories, 1)
+        self.category_spacer = self.category_layout.count()
+        self.category_layout.addStretch(0)
+        self.face_splitter.addWidget(panel)
+        self.face_splitter.setStretchFactor(1, 1)
+        self.face_splitter.splitterMoved.connect(self.remember_face_height)
+        self.layout_box.addWidget(self.face_splitter, 1)
         self.log.add_to(self.layout_box)
         self.generation = 0
         self.refresh_language()
@@ -930,11 +939,23 @@ class ClassifierPane(WorkerPane):
         self.category_more.setVisible(opened)
         self.category_search.setVisible(opened)
         self.category_query.setVisible(opened and self.category_search.isChecked())
-        self.layout_box.setStretch(self.category_spacer, 0 if opened else 1)
+        self.category_layout.setStretch(self.category_spacer, 0 if opened else 1)
 
     def ensure_choice(self, checked, other):
         if not checked and not other.isChecked():
             other.setChecked(True)
+
+    def remember_face_height(self, position, index):
+        if self.face_strip.isWrapping():
+            self.face_strip.grid_height = position
+
+    def toggle_face_grid(self, size=None):
+        grid = self.face_strip
+        expanded = self.expand_faces.isChecked()
+        grid.expand(expanded, size)
+        self.face_splitter.handle(1).setEnabled(expanded)
+        height = grid.sizeHint().height()
+        self.face_splitter.setSizes([height, max(1, self.face_splitter.height() - height)])
 
     def toggle_faces(self):
         opened = self.faces.isChecked()
@@ -1228,6 +1249,7 @@ class ClassifierPane(WorkerPane):
         self.face_keys = keys
         covers = getattr(self.face_groups, "covers", {})
         previews = [covers.get(g, self.face_groups[g][1]) for g in self.face_keys]
+        self.face_strip.reference = keys.index(self.face_anchor) if self.face_anchor in keys else -1
         self.face_strip.images.names = [self.face_groups[g][0] for g in self.face_keys]
         self.face_strip.sparse = {i for i, g in enumerate(keys) if len(self.face_groups[g][1]) < self.face_minimum.value()}
         self.face_strip.images.replace([(self.face_caption(g), representative(self.settings, self.face_groups, g))

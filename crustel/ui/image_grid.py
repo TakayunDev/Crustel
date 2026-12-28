@@ -841,7 +841,7 @@ class FaceDelegate(PreviewDelegate):
 
     def sizeHint(self, option, index):
         side = self.view.iconSize().width()
-        return QSize(side + 12, side + 12 + option.fontMetrics.height())
+        return QSize(side + 12, side + 12 + 2 * option.fontMetrics.height())
 
     def icon_rect(self, index):
         rect = self.view.visualRect(index)
@@ -893,11 +893,15 @@ class FaceDelegate(PreviewDelegate):
             painter.setPen(color)
             painter.drawText(box, Qt.AlignCenter, text)
 
-        badge(count, Qt.AlignBottom | Qt.AlignRight)
+        painter.drawText(rect.translated(0, option.fontMetrics.height()), Qt.AlignCenter, count)
+        if row == grid.reference:
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(highlight, 3))
+            painter.drawRoundedRect(photo.adjusted(-1, -1, 1, 1), 4, 4)
         if score:
-            badge(score, Qt.AlignRight)
-        if grid.organizing:
-            if row:
+            badge(score, Qt.AlignBottom | Qt.AlignRight)
+        if grid.organizing or selected:
+            if not grid.organizing or row:
                 box = QRect(photo.topLeft(), QSize(18, 18))
                 painter.setBrush(highlight if selected else QColor(12, 17, 24, 200))
                 painter.setPen(QPen(Qt.white, 1))
@@ -906,7 +910,7 @@ class FaceDelegate(PreviewDelegate):
                     painter.setPen(QPen(option.palette.highlightedText().color(), 2))
                     origin = box.topLeft()
                     painter.drawPolyline([origin + QPoint(4, 9), origin + QPoint(8, 13), origin + QPoint(14, 5)])
-            if row in grid.sparse:
+            if grid.organizing and row in grid.sparse:
                 badge(" ! ", Qt.AlignBottom, QColor("#ffcc65"))
         painter.restore()
 
@@ -924,6 +928,8 @@ class FaceStrip(ImageGrid):
         self.setViewMode(QListView.ListMode)
         self.setFlow(QListView.LeftToRight)
         self.setGridSize(QSize())
+        self.grid_height = 0
+        self.reference = -1
         self.organizing = False
         self.checked = set()
         self.sparse = set()
@@ -1024,6 +1030,17 @@ class FaceStrip(ImageGrid):
             return
         super().keyPressEvent(event)
 
+    def row_height(self):
+        return self.iconSize().height() + 12 + 2 * self.fontMetrics().height()
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        if self.isWrapping():
+            hint.setHeight(self.grid_height or 2 * self.row_height() + 2 * self.frameWidth())
+        else:
+            hint.setHeight(self.minimumHeight())
+        return hint
+
     def expand(self, expanded, size=None):
         first = self.indexAt(QPoint(2, 2))
         if size is not None:
@@ -1032,9 +1049,13 @@ class FaceStrip(ImageGrid):
         self.setWrapping(expanded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if expanded else Qt.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if expanded else Qt.ScrollBarAlwaysOff)
-        height = self.iconSize().height() + 12 + self.fontMetrics().height()
-        self.setFixedHeight((2 * height if expanded else height + self.horizontalScrollBar().sizeHint().height())
-                            + 2 * self.frameWidth())
+        height = self.row_height() + 2 * self.frameWidth()
+        if expanded:
+            self.setMaximumHeight(16777215)
+            self.setMinimumHeight(height)
+        else:
+            self.setFixedHeight(height + self.horizontalScrollBar().sizeHint().height())
+        self.updateGeometry()
 
         self.doItemsLayout()
         if first.isValid():

@@ -1551,6 +1551,32 @@ class QtGuiTests(TestCase):
         pane.clear_btn.click()
         self.assertTrue(pane.filter_row.isHidden())
 
+    def test_face_splitter_remembers_grid_height(self):
+        groups = {i: ("", [self.files[i % 3]]) for i in range(30)}
+        with patch("crustel.analysis.face_groups.albums", return_value=groups):
+            pane = self.win.classifier
+            pane.load_faces()
+            self.wait_for(lambda: len(pane.face_keys) == 30)
+            self.app.processEvents()
+            low, high = pane.face_splitter.getRange(1)
+            self.assertGreater(high, low)
+            pane.setFixedHeight(720)
+            self.app.processEvents()
+            self.assertTrue(pane.similar_faces.isVisible())
+            self.assertIs(pane.similar_faces.parentWidget(), pane.faces.parentWidget())
+            pane.face_splitter.moveSplitter(214, 1)
+            self.assertEqual(pane.face_strip.height(), 214)
+            pane.expand_faces.click()
+            self.assertFalse(pane.face_splitter.handle(1).isEnabled())
+            pane.expand_faces.click()
+            self.app.processEvents()
+            self.assertEqual(pane.face_strip.height(), 214)
+            pane = self.restart_window().classifier
+            pane.setFixedHeight(720)
+            self.wait_for(lambda: len(pane.face_keys) == 30)
+            self.app.processEvents()
+            self.assertEqual(pane.face_strip.height(), 214)
+
     def test_face_scroll_stays_put_on_selection_and_rename(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[0] in pane.locations)
@@ -1925,6 +1951,7 @@ class QtGuiTests(TestCase):
                 patch.object(fg, "group_vectors", wraps=fg.group_vectors) as read:
             pane.similar_faces.click()
             self.wait_for(lambda: pane.face_anchor == 2)
+            self.assertEqual(grid.reference, 0)
             self.assertEqual(pane.face_keys, [2, 3, 1])
             self.assertEqual(pane.chosen_faces(), [2])
             self.assertIn("60%", grid.images.index(1).data())
@@ -1945,6 +1972,7 @@ class QtGuiTests(TestCase):
             self.assertCountEqual(self.viewer.image_files, self.files)
             pane.similar_faces.click()
             self.assertFalse(pane.face_scores)
+            self.assertEqual(grid.reference, -1)
             self.assertEqual(pane.chosen_faces(), [1])
             read.assert_called_once()
 

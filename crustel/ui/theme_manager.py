@@ -219,6 +219,8 @@ def apply_theme(app, theme="system"):
         }}
         QLabel[heading="true"] {{ font-weight: 600; font-size: 17px; }}
         QSplitter::handle {{ background: {bg}; }}
+        QSplitter#faceSplitter::handle:enabled {{ background: {muted}; margin: 2px 35px; border-radius: 2px; }}
+        QSplitter#faceSplitter::handle:hover {{ background: {accent}; }}
         QScrollBar {{ background: transparent; border: none; margin: 0; }}
         QScrollBar:vertical {{ width: 14px; }}
         QScrollBar:horizontal {{ height: 14px; }}
