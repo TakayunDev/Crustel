@@ -1541,6 +1541,9 @@ class QtGuiTests(TestCase):
             pane.load_faces()
             self.wait_for(lambda: len(pane.face_keys) == 600)
         self.wait_for_grid_layout(grid)
+        self.assertTrue(grid.isWrapping())
+        pane.expand_faces.click()
+        self.app.processEvents()
         bar = grid.horizontalScrollBar()
         bar.setValue(bar.maximum() // 2 + 7)
         self.app.processEvents()
@@ -1562,11 +1565,20 @@ class QtGuiTests(TestCase):
         self.assertEqual(index.data(), pane.face_caption(group))
         self.assertEqual(pane.face_groups[group][0], ("Long name " * 7).strip())
 
-        grid.expand(True)
+        self.assertTrue(pane.expand_faces.isVisible())
+        self.assertEqual(pane.expand_faces.symbol, "grid")
+        self.assertEqual(pane.expand_faces.accessibleName(), t("faces.grid"))
+        pane.expand_faces.click()
         self.app.processEvents()
+        self.assertTrue(grid.isWrapping())
+        self.assertGreater(grid.verticalScrollBar().maximum(), 0)
         grid.verticalScrollBar().setValue(grid.verticalScrollBar().maximum() // 2)
         first = grid.indexAt(grid.viewport().rect().topLeft()).row()
         self.assertGreater(first, 0)
+        pane.expand_faces.click()
+        self.app.processEvents()
+        self.assertFalse(grid.isWrapping())
+        self.assertEqual(grid.indexAt(grid.viewport().rect().topLeft()).row(), first)
         for size in (96, 112):
             grid.expand(False, size)
             self.app.processEvents()
@@ -1960,6 +1972,9 @@ class QtGuiTests(TestCase):
 
     def test_analysis_preferences_survive_restart(self):
         pane = self.win.classifier
+        self.assertTrue(pane.expand_faces.isChecked())
+        self.assertTrue(pane.face_strip.isWrapping())
+        pane.expand_faces.click()
         pane.category_check.click()
         self.assertTrue(pane.face_check.isChecked())
         pane.faces.click()
@@ -1967,6 +1982,8 @@ class QtGuiTests(TestCase):
         pane.face_minimum.setValue(7)
         pane.hide_sparse.setChecked(True)
         pane = self.restart_window().classifier
+        self.assertFalse(pane.expand_faces.isChecked())
+        self.assertFalse(pane.face_strip.isWrapping())
         self.assertEqual(pane.face_minimum.value(), 7)
         self.assertTrue(pane.hide_sparse.isChecked())
         self.assertFalse(self.viewer.face_toggle.isChecked())

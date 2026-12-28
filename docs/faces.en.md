@@ -9,7 +9,7 @@ Run **Faces** once to upgrade existing albums. Face positions are re-detected wi
 
 ## Browse and filter groups
 
-Use the magnifying glass to search by name or ID. Open **⋯** to filter by naming status or low photo count, and sort by count, name, capture date or the order images entered the face database. Capture dates use VRChat filenames when available and modification times otherwise. Use **Grid** to wrap cards and Ctrl + wheel to resize them.
+Use the magnifying glass to search by name or ID. Open **⋯** to filter by naming status or low photo count, and sort by count, name, capture date or the order images entered the face database. Capture dates use VRChat filenames when available and modification times otherwise. Face cards wrap by default. Use the **Grid** icon in the face list header to toggle wrapping and Ctrl + wheel to resize them.
 
 [![Named face groups](images/faces-en.png)](images/faces-en.png)
 

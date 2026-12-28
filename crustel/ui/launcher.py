@@ -346,7 +346,7 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.category_check.setChecked(store.value("analysis/categories", True, type=bool))
         mode = self.classifier.category_mode
         mode.setCurrentIndex(max(0, mode.findData(store.value("analysis/categoryView", "standard"))))
-        expanded = store.value("analysis/faceGrid", False, type=bool)
+        expanded = store.value("analysis/faceGrid", True, type=bool)
         self.classifier.expand_faces.setChecked(expanded)
         self.classifier.face_strip.expand(expanded, store.value("analysis/faceSize", 96, type=int))
         self.classifier.faces.setChecked(store.value("analysis/expanded", True, type=bool))
