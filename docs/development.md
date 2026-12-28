@@ -122,6 +122,8 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 
 ## Windows 版のビルド
 
+初回は `make setup` で配布用の CPU 環境を準備します。`.venv-gpu` を有効にしたままでも、次のコマンドは既定で `.venv` を使います。CUDA 版の PyTorch が検出された場合は、`PYTHON` の指定を外して `make setup` を実行し、再ビルドしてください。
+
 | コマンド | 生成物 |
 | --- | --- |
 | `make build` | 共通アプリを `dist/` に生成 |
