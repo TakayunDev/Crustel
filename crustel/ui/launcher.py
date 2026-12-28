@@ -349,12 +349,13 @@ class SingleWindowLauncher(QMainWindow):
         self.face_grid_fitted = True
         # The outer splitter can leave both lists at their minimum heights.
         # Give the inner handle room to move on first display.
-        splitter = self.classifier.face_splitter
-        low, high = splitter.getRange(1)
-        if high <= low:
-            picker, analysis = self.sidebar.sizes()
-            extra = max(64, grid.sizeHint().height() - low)
-            self.sidebar.setSizes([max(1, picker - extra), analysis + extra])
+        self.classifier.layout_box.activate()
+        minimum = self.classifier.minimumSizeHint().height()
+        picker, analysis = self.sidebar.sizes()
+        if analysis <= minimum:
+            extra = max(64, grid.sizeHint().height() - grid.minimumHeight())
+            target = minimum + extra
+            self.sidebar.setSizes([max(1, picker + analysis - target), target])
 
     def default_geometry(self):
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()

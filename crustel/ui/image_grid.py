@@ -163,9 +163,12 @@ class ImageList(QAbstractListModel):
                 self.preview_slots -= 1
             token = self.items
             done = partial(self._loaded, token, self.size, index.row(), path)
-            job = self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None),
-                                 executor=self.tasks.thumbnails)
+            job = self.submit_thumbnail(path, done)
             self.pending[path] = (index.row(), job)
+
+    def submit_thumbnail(self, path, done):
+        return self.tasks.run(partial(decode, path, self.size), done, lambda error: done(None),
+                              executor=self.tasks.thumbnails)
 
     def scrolling(self, view, distance):
         # Small trackpad deltas can add up to a fast fling. Keep slow browsing live.
@@ -225,7 +228,8 @@ class ImageList(QAbstractListModel):
         # follow to request them. Request the edge row directly and retry
         # briefly until the geometry settles, instead of leaving
         # placeholders forever.
-        bar = view.verticalScrollBar()
+        bar = (view.horizontalScrollBar() if view.flow() == QListView.LeftToRight and not view.isWrapping()
+               else view.verticalScrollBar())
         count = self.rowCount()
         at_bottom = bar.maximum() > 0 and bar.value() >= bar.maximum()
         at_top = bar.value() <= bar.minimum()
@@ -797,11 +801,113 @@ class ImageGrid(_ImageKeys, QListView):
 
 class FaceList(ImageList):
     renameRequested = Signal(int, str)
+    referenceReady = Signal()
 
     def __init__(self, *args):
         super().__init__(*args)
         self.names = []
         self.editable = True
+        self.previews = {}
+        self.dragging = False
+        self.trim_timer = QTimer(self)
+        self.trim_timer.setSingleShot(True)
+        self.trim_timer.timeout.connect(lambda: self.cancel_outside(self.parent()))
+
+    def begin_drag(self):
+        self.dragging = True
+        self.trim_timer.stop()
+        self.scroll_retry.stop()
+        self.repaint_timer.stop()
+        # Keep running jobs registered until their callbacks arrive.
+        for path, (_, job) in list(self.pending.items()):
+            if job.cancel():
+                del self.pending[path]
+                self.previews.pop(path, None)
+
+    def end_drag(self):
+        self.dragging = False
+        self.scroll_retries = 0
+        self.scroll_retry.start(0)
+        self.repaint_timer.start(0)
+        if self.parent().organizing:
+            self.referenceReady.emit()
+
+    def request(self, index):
+        if not self.dragging:
+            super().request(index)
+
+    def scrolling(self, view, distance):
+        if self.dragging:
+            return
+        # Paint requests newly exposed cells immediately. Only do a full
+        # viewport scan once wheel movement settles.
+        self.scroll_retries = 0
+        if self.pending and not self.trim_timer.isActive():
+            self.trim_timer.start(32)
+        self.scroll_retry.start(65)
+
+    def publish_thumbnails(self):
+        # Face cells have fixed geometry. Avoid triggering a full list layout
+        # for every preview and final icon while the scrollbar is moving.
+        self.repaint_timer.stop()
+        if self.dragging:
+            return
+        rows, self.ready_rows = self.ready_rows, set()
+        view = self.parent()
+        viewport = view.viewport()
+        for row in rows:
+            rect = view.visualRect(self.index(row))
+            if viewport.rect().intersects(rect):
+                viewport.update(rect)
+        if 0 in rows and view.organizing:
+            self.referenceReady.emit()
+
+    def cancel_pending(self):
+        self.trim_timer.stop()
+        super().cancel_pending()
+        self.previews.clear()
+
+    def cancel_outside(self, view):
+        super().cancel_outside(view)
+        for path in self.previews.keys() - self.pending.keys():
+            del self.previews[path]
+
+    def submit_thumbnail(self, path, done):
+        if not isinstance(path, FaceCover) or len(path.candidates) < 2:
+            return super().submit_thumbnail(path, done)
+        items, size = self.items, self.size
+
+        def refine(preview):
+            if self.tasks.closed or self.items is not items or self.size != size:
+                return
+            row, _ = self.pending[path]
+            if self.dragging:
+                self.pending.pop(path, None)
+                return
+            view = self.parent()
+            rect = view.visualRect(self.index(row))
+            if (rect.isValid() and not view.viewport().rect().intersects(rect)
+                    and not (row == 0 and view.organizing)):
+                self.pending.pop(path, None)
+                return
+            if preview is not None:
+                self.previews[path] = QIcon(QPixmap.fromImage(preview[0]))
+            # Queue the remaining comparisons behind the other visible first crops.
+            job = self.tasks.run(partial(path.thumbnail, size, preview=preview), done,
+                                 lambda error: done(preview[0] if preview else None),
+                                 executor=self.tasks.thumbnails)
+            self.pending[path] = (row, job)
+            self.ready_rows.add(row)
+            if not self.repaint_timer.isActive():
+                self.repaint_timer.start(16)
+
+        return self.tasks.run(partial(path.preview, size), refine, lambda error: refine(None),
+                              executor=self.tasks.thumbnails)
+
+    def _loaded(self, items, size, number, path, image):
+        if items is self.items and size == self.size:
+            self.previews.pop(path, None)
+        super()._loaded(items, size, number, path, image)
 
     def flags(self, index):
         flags = super().flags(index)
@@ -810,6 +916,10 @@ class FaceList(ImageList):
         return flags
 
     def data(self, index, role=Qt.DisplayRole):
+        if role == Qt.DecorationRole and index.isValid() and self.previews:
+            preview = self.previews.get(self.items[index.row()][1])
+            if preview is not None:
+                return preview
         if role == Qt.ToolTipRole and index.isValid():
             return super().data(index)
         if role == Qt.EditRole and index.isValid() and index.row() < len(self.names):
@@ -842,11 +952,18 @@ class FaceDelegate(PreviewDelegate):
 
     def sizeHint(self, option, index):
         side = self.view.iconSize().width()
-        return QSize(side + 12, side + 12 + 2 * option.fontMetrics.height())
+        width = side + 12
+        if self.view.isWrapping():
+            available = self.view.viewport().width()
+            # QListView wraps even at an exact fit. Leave one pixel at the edge.
+            columns = max(1, available // width)
+            width = max(1, (available - 1) // columns)
+        return QSize(width, side + 12 + 2 * option.fontMetrics.height())
 
     def icon_rect(self, index):
         rect = self.view.visualRect(index)
-        return QRect(rect.topLeft() + QPoint(6, 5), self.view.iconSize())
+        size = self.view.iconSize()
+        return QRect(rect.topLeft() + QPoint((rect.width() - size.width()) // 2, 5), size)
 
     def caption_rect(self, rect, metrics):
         return QRect(rect.left() + 1, rect.top() + self.view.iconSize().height() + 6, rect.width() - 2, metrics.height() + 4)
@@ -900,7 +1017,25 @@ class FaceDelegate(PreviewDelegate):
         painter.restore()
 
     def paint(self, painter, option, index):
-        index.model().request(index)
+        model = index.model()
+        if model.dragging:
+            # Use the supplied cell geometry; avoid layout queries and decoding.
+            text, path = model.items[index.row()]
+            size = self.view.iconSize()
+            photo = QRect(option.rect.topLeft() + QPoint((option.rect.width() - size.width()) // 2, 5), size)
+            icon = model.icons.get(path) or model.previews.get(path)
+            if icon is not None:
+                icon.paint(painter, photo, Qt.AlignCenter)
+            else:
+                painter.fillRect(photo, option.palette.alternateBase())
+            painter.save()
+            painter.setPen(option.palette.text().color())
+            rect = self.caption_rect(option.rect, option.fontMetrics)
+            painter.drawText(rect, Qt.AlignCenter, option.fontMetrics.elidedText(
+                text.rpartition("\n")[0], Qt.ElideRight, rect.width()))
+            painter.restore()
+            return
+        model.request(index)
         painter.save()
         painter.setClipRect(option.rect)
         grid = self.view
@@ -988,6 +1123,9 @@ class FaceStrip(ImageGrid):
         self.setEditTriggers(QAbstractItemView.EditKeyPressed)
         self.menuRequested.connect(self.context_menu)
         self.setItemDelegate(FaceDelegate(self))
+        for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
+            bar.sliderPressed.connect(self.images.begin_drag)
+            bar.sliderReleased.connect(self.images.end_drag)
         self.horizontalScrollBar().valueChanged.connect(self.itemDelegate().dismiss)
         self.expand(False)
         self.rename_hover = QShortcut(QKeySequence("F2"), self)
@@ -1114,6 +1252,17 @@ class FaceStrip(ImageGrid):
     def row_height(self):
         return self.iconSize().height() + 12 + 2 * self.fontMetrics().height()
 
+    def refresh_columns(self):
+        if not self.isWrapping():
+            return
+        # AsNeeded reserves scrollbar space during layout even for one row.
+        viewport = self.maximumViewportSize()
+        columns = max(1, viewport.width() // (self.iconSize().width() + 12))
+        fits = self.images.rowCount() <= columns * (viewport.height() // self.row_height())
+        policy = Qt.ScrollBarAlwaysOff if fits else Qt.ScrollBarAsNeeded
+        if self.verticalScrollBarPolicy() != policy:
+            self.setVerticalScrollBarPolicy(policy)
+
     def sizeHint(self):
         hint = super().sizeHint()
         if self.isWrapping():
@@ -1136,6 +1285,7 @@ class FaceStrip(ImageGrid):
             self.setMinimumHeight(height)
         else:
             self.setFixedHeight(height + self.horizontalScrollBar().sizeHint().height())
+        self.refresh_columns()
         self.updateGeometry()
 
         self.doItemsLayout()

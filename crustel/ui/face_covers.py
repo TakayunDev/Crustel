@@ -65,22 +65,48 @@ class FaceCover:
         except (OSError, sqlite3.Error, ValueError):
             return {}
 
-    def thumbnail(self, size):
+    @staticmethod
+    def read_crop(path, face):
+        try:
+            with Image.open(path) as source:
+                if source.getexif().get(274, 1) != 1:
+                    source = ImageOps.exif_transpose(source)
+                return crop_face(source, face.box).convert("RGB")
+        except (OSError, ValueError, Image.DecompressionBombError):
+            return None
+
+    @staticmethod
+    def render(crop, size):
+        result = crop.resize((size, size), Image.Resampling.LANCZOS)
+        return ImageQt(result.convert("RGBA")).copy()
+
+    def preview(self, size):
+        path, face, _ = self.candidates[0]
+        crop = self.read_crop(path, face)
+        if crop is not None:
+            return self.render(crop, size), base_score(face) + .2*quality(crop)
+
+    def thumbnail(self, size, *, preview=None):
+        if len(self.candidates) == 1:
+            path, face, _ = self.candidates[0]
+            crop = self.read_crop(path, face)
+            return self.render(crop, size) if crop is not None else None
         similarities = self.similarities()
         best, result = -1., None
-        for path, face, _ in self.candidates:
-            try:
-                with Image.open(path) as source:
-                    if source.getexif().get(274, 1) != 1:
-                        source = ImageOps.exif_transpose(source)
-                    crop = crop_face(source, face.box).convert("RGB")
-                score = base_score(face) + .2*quality(crop) + .15*similarities.get(face.id, 0.)
-                if score > best:
-                    best = score
-                    result = crop.resize((size, size), Image.Resampling.LANCZOS)
-            except (OSError, ValueError, Image.DecompressionBombError):
+        candidates = self.candidates
+        if preview is not None:
+            best = preview[1] + .15*similarities.get(candidates[0][1].id, 0.)
+            candidates = candidates[1:]
+        for path, face, _ in candidates:
+            crop = self.read_crop(path, face)
+            if crop is None:
                 continue
-        return ImageQt(result.convert("RGBA")).copy() if result else None
+            score = base_score(face) + .2*quality(crop) + .15*similarities.get(face.id, 0.)
+            if score > best:
+                best, result = score, crop
+        if result is not None:
+            return self.render(result, size)
+        return preview[0] if preview is not None else None
 
 
 def representative(settings, albums, group):

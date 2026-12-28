@@ -1661,6 +1661,123 @@ class QtGuiTests(TestCase):
             pane.face_filter.setCurrentIndex(0)
             pane.face_order.setCurrentIndex(pane.face_order.findData("name"))
 
+    def test_face_grid_distributes_unused_width(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.faces.setChecked(True)
+        grid = pane.face_strip
+        for count, width in ((30, 435), (30, 500), (3, 391)):
+            grid.setFixedWidth(width)
+            pane.face_groups = {i: (str(i), [self.files[0]]) for i in range(1, count + 1)}
+            pane.display_faces()
+            self.app.processEvents()
+            self.app.processEvents()
+            available = grid.viewport().width()
+            columns = available // (grid.iconSize().width() + 12)
+            first = grid.itemDelegate().icon_rect(grid.images.index(0))
+            last = grid.itemDelegate().icon_rect(grid.images.index(columns - 1))
+            self.assertEqual(first.top(), last.top())
+            self.assertLessEqual(abs(available - last.right() - 1 - first.left()), columns + 1)
+
+    def test_face_scrollbar_drag_prioritizes_position_over_decoding(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {i: (str(i), [self.files[i % 3]]) for i in range(1, 201)}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        model = grid.images
+        for wrapped in (True, False):
+            grid.expand(wrapped)
+            self.app.processEvents()
+            self.wait_for(lambda: not model.pending)
+            bar = grid.verticalScrollBar() if wrapped else grid.horizontalScrollBar()
+            model.icons.clear()
+            with patch.object(model, "submit_thumbnail", wraps=model.submit_thumbnail) as submit:
+                bar.setSliderDown(True)
+                try:
+                    for step in range(1, 11):
+                        target = bar.maximum() * step // 10
+                        bar.setSliderPosition(target)
+                        grid.viewport().repaint()
+                        self.app.processEvents()
+                        self.assertEqual(bar.value(), target)
+                        self.assertFalse(model.scroll_retry.isActive())
+                    submit.assert_not_called()
+                finally:
+                    bar.setSliderDown(False)
+                self.wait_for(lambda: model.items[-1][1] in model.icons)
+                self.assertTrue(submit.called)
+
+    def test_face_scroll_loads_without_waiting_for_idle(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {i: (str(i), [self.files[i % 3]]) for i in range(1, 101)}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        self.wait_for_grid_layout(grid)
+        model = grid.images
+        for wrapped in (True, False):
+            grid.expand(wrapped)
+            self.app.processEvents()
+            bar = grid.verticalScrollBar() if wrapped else grid.horizontalScrollBar()
+            self.assertGreater(bar.maximum(), 500)
+            model.cancel_pending()
+            model.icons.clear()
+            grid.viewport().setUpdatesEnabled(False)
+            try:
+                for offset in range(100, 501, 100):
+                    bar.setValue(offset)
+                    index = grid.indexAt(grid.viewport().rect().center())
+                    self.assertTrue(index.isValid())
+                    model.request(index)
+                    self.assertIn(model.items[index.row()][1], model.pending)
+                self.assertFalse(model.scroll_idle.isActive())
+                self.wait_for(lambda: model.items[index.row()][1] in model.icons)
+            finally:
+                grid.viewport().setUpdatesEnabled(True)
+
+    def test_face_preview_before_remaining_candidates(self):
+        from crustel.analysis.face_groups import Face
+        from crustel.ui.face_covers import FaceCover
+
+        Image.new("RGB", (80, 80), "red").save(self.root / "second.png")
+        candidates = ((self.files[0], Face(1, 1, (0, 0, 40, 40), .1, 1), None),
+                      (self.root / "second.png", Face(2, 2, (0, 0, 60, 60), .99, 1), None))
+        cover = FaceCover(self.root / "missing.sqlite3", "test", candidates)
+        model = self.win.classifier.face_strip.images
+        model.replace([("One\n2", cover)])
+        index = model.index(0)
+        expected = cover.thumbnail(model.size)
+        read = FaceCover.read_crop
+        release = Event()
+        calls = []
+
+        def delayed(path, face):
+            calls.append(face.id)
+            if face.id == 2:
+                release.wait(5)
+            return read(path, face)
+
+        with patch.object(FaceCover, "read_crop", staticmethod(delayed)):
+            model.request(index)
+            try:
+                self.wait_for(lambda: cover in model.previews)
+                self.assertNotIn(cover, model.icons)
+                icon = index.data(Qt.DecorationRole)
+                self.assertEqual(icon.pixmap(32).toImage().pixelColor(8, 8).name(), "#236494")
+            finally:
+                release.set()
+            self.wait_for(lambda: cover in model.icons)
+        self.assertFalse(model.previews)
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual(index.data(Qt.DecorationRole).pixmap(model.size).toImage().pixelColor(8, 8),
+                         expected.pixelColor(8, 8))
+
     def test_face_shift_click_range(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[0] in pane.locations)

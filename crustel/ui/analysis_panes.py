@@ -650,6 +650,7 @@ class ClassifierPane(WorkerPane):
         self.reference_row = row(self.reference_icon, self.reference_text, self.combine_checked)
         self.face_strip.checksChanged.connect(self.update_reference)
         self.face_strip.images.dataChanged.connect(self.update_reference)
+        self.face_strip.images.referenceReady.connect(self.update_reference)
         self.face_strip.coverRequested.connect(self.pick_cover)
         self.loading_vectors = False
         self.similar_faces = button("", self.sort_faces)
