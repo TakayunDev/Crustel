@@ -248,6 +248,7 @@
   "faces.suggest_source": "群組",
   "faces.suggest_target": "合併目標",
   "faces.suggest_score": "相似度",
+  "faces.suggest_hint": "勾選的待確認群組也會合併。點選欄位標題可排序。相似度為與目標群組平均特徵的最低相似度。",
   "faces.merge_warning": "保留所選群組的名稱。包含隱藏的相片。重新載入前只能復原上一次合併。",
   "faces.delete_one": "刪除此臉部偵測結果",
   "faces.delete_group": "刪除臉部分組",

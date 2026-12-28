@@ -248,6 +248,7 @@
   "faces.suggest_source": "Group",
   "faces.suggest_target": "Destination",
   "faces.suggest_score": "Similarity",
+  "faces.suggest_hint": "Checked review items will also be merged. Click a column header to sort. Similarity is the lowest score against the destination centroid.",
   "faces.merge_warning": "The selected group keeps its name. Hidden photos are included. Only the last merge can be undone before reloading.",
   "faces.delete_one": "Delete this face detection",
   "faces.delete_group": "Delete face group",

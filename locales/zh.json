@@ -248,6 +248,7 @@
   "faces.suggest_source": "分组",
   "faces.suggest_target": "合并目标",
   "faces.suggest_score": "相似度",
+  "faces.suggest_hint": "勾选的待确认分组也会合并。点击列标题可排序。相似度为与目标分组平均特征的最低相似度。",
   "faces.merge_warning": "保留所选分组的名称。包含隐藏的照片。重新加载前只能撤销上一次合并。",
   "faces.delete_one": "删除此人脸检测结果",
   "faces.delete_group": "删除人脸分组",

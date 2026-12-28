@@ -237,6 +237,12 @@ class ClassifyMigrationTests(TestCase):
         self.assertEqual(restored, original)
         self.assertEqual(restored.faces, original.faces)
         self.assertEqual(restored.pins, original.pins)
+        pinned = [c for c in candidates if c.source == 7]
+        undo = fg.merge_suggestions(self.settings, restored, pinned, include_review=True)
+        self.assertNotIn(7, fg.albums(self.settings))
+        self.assertEqual(fg.albums(self.settings).pins, {1: original.pins[1]})
+        fg.undo_merge(self.settings, undo)
+        self.assertEqual(fg.albums(self.settings).pins, original.pins)
 
     def test_plain_analysis_migrates_boxes_and_keeps_names(self):
         old = av.Detection((0, 0, 300, 240), 0.5, np.array([1.0, 0.0]))

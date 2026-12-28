@@ -248,6 +248,7 @@
   "faces.suggest_source": "Groupe",
   "faces.suggest_target": "Destination",
   "faces.suggest_score": "Similarité",
+  "faces.suggest_hint": "Les groupes à vérifier cochés seront aussi fusionnés. Cliquez sur un en-tête pour trier. Le score indique la similarité minimale avec la moyenne du groupe cible.",
   "faces.merge_warning": "Le groupe choisi conserve son nom. Les photos masquées sont incluses. Seule la dernière fusion peut être annulée avant le rechargement.",
   "faces.delete_one": "Supprimer cette détection",
   "faces.delete_group": "Supprimer le groupe",

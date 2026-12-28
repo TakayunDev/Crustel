@@ -578,8 +578,8 @@ def merge(settings, groups, target):
     return _merge_groups(settings, {g: target for g in chosen if g != target})
 
 
-def merge_suggestions(settings, albums, candidates):
-    moves = {c.source: c.target for c in candidates if c.automatic}
+def merge_suggestions(settings, albums, candidates, *, include_review=False):
+    moves = {c.source: c.target for c in candidates if c.automatic or include_review}
     if not moves or set(moves).intersection(moves.values()):
         raise ValueError("Invalid merge selection")
     return _merge_groups(settings, moves, albums)
@@ -609,7 +609,7 @@ def _merge_groups(settings, moves, albums=None):
         db.executemany("DELETE FROM chosen WHERE id=?", ((g,) for g in targets))
         names = db.execute("SELECT group_id,name FROM names WHERE group_id IN chosen").fetchall()
         pins = db.execute("SELECT group_id,face_id FROM face_pins WHERE group_id IN chosen").fetchall()
-        if albums is not None and pins:
+        if albums is not None and dict(pins) != {g: albums.pins[g] for g in moves if g in albums.pins}:
             raise ValueError("A source group's pinned cover changed.")
         db.execute("DELETE FROM face_pins WHERE group_id IN chosen")
         moved_members = [(g, path) for path, _, _, g in members if g in moves]

@@ -2187,6 +2187,25 @@ class QtGuiTests(TestCase):
             self.assertEqual(pane.chosen_faces(), [1])
             read.assert_called_once()
 
+    def test_sort_face_merge_candidates_by_destination(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.analysis_panes import SuggestedMergesDialog
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = fg.Albums()
+        for group, name in [(1, "Zoe"), (2, "Anna"), (10, ""), (3, "")]:
+            pane.face_groups[group] = (name, self.files[:1])
+        candidates = [fg.MergeCandidate(10, 1, .91, True), fg.MergeCandidate(3, 2, .82, False)]
+        dialog = SuggestedMergesDialog(pane, candidates)
+        for column in (1, 2):
+            dialog.listing.sortItems(column, Qt.AscendingOrder)
+            self.assertEqual(dialog.listing.topLevelItem(0).candidate, candidates[1])
+            dialog.listing.sortItems(column, Qt.DescendingOrder)
+            self.assertEqual(dialog.listing.topLevelItem(0).candidate, candidates[0])
+            self.assertEqual(dialog.selected(), candidates[:1])
+        dialog.deleteLater()
+
     def test_suggested_face_merges_preview_selection_and_cancel(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.analysis_panes import SuggestedMergesDialog
@@ -2203,17 +2222,31 @@ class QtGuiTests(TestCase):
         self.assertEqual(dialog.selected(), candidates[:1])
         dialog.rows[0].setCheckState(0, Qt.Unchecked)
         self.assertFalse(dialog.confirm.isEnabled())
+        dialog.listing.sortItems(1, Qt.DescendingOrder)
+        review = dialog.listing.topLevelItem(0)
+        self.assertEqual(review.candidate.source, 3)
+        dialog.listing.setCurrentItem(review)
+        review.setCheckState(0, Qt.Checked)
+        self.assertTrue(dialog.confirm.isEnabled())
+        dialog.listing.sortItems(1, Qt.AscendingOrder)
+        self.assertEqual(dialog.selected(), candidates[1:])
+        self.assertEqual(dialog.pair.images.items[0][0], pane.face_title(3))
         dialog.deleteLater()
+
+        def approve_review(dialog):
+            dialog.rows[0].setCheckState(0, Qt.Unchecked)
+            dialog.rows[1].setCheckState(0, Qt.Checked)
+            return dialog.DialogCode.Accepted
 
         with patch.object(fg, "suggest_merges", return_value=candidates):
             with patch.object(SuggestedMergesDialog, "exec", return_value=SuggestedMergesDialog.Rejected):
                 pane.suggest_btn.click()
                 self.wait_for(pane.suggest_btn.isEnabled)
             self.assertEqual(set(fg.albums(self.settings)), {1, 2, 3})
-            with patch.object(SuggestedMergesDialog, "exec", return_value=SuggestedMergesDialog.Accepted):
+            with patch.object(SuggestedMergesDialog, "exec", approve_review):
                 pane.suggest_btn.click()
                 self.wait_for(lambda: len(pane.face_keys) == 2)
-        self.assertEqual(set(fg.albums(self.settings)), {1, 3})
+        self.assertEqual(set(fg.albums(self.settings)), {1, 2})
         pane.undo_merge_btn.click()
         self.wait_for(lambda: len(pane.face_keys) == 3)
 

@@ -429,10 +429,12 @@ class MergeCandidateItem(QTreeWidgetItem):
         c = self.candidate = candidate
         kind = t("faces.suggest_auto" if c.automatic else "faces.suggest_review")
         super().__init__([kind, pane.face_title(c.source), pane.face_title(c.target), f"{c.similarity:.1%}"])
-        if c.automatic:
-            self.setCheckState(0, Qt.Checked)
-        else:
-            self.setFlags(self.flags() & ~Qt.ItemIsUserCheckable)
+        self.setCheckState(0, Qt.Checked if c.automatic else Qt.Unchecked)
+        self.sort_keys = (not c.automatic, c.source, self.text(2).casefold(), c.similarity)
+
+    def __lt__(self, other):
+        column = self.treeWidget().sortColumn()
+        return self.sort_keys[column] < other.sort_keys[column]
 
 
 class SuggestedMergesDialog(QDialog):
@@ -448,6 +450,9 @@ class SuggestedMergesDialog(QDialog):
                           skipped=unnamed-len(candidates)))
         summary.setWordWrap(True)
         layout.addWidget(summary)
+        hint = label(t("faces.suggest_hint"), muted=True)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self.listing = QTreeWidget()
         self.listing.setRootIsDecorated(False)
         self.listing.setUniformRowHeights(True)
@@ -461,6 +466,8 @@ class SuggestedMergesDialog(QDialog):
         layout.addWidget(self.listing)
         self.rows = [MergeCandidateItem(pane, c) for c in candidates]
         self.listing.addTopLevelItems(self.rows)
+        header.setSortIndicator(-1, Qt.AscendingOrder)
+        self.listing.setSortingEnabled(True)
         self.pair = ImageGrid(pane.tasks, size=112)
         self.pair.set_thumbnail_layout(QSize(190, 166), fit_width=False)
         self.pair.setFixedHeight(174)
@@ -1617,7 +1624,7 @@ class ClassifierPane(WorkerPane):
             if not selected:
                 return
             try:
-                self.last_merge = face_groups.merge_suggestions(settings, albums, selected)
+                self.last_merge = face_groups.merge_suggestions(settings, albums, selected, include_review=True)
             except Exception as error:
                 self.face_error(error)
                 return
