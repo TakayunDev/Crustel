@@ -7,7 +7,8 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from crustel.core.viewer_limits import PROFILES, ViewerLimits
 from pathlib import Path
 
 
@@ -67,6 +68,22 @@ TAG_MODELS = load_tag_models(MODEL_CONFIG_DIR / "tag_models.json")
 if LEGACY_TAG_MODEL in TAG_MODELS:
     TAG_MODELS += (CPU_LITE_MODEL,)
 DEFAULT_TAG_MODEL = TAG_MODELS[0]
+FACE_DETECTORS = {
+    "face_detect_v1.4_s/model.onnx": "DeepGHS v1.4 S",
+    "face_detect_v1.4_n/model.onnx": "DeepGHS v1.4 N",
+}
+DEFAULT_DETECTOR = next(iter(FACE_DETECTORS))
+SEMANTIC_MODELS = {
+    "google/siglip2-base-patch16-224": ("75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2", 224),
+    "google/siglip2-base-patch16-384": ("f775b65a79762255128c981547af89addcfe0f88", 384),
+}
+DEFAULT_SEMANTIC_MODEL = next(iter(SEMANTIC_MODELS))
+ELAN_MODEL = "Mitsua/elan-mt-tiny-en-ja"
+QWEN_MODEL = "Qwen/Qwen3-0.6B"
+TRANSLATION_MODELS = {
+    ELAN_MODEL: ("b6d2a119e8742c20a0007420a0d9209b6a9bb753", "ElanMT Tiny · 34 MB"),
+    QWEN_MODEL: ("c1899de289a04d12100db370d81485cdf75e47ca", "Qwen3-0.6B · 1.5 GB"),
+}
 
 PICTURES_DIR = _get_windows_pictures_dir()
 DEFAULT_CACHE_DIR = _get_windows_cache_dir()
@@ -132,6 +149,16 @@ class LauncherSettings:
     cpu_percent: int = 50
     gpu_limit: int = 50
     extra_img_dirs: tuple[str, ...] = ()
+    viewer_profile: str = "standard"
+    viewer_custom: ViewerLimits = ViewerLimits()
+    face_detector: str = DEFAULT_DETECTOR
+    face_model: str = ""
+    semantic_model: str = DEFAULT_SEMANTIC_MODEL
+    translation_model: str = ELAN_MODEL
+
+    @property
+    def face_encoder(self):
+        return self.face_model or self.tag_model
 
     @property
     def image_roots(self) -> tuple[Path, ...]:
@@ -151,10 +178,10 @@ class LauncherSettings:
     def normalized(self) -> LauncherSettings:
         """Describe the purpose of this function."""
         d = self.defaults()
+        roots = self.image_roots
         return LauncherSettings(
-            img_dir=self.img_dir.strip() or d.img_dir,
-            extra_img_dirs=tuple(str(p) for p in self.image_roots
-                                 if p != Path(self.img_dir.strip() or d.img_dir)),
+            img_dir=str(roots[0]) if roots else "",
+            extra_img_dirs=tuple(map(str, roots[1:])),
             cache_dir=self.cache_dir.strip() or d.cache_dir,
             db_name=normalize_entry_name(self.db_name, DEFAULT_DB_PATH.name),
             lang=normalize_lang_code(self.lang),
@@ -162,12 +189,18 @@ class LauncherSettings:
             light_theme=self.light_theme if self.light_theme in THEMES else "system",
             dark_theme=self.dark_theme if self.dark_theme in THEMES else "system",
             tag_model=self.tag_model if self.tag_model in TAG_MODELS else DEFAULT_TAG_MODEL,
+            face_detector=self.face_detector if self.face_detector in tuple(FACE_DETECTORS) else DEFAULT_DETECTOR,
+            face_model=self.face_model if self.face_model in TAG_MODELS else "",
+            semantic_model=self.semantic_model if self.semantic_model in tuple(SEMANTIC_MODELS) else DEFAULT_SEMANTIC_MODEL,
+            translation_model=self.translation_model if self.translation_model in tuple(TRANSLATION_MODELS) else ELAN_MODEL,
             auto_analyze=self.auto_analyze,
+            viewer_profile=self.viewer_profile if self.viewer_profile in PROFILES else "standard",
+            viewer_custom=ViewerLimits.from_dict(asdict(self.viewer_custom)),
             cpu_percent=min(100, max(1, self.cpu_percent)) if type(self.cpu_percent) is int else 50,
             gpu_limit=min(100, max(0, self.gpu_limit)) if type(self.gpu_limit) is int else 50,
         )
 
-    def to_dict(self) -> dict[str, str | bool | int | list[str]]:
+    def to_dict(self) -> dict[str, str | bool | int | list[str] | dict[str, int]]:
         """Describe the purpose of this function."""
         n = self.normalized()
         return {
@@ -180,9 +213,15 @@ class LauncherSettings:
             "light_theme": n.light_theme,
             "dark_theme": n.dark_theme,
             "tag_model": n.tag_model,
+            "face_detector": n.face_detector,
+            "face_model": n.face_model,
+            "semantic_model": n.semantic_model,
+            "translation_model": n.translation_model,
             "auto_analyze": n.auto_analyze,
             "cpu_percent": n.cpu_percent,
             "gpu_limit": n.gpu_limit,
+            "viewer_profile": n.viewer_profile,
+            "viewer_custom": asdict(n.viewer_custom),
         }
 
     def cache_path(self) -> Path:
@@ -219,7 +258,7 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
             return d
 
         img_dir = data.get("img_dir")
-        if isinstance(img_dir, str) and img_dir.strip():
+        if isinstance(img_dir, str):
             d.img_dir = img_dir.strip()
 
         extra = data.get("extra_img_dirs")
@@ -243,6 +282,10 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
             d.db_name = Path(db_path_raw.strip()).name
 
         d.tag_model = data.get("tag_model", DEFAULT_TAG_MODEL)
+        d.face_detector = data.get("face_detector", DEFAULT_DETECTOR)
+        d.face_model = data.get("face_model", "")
+        d.semantic_model = data.get("semantic_model", DEFAULT_SEMANTIC_MODEL)
+        d.translation_model = data.get("translation_model", ELAN_MODEL)
         d.auto_analyze = data.get("auto_analyze") is True
         if "cpu_percent" in data:
             d.cpu_percent = data["cpu_percent"]
@@ -251,6 +294,8 @@ def load_settings(settings_file: Path | None = None) -> LauncherSettings:
             capacity = cpu_capacity()
             d.cpu_percent = (100 * count + capacity - 1) // capacity if count else 100
         d.gpu_limit = data.get("gpu_limit", d.gpu_limit)
+        d.viewer_profile = data.get("viewer_profile", "standard")
+        d.viewer_custom = ViewerLimits.from_dict(data.get("viewer_custom"))
         d.theme = data.get("theme", "system")
         d.light_theme = data.get("light_theme", "system")
         d.dark_theme = data.get("dark_theme", "system")

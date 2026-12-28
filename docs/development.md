@@ -3,7 +3,7 @@
 
 # Crustel 開発ガイド
 
-[README](../README.md) · [English](development.en.md)
+[操作マニュアル](index.md)
 
 ## 必要なもの
 
@@ -87,7 +87,7 @@ python crustel_launcher_gui.py
 1. 画像を分類し、タグと分類結果を保存します。初回はモデルをダウンロードします。
 
 ```powershell
-$images = 'D:\Pictures\Images'
+$images = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Images'
 $db = "$images\Cache\image_features.npz"
 python -m crustel.analysis.cluster_2tier --input $images --db $db
 ```
@@ -118,7 +118,7 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 ### 保存先
 
 - **個人設定** は `config/crustel_launcher_settings.json` に保存します。Git の管理対象外です。ファイルがなければルートの旧設定を読み、次回の保存時に新しい場所へ書き込みます。
-- **タグ付けモデル** は [config/tag_models.json](../config/tag_models.json) に追加します。配布版では `Crustel.exe` の横の `tag_models.json` を編集します。WD 互換の timm モデルで、出力順に対応する `selected_tags.csv` を含む Hugging Face リポジトリの ID を指定し、再起動します。保存済みの選択が有効ならそのモデルを、それ以外は先頭のモデルを使います。
+- **タグ付けモデル** は [config/tag_models.json](https://github.com/TakayunDev/Crustel/blob/main/config/tag_models.json) に追加します。配布版では `Crustel.exe` の横の `tag_models.json` を編集します。WD 互換の timm モデルで、出力順に対応する `selected_tags.csv` を含む Hugging Face リポジトリの ID を指定し、再起動します。保存済みの選択が有効ならそのモデルを、それ以外は先頭のモデルを使います。
 
 ## Windows 版のビルド
 
@@ -135,9 +135,13 @@ Windows 配布版には Python と解析用ライブラリが含まれます。C
 
 ### Qt の差し替えと配布
 
-Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](../licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。
+Windows 版はフォルダー形式です。Qt、PySide6、Shiboken6 は LGPLv3 で利用し、Python モジュール、DLL、プラグインを exe の外に配置します。[差し替え手順](https://github.com/TakayunDev/Crustel/blob/main/licenses/Qt-LGPL.txt) と配布物の `licenses/Qt-runtime.json` を参照してください。アプリを終了してフォルダーをバックアップし、`_internal/PySide6` と `_internal/shiboken6` を同じ構成の互換版に置き換えます。アプリの再ビルドは不要です。
 
-GitHub Actions の配布用 ZIP には `licenses/sources` に Qt と Qt for Python のソースアーカイブを含めます。手元で同じ構成を用意するには、未変更の公式 PySide6 Essentials を使い、ビルド後に `python scripts/qt_sources.py` を実行します。独自ビルドの配布時には変更を含む対応ソースとビルド手順を別途確認してください。
+配布には CPU 環境（`uv sync --locked`）を使います。GPU ランタイムは別途取得します。GitHub Actions と `make installer` は、バージョンが一致する上流ソース5件を `licenses/sources` に取得します。手動ビルドでは PyInstaller 実行後、ZIP またはインストーラーを作る前に `python scripts/qt_sources.py` を実行してください。
+
+ライセンス本文の欠落、Qt ソースの不足、チェックサムの不一致、NVIDIA DLL の混入を検出すると配布処理を停止します。ライブラリ更新時は、配布元の条件と表示義務を再確認してから `crustel/core/license_catalog.py` の補完対象を更新してください。独自ビルドの Qt を配布する場合は、対応するソース、変更内容、ビルド手順を別途用意してください。自動検査だけではライセンスへの適合を保証できません。
+
+AI モデルの配布元と条件は[第三者ライセンス](licenses.md)を参照してください。
 
 ## ファイル構成
 
@@ -163,4 +167,18 @@ Crustel/
 └── LICENSE
 ```
 
-[チュートリアル画像の差し替え](../assets/tutorial/README.md)
+[チュートリアル画像の差し替え](https://github.com/TakayunDev/Crustel/blob/main/assets/tutorial/README.md)
+
+## マニュアルのプレビュー
+
+リポジトリのルートで、アプリとは別の Python 3.13 環境を使います。
+
+```powershell
+uv venv --python 3.13 tmp/docs-env
+uv pip install --python tmp/docs-env/Scripts/python.exe -r packaging/requirements-docs.txt
+tmp/docs-env/Scripts/python.exe -m mkdocs serve
+```
+
+http://127.0.0.1:8000/Crustel/ を開き、日英のファイルを対で編集します。例は `docs/viewer.md` と `docs/viewer.en.md` です。
+
+初回のみ **Settings → Pages → Build and deployment → Source** で **GitHub Actions** を選びます。main でドキュメントが変更されると自動公開します。プルリクエストではビルドのみ行います。

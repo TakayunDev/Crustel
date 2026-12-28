@@ -3,6 +3,7 @@
 
 """Main window and desktop application setup."""
 import json
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 import subprocess
@@ -10,14 +11,15 @@ import sys
 
 from dataclasses import replace
 
-from PySide6.QtCore import QByteArray, QEvent, QSettings, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QLocale, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QListWidget,
-    QMainWindow, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSplitter,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
     QVBoxLayout, QWidget,
 )
 
+from crustel.core.viewer_limits import PROFILES, RANGES, ViewerLimits, resolve_limits
 from crustel.core.runtime import MANIFEST, Runtimes, recommended
 from crustel.ui.runtime_setup import configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
@@ -25,12 +27,14 @@ from crustel.collection.discoveries import level
 from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
 from crustel.core.app_logic import redownload_tag_model, stop_child_processes
+from crustel.core.config_manager import FACE_DETECTORS, SEMANTIC_MODELS, TRANSLATION_MODELS
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
 from crustel.core.image_tags import load_image_tags
-from crustel.core.library_cache import prune_library
-from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, row
+from crustel.core.library_cache import is_local_file, prune_library
+from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, open_manual, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
+from crustel.ui.folder_controls import FolderControls
 from crustel.ui.tutorial import Tutorial
 from crustel.ui.ui_panes import ViewerPane
 
@@ -87,7 +91,37 @@ def _get_commit_id() -> str:
         return "unknown"
 
 
-class SettingsDialog(QDialog):
+class ViewerPerformanceDialog(QDialog):
+    def __init__(self, parent, profile, limits):
+        super().__init__(parent)
+        self.setWindowTitle(t("performance.title"))
+        self.setMinimumWidth(360)
+        form = QFormLayout(self)
+        form.addRow(label(t("performance." + profile)))
+        self.fields = {}
+        for name, bounds in RANGES.items():
+            field = QSpinBox()
+            field.setRange(*bounds)
+            field.setValue(getattr(limits, name))
+            field.setReadOnly(profile != "custom")
+            if profile != "custom":
+                field.setButtonSymbols(QSpinBox.NoButtons)
+            if name == "memory":
+                field.setSuffix(" MiB")
+            form.addRow(t("performance." + name), field)
+            self.fields[name] = field
+        note = label(t("performance.hint"), muted=True)
+        note.setWordWrap(True)
+        form.addRow(note)
+        actions = [button(t("common.cancel"), self.reject)] if profile == "custom" else []
+        actions.append(button(t("common.save") if profile == "custom" else "OK", self.accept, True))
+        form.addRow(row(None, *actions))
+
+    def values(self):
+        return ViewerLimits(**{name: field.value() for name, field in self.fields.items()})
+
+
+class SettingsDialog(QDialog, FolderControls):
     def __init__(self, parent, settings, launcher=None):
         super().__init__(parent)
         self.launcher = launcher or parent
@@ -97,24 +131,8 @@ class SettingsDialog(QDialog):
         self.settings = settings
         form = QFormLayout(self)
         form.setContentsMargins(20, 20, 20, 20)
-        form.setVerticalSpacing(12)
-        self.folders = QListWidget()
-        self.folders.setAccessibleName(t("settings.img_dir"))
-        self.folders.addItems([str(path) for path in settings.image_roots])
-        self.folders.setCurrentRow(0)
-        self.folders.itemDoubleClicked.connect(lambda item: self.change_folder())
-        actions = QWidget()
-        buttons = QVBoxLayout(actions)
-        buttons.setContentsMargins(0, 0, 0, 0)
-        self.change_btn = button(t("common.browse"), self.change_folder)
-        self.remove_btn = button(t("settings.remove_folder"), self.remove_folder)
-        buttons.addWidget(self.change_btn)
-        buttons.addWidget(button(t("settings.add_folder"), self.add_folder))
-        buttons.addWidget(self.remove_btn)
-        self.folders.setFixedHeight(actions.sizeHint().height())
-        self.folders.currentRowChanged.connect(self.update_folder_buttons)
-        self.update_folder_buttons()
-        form.addRow(t("settings.img_dir"), row(self.folders, actions))
+        form.setVerticalSpacing(7)
+        form.addRow(t("settings.img_dir"), self.folder_controls(settings))
         self.cache = QLineEdit(settings.cache_dir)
         self.db = QLineEdit(settings.db_name)
         form.addRow(t("settings.cache_dir"), row(
@@ -127,6 +145,27 @@ class SettingsDialog(QDialog):
         self.download_btn = button(t("settings.redownload"), self.redownload)
         self.download_btn.setEnabled(self.launcher.classifier.run_btn.isEnabled())
         form.addRow(t("settings.tag_model"), row(self.model, self.download_btn))
+        self.detector = ThemedComboBox()
+        for filename, title in FACE_DETECTORS.items():
+            self.detector.addItem(title, filename)
+        self.detector.setCurrentIndex(self.detector.findData(settings.face_detector))
+        form.addRow(t("settings.face_detector"), self.detector)
+        self.face_model = ThemedComboBox()
+        self.face_model.addItem(t("settings.follow_tag"), "")
+        for i in range(self.model.count()):
+            self.face_model.addItem(self.model.itemText(i), self.model.itemData(i))
+        self.face_model.setCurrentIndex(self.face_model.findData(settings.face_model))
+        form.addRow(t("settings.face_model"), self.face_model)
+        self.semantic_model = ThemedComboBox()
+        for model, (_, size) in SEMANTIC_MODELS.items():
+            self.semantic_model.addItem(f"SigLIP 2 Base · {size} × {size}", model)
+        self.semantic_model.setCurrentIndex(self.semantic_model.findData(settings.semantic_model))
+        form.addRow(t("viewer.semantic"), self.semantic_model)
+        self.translation_model = ThemedComboBox()
+        for model, (_, title) in TRANSLATION_MODELS.items():
+            self.translation_model.addItem(title, model)
+        self.translation_model.setCurrentIndex(self.translation_model.findData(settings.translation_model))
+        form.addRow(t("settings.translation_model"), self.translation_model)
         hint = label(t("settings.tag_model_hint"), muted=True)
         hint.setWordWrap(True)
         form.addRow(hint)
@@ -146,8 +185,25 @@ class SettingsDialog(QDialog):
         limits_hint = label(t("settings.limits_hint"), muted=True)
         limits_hint.setWordWrap(True)
         form.addRow(limits_hint)
+        self.viewer_profile = ThemedComboBox()
+        self.viewer_custom = settings.viewer_custom
+        for mode in PROFILES:
+            self.viewer_profile.addItem(t("performance." + mode), mode)
+        self.viewer_profile.setCurrentIndex(self.viewer_profile.findData(settings.viewer_profile))
+        form.addRow(t("performance.title"), row(self.viewer_profile,
+                    button(t("performance.details"), self.viewer_details)))
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+
+    def viewer_details(self):
+        profile = self.viewer_profile.currentData()
+        limits = resolve_limits(profile, self.viewer_custom)
+        if profile == self.settings.viewer_profile and profile != "custom":
+            limits = self.launcher.tasks.limits
+        dialog = ViewerPerformanceDialog(self, profile, limits)
+        if dialog.exec() == QDialog.Accepted and profile == "custom":
+            self.viewer_custom = dialog.values()
+        dialog.deleteLater()
 
     @staticmethod
     def limit_slider(key, minimum, value):
@@ -193,48 +249,19 @@ class SettingsDialog(QDialog):
             lambda: redownload_tag_model(settings.tag_model, target), finish, finish
         )
 
-    def update_folder_buttons(self):
-        selected = self.folders.currentRow() >= 0
-        self.change_btn.setEnabled(selected)
-        self.remove_btn.setEnabled(selected and self.folders.count() > 1)
-
-    def change_folder(self):
-        self.choose_folder(self.folders.currentItem())
-
-    def add_folder(self):
-        self.choose_folder(None)
-
-    def choose_folder(self, item):
-        current = self.folders.currentItem()
-        path = QFileDialog.getExistingDirectory(
-            self, t("common.select"), current.text() if current else "")
-        if not path:
-            return
-        for i in range(self.folders.count()):
-            if Path(self.folders.item(i).text()) == Path(path):
-                self.folders.setCurrentRow(i)
-                return
-        if item is None:
-            self.folders.addItem(path)
-            self.folders.setCurrentRow(self.folders.count() - 1)
-        else:
-            item.setText(path)
-
-    def remove_folder(self):
-        if self.folders.count() > 1:
-            self.folders.takeItem(self.folders.currentRow())
-            self.update_folder_buttons()
-
     def browse(self, entry):
         path = QFileDialog.getExistingDirectory(self, t("common.select"), entry.text())
         if path:
             entry.setText(path)
 
     def values(self):
-        return replace(self.settings, img_dir=self.folders.item(0).text(), cache_dir=self.cache.text(),
-                       extra_img_dirs=tuple(self.folders.item(i).text() for i in range(1, self.folders.count())),
+        return replace(self.settings, **self.folder_values(), cache_dir=self.cache.text(),
                        auto_analyze=self.auto_analyze.isChecked(),
+                       viewer_profile=self.viewer_profile.currentData(), viewer_custom=self.viewer_custom,
                        cpu_percent=self.cpu_limit.value(), gpu_limit=self.gpu_limit.value(),
+                       face_detector=self.detector.currentData(), face_model=self.face_model.currentData(),
+                       semantic_model=self.semantic_model.currentData(),
+                       translation_model=self.translation_model.currentData(),
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
@@ -250,8 +277,9 @@ class SingleWindowLauncher(QMainWindow):
         self.apply_current_theme()
         set_language(self.settings.lang)
         self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
-        self.tasks = Tasks(self)
+        self.tasks = Tasks(self, resolve_limits(self.settings.viewer_profile, self.settings.viewer_custom))
         self.tag_generation = 0
+        self.tags_loading = False
         self.classifier = ClassifierPane(self.tasks)
         self.viewer = ViewerPane(self.tasks, self.classifier)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
@@ -314,6 +342,21 @@ class SingleWindowLauncher(QMainWindow):
     def restore_layout(self):
         store = self.layout_store
         self.default_geometry()
+        self.classifier.face_check.setChecked(store.value("analysis/faces", True, type=bool))
+        self.classifier.category_check.setChecked(store.value("analysis/categories", True, type=bool))
+        mode = self.classifier.category_mode
+        mode.setCurrentIndex(max(0, mode.findData(store.value("analysis/categoryView", "standard"))))
+        expanded = store.value("analysis/faceGrid", False, type=bool)
+        self.classifier.expand_faces.setChecked(expanded)
+        self.classifier.face_strip.expand(expanded, store.value("analysis/faceSize", 96, type=int))
+        self.classifier.faces.setChecked(store.value("analysis/expanded", True, type=bool))
+        self.classifier.face_minimum.setValue(store.value("analysis/minimumPhotos", 3, type=int))
+        self.classifier.hide_sparse.setChecked(store.value("analysis/hideSparse", False, type=bool))
+        self.classifier.toggle_faces()
+        self.classifier.location.setChecked(store.value("analysis/categoriesExpanded", True, type=bool))
+        self.classifier.update_location()
+        self.viewer.translate_tags.setChecked(store.value("viewer/translateTags", False, type=bool))
+        self.viewer.face_toggle.setChecked(store.value("viewer/face_boxes", True, type=bool))
         geometry = store.value("main")
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
@@ -328,6 +371,17 @@ class SingleWindowLauncher(QMainWindow):
     def save_layout(self):
         store = self.layout_store
         store.setValue("main", self.saveGeometry())
+        store.setValue("analysis/categories", self.classifier.category_check.isChecked())
+        store.setValue("analysis/categoryView", self.classifier.category_mode.currentData())
+        store.setValue("analysis/faces", self.classifier.face_check.isChecked())
+        store.setValue("analysis/faceGrid", self.classifier.expand_faces.isChecked())
+        store.setValue("analysis/faceSize", self.classifier.face_strip.iconSize().width())
+        store.setValue("analysis/categoriesExpanded", self.classifier.location.isChecked())
+        store.setValue("analysis/expanded", self.classifier.faces.isChecked())
+        store.setValue("analysis/minimumPhotos", self.classifier.face_minimum.value())
+        store.setValue("analysis/hideSparse", self.classifier.hide_sparse.isChecked())
+        store.setValue("viewer/translateTags", self.viewer.translate_tags.isChecked())
+        store.setValue("viewer/face_boxes", self.viewer.face_toggle.isChecked())
         for key, grid in self.thumbnail_grids.items():
             store.setValue(key, grid.zoom_level)
         # Detaching a pane removes its slot from the splitter.
@@ -357,6 +411,9 @@ class SingleWindowLauncher(QMainWindow):
         if pane.isWindow():
             pane.setWindowState(Qt.WindowNoState)
             self.sidebar.insertWidget(self.panels.index(pane), pane)
+            # Remove the detached caption margin before restoring splitter sizes.
+            pane.update_window_button()
+            pane.layout_box.activate()
             pane.show()
             if self.sidebar.isHidden():
                 self.sidebar.show()
@@ -402,7 +459,7 @@ class SingleWindowLauncher(QMainWindow):
                         y = bottom_limit if frame.top() < bounds.center().y() else bounds.top()
             pane.move(max(bounds.left(), x), max(bounds.top(), y))
             pane.show()
-        pane.update_window_button()
+            pane.update_window_button()
 
     def create_menus(self):
         self.file_menu = self.menuBar().addMenu("")
@@ -432,6 +489,8 @@ class SingleWindowLauncher(QMainWindow):
             group.hovered.connect(lambda action, key=field: self.queue_theme_preview(key, action))
             group.triggered.connect(lambda action, key=field: self.change_theme(key, action))
         self.help_menu = self.menuBar().addMenu("")
+        self.cache_menu = QMenu(self.file_menu)
+        self.translation_menu = QMenu(self.cache_menu)
         self.actions_by_key = {}
         for menu, key, callback, shortcut in (
             (self.file_menu, "common.settings", self.edit_settings, "Ctrl+,"),
@@ -439,8 +498,18 @@ class SingleWindowLauncher(QMainWindow):
             (self.file_menu, "common.reload_images", self.reload, "F5"),
             (self.file_menu, "transfer.export", self.export_records, ""),
             (self.file_menu, "transfer.import", self.import_records, ""),
+            (self.cache_menu, "cache.models", lambda: self.delete_cache("models"), ""),
+            (self.cache_menu, "cache.results", lambda: self.delete_cache("results"), ""),
+            (self.cache_menu, "cache.faces", lambda: self.delete_cache("faces"), ""),
+            (self.translation_menu, "cache.translation_categories",
+             lambda: self.delete_cache("translation_categories"), ""),
+            (self.translation_menu, "cache.translation_tags",
+             lambda: self.delete_cache("translation_tags"), ""),
+            (self.translation_menu, "cache.translation_all",
+             lambda: self.delete_cache("translation_all"), ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
-            (self.help_menu, "menu.tutorial", self.tutorial.show, "F1"),
+            (self.help_menu, "menu.manual", open_manual, "F1"),
+            (self.help_menu, "menu.tutorial", self.tutorial.show, "Shift+F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
             (self.help_menu, "menu.about", self.about, ""),
         ):
@@ -451,6 +520,77 @@ class SingleWindowLauncher(QMainWindow):
             if shortcut:
                 action.setShortcut(shortcut)
             self.actions_by_key[key] = action
+
+        self.cache_menu.addMenu(self.translation_menu)
+        self.file_menu.insertMenu(self.actions_by_key["menu.reset_layout"], self.cache_menu)
+
+    def cache_busy(self, kind):
+        if (kind in ("models", "results") or kind.startswith("translation_")) \
+                and self.classifier.naming_busy():
+            return True
+        if (not self.classifier.run_btn.isEnabled() or not self.picker.run_btn.isEnabled()
+                or self.viewer.semantic_stop is not None):
+            return True
+        cleanup = getattr(self, "cleanup_job", None)
+        return kind == "results" and ((cleanup is not None and not cleanup.done())
+                                      or (bool(self.viewer.all_image_files) and not self.viewer.collection.ready))
+
+    def delete_cache(self, kind):
+        from crustel.core.cache_cleanup import cache_summary, clear_cache
+
+        title = t("cache." + kind)
+        settings = self.settings
+        if self.cache_busy(kind):
+            QMessageBox.information(self, title, t("cache.busy"))
+            return
+        try:
+            count, size = cache_summary(settings, kind)
+        except OSError as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        translations = kind.startswith("translation_")
+        if not count:
+            QMessageBox.information(
+                self, title, t("cache.empty_translations" if translations else "cache.empty"))
+            return
+        root = settings.cache_path().absolute()
+        from crustel.analysis.category_names import DATABASE
+        prompt = t("cache." + kind + "_prompt") + "\n\n" + t(
+            "cache.confirm_translations" if translations else "cache.confirm",
+            count=count, size=QLocale().formattedDataSize(size),
+            path=root / "models" if kind == "models"
+            else root / DATABASE if translations else root)
+        if YesNoDialog.ask(self, title, prompt) != QMessageBox.Yes:
+            return
+        if settings is not self.settings or self.cache_busy(kind):
+            QMessageBox.information(self, title, t("cache.busy"))
+            return
+        if kind in ("results", "faces"):
+            self.picker.search_session.close()
+        success = clear_cache(settings, kind=kind)
+        if kind == "faces" and success:
+            self.classifier.clear_face_data()
+            self.picker.reset_searches()
+        if kind == "results":
+            # Refresh without triggering automatic analysis or recreating the header cache.
+            self.picker.reset_searches()
+            self.classifier.refresh_categories()
+            self.viewer.clear_analysis_results()
+            self.reload_tags()
+        if kind.startswith("translation_") and success:
+            # Drop the in-memory copies and retranslate from the kept model
+            # and analysis results.
+            if kind != "translation_tags":
+                self.classifier.generated_titles = {}
+                self.classifier.refresh_titles()
+            if kind != "translation_categories":
+                self.viewer.tag_names.translations.clear()
+                self.viewer.update_tag_labels()
+            self.classifier.schedule_naming()
+        if success:
+            QMessageBox.information(self, title, t("common.done"))
+        else:
+            QMessageBox.warning(self, title, t("uninstall.failed"))
 
     def export_records(self):
         title = t("transfer.export")
@@ -584,6 +724,8 @@ class SingleWindowLauncher(QMainWindow):
     def refresh_language(self):
         self.setWindowTitle(t("app.title"))
         self.file_menu.setTitle(t("menu.file"))
+        self.cache_menu.setTitle(t("cache.title"))
+        self.translation_menu.setTitle(t("cache.translations"))
         self.theme_menu.setTitle(t("menu.theme"))
         self.refresh_theme_labels()
         self.help_menu.setTitle(t("menu.help"))
@@ -609,7 +751,7 @@ class SingleWindowLauncher(QMainWindow):
         room.deleteLater()
 
     def update_info(self):
-        images = self.settings.img_dir
+        images = self.settings.img_dir or t("settings.no_folder")
         if self.settings.extra_img_dirs:
             images += f" (+{len(self.settings.extra_img_dirs)})"
         summary = t("top.summary", img_dir=images,
@@ -621,19 +763,36 @@ class SingleWindowLauncher(QMainWindow):
         owner = self.tutorial if self.tutorial.isVisible() else self
         dialog = SettingsDialog(owner, self.settings, self)
         if dialog.exec() == QDialog.Accepted:
-            updated = dialog.values()
-            if updated != self.settings:
-                if replace(self.settings, cpu_percent=updated.cpu_percent, gpu_limit=updated.gpu_limit) == updated:
-                    # Keep results from a running worker valid when only limits change.
-                    self.settings.cpu_percent = updated.cpu_percent
-                    self.settings.gpu_limit = updated.gpu_limit
-                else:
-                    self.settings = updated
-                    self.classifier.result_key = None
-                    self.reload()
-                save_settings(updated)
-            self.tutorial.settings_saved()
+            self.apply_settings(dialog.values())
         dialog.deleteLater()
+
+    def apply_settings(self, updated):
+        if updated != self.settings:
+            if (updated.viewer_profile, updated.viewer_custom) != (self.settings.viewer_profile,
+                                                                  self.settings.viewer_custom):
+                self.tasks.configure(resolve_limits(updated.viewer_profile, updated.viewer_custom))
+                self.viewer.reset_prefetch()
+                for grid in (self.viewer.grid, self.picker.grid, self.classifier.categories,
+                             self.classifier.face_strip):
+                    grid.images.trim_icons()
+            limits = {name: getattr(updated, name) for name in
+                      ("cpu_percent", "gpu_limit", "viewer_profile", "viewer_custom", "translation_model")}
+            if replace(self.settings, **limits) == updated:
+                # Re-label the existing albums without interrupting image analysis.
+                renamed = self.settings.translation_model != updated.translation_model
+                for name, value in limits.items():
+                    setattr(self.settings, name, value)
+                if renamed:
+                    self.viewer.update_tag_translation()
+                    self.classifier.generated_titles = {}
+                    self.classifier.refresh_titles()
+                    self.classifier.schedule_naming()
+            else:
+                self.settings = updated
+                self.classifier.result_key = None
+                self.reload()
+            save_settings(updated)
+        self.tutorial.settings_saved()
 
     def reload(self):
         if self.analysis_prompt is not None:
@@ -650,6 +809,8 @@ class SingleWindowLauncher(QMainWindow):
     def clean_library(self):
         db = Path(self.settings.db_path())
         roots = self.settings.image_roots
+        if not roots:
+            return
         files = self.viewer.all_image_files
         self.cleanup_job = self.tasks.run(
             lambda: prune_library(db, roots, files), lambda _: None,
@@ -662,7 +823,8 @@ class SingleWindowLauncher(QMainWindow):
         index, self.pending_index = self.pending_index, None
         if not self.classifier.run_btn.isEnabled():
             return
-        count = sum(path.absolute() not in index for path in self.viewer.all_image_files)
+        count = sum(path.absolute() not in index and is_local_file(path)
+                    for path in self.viewer.all_image_files)
         if not count:
             return
         if self.settings.auto_analyze:
@@ -696,6 +858,7 @@ class SingleWindowLauncher(QMainWindow):
 
         def loaded(index):
             if generation == self.tag_generation:
+                self.tags_loading = False
                 live = self.classifier.live
                 if live is not None and live.settings is self.settings:
                     index.update(live.index)
@@ -706,10 +869,12 @@ class SingleWindowLauncher(QMainWindow):
 
         def failed(exc):
             if generation == self.tag_generation:
+                self.tags_loading = False
                 self.classifier.log.appendPlainText(str(exc))
                 self.classifier.status.setText(t("classifier.db_unreadable"))
 
-        if db.is_file():
+        self.tags_loading = bool(self.settings.image_roots) and db.is_file()
+        if self.tags_loading:
             self.tasks.run(lambda: load_image_tags(db), loaded, failed)
         elif not check_new:
             self.viewer.set_tag_index({})
@@ -759,6 +924,8 @@ class SingleWindowLauncher(QMainWindow):
             if pane.isWindow():
                 self.toggle_panel(pane)
         self.tasks.stop()
+        if self.picker.run_btn.isEnabled():
+            self.picker.search_session.close()
         stop_child_processes()
         super().closeEvent(event)
 
@@ -773,6 +940,36 @@ def confirm_cache_cleanup():
     ) == QMessageBox.Yes:
         if not clear_cache(settings):
             QMessageBox.warning(None, "Crustel", t("uninstall.failed"))
+
+
+class WindowedStderr:
+    """Keep tqdm writes safe in console-free builds, even during shutdown."""
+    encoding = "utf-8"
+
+    def __init__(self):
+        self.lines = deque(maxlen=1200)
+
+    def write(self, text):
+        # Never call Qt while a worker holds tqdm's display lock.
+        for line in text.replace("\x1b[A", "").splitlines():
+            if line.strip():
+                self.lines.append(line)
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
+
+    def forward_to(self, log):
+        def drain():
+            for _ in range(min(50, len(self.lines))):
+                log.appendPlainText(self.lines.popleft())
+
+        timer = QTimer(log)
+        timer.timeout.connect(drain)
+        timer.start(100)
 
 
 def main():
@@ -799,7 +996,16 @@ def main():
             set_language(load_settings().lang)
             if not configure():
                 return 0
+            variant = manager.selected()
+        # Category and tag translation runs in the GUI process, not --worker.
+        manager.activate(variant)
+    # PyInstaller console=False leaves stderr unset. A failed display()
+    # can strand tqdm's lock and block the GUI during progress bar cleanup.
+    if sys.stderr is None:
+        sys.stderr = WindowedStderr()
     window = SingleWindowLauncher()
+    if isinstance(sys.stderr, WindowedStderr):
+        sys.stderr.forward_to(window.classifier.log)
     app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)
     window.show()
     return app.exec()

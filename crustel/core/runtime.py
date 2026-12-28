@@ -116,7 +116,7 @@ class Runtimes:
     def ready(self, variant):
         folder = self.folder(variant)
         return all((folder / name).is_file() for name in (
-            ".complete", "torch/__init__.py", "torchvision/__init__.py",
+            ".complete", "torch/__init__.py", "torchvision/__init__.py", "torchgen/__init__.py",
             "torch/lib/torch_cuda.dll" if variant == "gpu" else "torch/lib/torch_cpu.dll",
         ))
 
@@ -139,7 +139,7 @@ class Runtimes:
         temp.write_text(variant, encoding="utf-8")
         temp.replace(self.selection)
 
-    def install(self, variant, progress):
+    def install(self, variant, progress, *, on_extract=None):
         target = self.folder(variant)
         parts = self.data[variant]
         self.root.mkdir(parents=True, exist_ok=True)
@@ -149,6 +149,8 @@ class Runtimes:
             fetch(path, part, lambda fraction: progress((index + fraction) / len(parts)))
             downloads.append(path)
             progress((index + 1) / len(parts))
+        if on_extract is not None:
+            on_extract()
         with tempfile.TemporaryDirectory(dir=self.root) as temp:
             stage = Path(temp) / "new"
             stage.mkdir()
@@ -167,11 +169,20 @@ class Runtimes:
         for path in downloads:
             path.unlink(missing_ok=True)
 
-    def remove(self, variant):
+    def _installed_folders(self, variant):
         for folder in self.root.glob(variant + "-*"):
             if (re.fullmatch(r"(cpu|gpu)-[0-9a-f]{20}", folder.name)
                     and folder.is_dir() and not folder.is_symlink() and not folder.is_junction()):
-                shutil.rmtree(folder)
+                yield folder
+
+    def has_files(self, variant):
+        return any(self._installed_folders(variant)) or any(
+            (self.root / (part["sha256"] + ".part")).is_file() for part in self.data[variant]
+        )
+
+    def remove(self, variant):
+        for folder in self._installed_folders(variant):
+            shutil.rmtree(folder)
         for part in self.data[variant]:
             (self.root / (part["sha256"] + ".part")).unlink(missing_ok=True)
         if self.selected() == variant:

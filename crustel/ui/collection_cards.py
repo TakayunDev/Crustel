@@ -159,6 +159,8 @@ class CardDelegate(QStyledItemDelegate):
         grid.verticalScrollBar().valueChanged.connect(self.stop)
 
     def stop(self):
+        if self.row < 0 and self.spark_row < 0:
+            return
         self.timer.stop()
         self.fade.stop()
         self.previous = None

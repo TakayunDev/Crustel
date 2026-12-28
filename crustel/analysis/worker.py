@@ -23,7 +23,10 @@ def _restore_redirected_stdio() -> None:
     kernel32 = ctypes.windll.kernel32
     kernel32.GetStdHandle.argtypes = [ctypes.c_long]
     kernel32.GetStdHandle.restype = ctypes.c_void_p
-    for stream_name, handle_id in (("stdout", -11), ("stderr", -12)):
+    streams = [("stdout", -11), ("stderr", -12)]
+    if "--serve" in sys.argv:
+        streams.append(("stdin", -10))
+    for stream_name, handle_id in streams:
         stream = getattr(sys, stream_name)
         if stream is not None:
             # Bundled Python can ignore PYTHONIOENCODING and use the ANSI code page.
@@ -32,8 +35,10 @@ def _restore_redirected_stdio() -> None:
         handle = kernel32.GetStdHandle(handle_id)
         if not handle or handle == ctypes.c_void_p(-1).value:
             continue
-        fd = msvcrt.open_osfhandle(handle, os.O_BINARY)
-        stream = os.fdopen(fd, "w", encoding="utf-8", errors="replace", buffering=1)
+        mode = "r" if stream_name == "stdin" else "w"
+        flags = os.O_RDONLY if mode == "r" else os.O_WRONLY
+        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | flags)
+        stream = os.fdopen(fd, mode, encoding="utf-8", errors="replace", buffering=1)
         setattr(sys, stream_name, stream)
 
 
@@ -53,6 +58,14 @@ def main(args: list[str] | None = None) -> None:
         from .cluster_2tier import cli
 
         cli()
+    elif worker_module == "tutorial":
+        from .tutorial_samples import serve
+
+        serve()
+    elif worker_module == "face_groups":
+        from .face_groups import serve
+
+        serve()
     elif worker_module == "find_similar_images":
         from . import find_similar_images
 

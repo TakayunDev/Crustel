@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+site_name: Crustel
+site_url: https://takayundev.github.io/Crustel/
+repo_url: https://github.com/TakayunDev/Crustel
+site_dir: build/manual
+theme:
+  name: material
+  language: ja
+  font: false
+  logo: images/crustel.png
+  favicon: images/crustel.png
+  features:
+    - navigation.footer
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: ダークモード / Dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: ライトモード / Light
+extra_css:
+  - styles/crustel.css
+plugins:
+  - search:
+      lang: [ja, en]
+  - i18n:
+      docs_structure: suffix
+      languages:
+        - locale: ja
+          default: true
+          name: 日本語
+        - locale: en
+          name: English
+          nav_translations:
+            操作マニュアル: User guide
+            インストールと初期設定: Installation and setup
+            画像ビューアー: Image viewer
+            タグ・日付・文章検索: Search images
+            類似ピックアップ: Similarity Picker
+            画像解析とカテゴリ: Image analysis
+            顔分類: Face groups
+            モデルと表示設定: Models and settings
+            キャッシュとPC移行: Cache and migration
+            困ったとき: Troubleshooting
+            開発ガイド: Development guide
+            第三者ライセンス: Third-party licenses
+markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+  - tables
+  - pymdownx.highlight
+  - pymdownx.superfences
+nav:
+  - 操作マニュアル: index.md
+  - インストールと初期設定: start.md
+  - 画像ビューアー: viewer.md
+  - タグ・日付・文章検索: search.md
+  - 類似ピックアップ: similar.md
+  - 画像解析とカテゴリ: analysis.md
+  - 顔分類: faces.md
+  - モデルと表示設定: settings.md
+  - キャッシュとPC移行: cache.md
+  - 困ったとき: troubleshooting.md
+  - 開発ガイド: development.md
+  - 第三者ライセンス: licenses.md

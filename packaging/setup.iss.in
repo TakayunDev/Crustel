@@ -78,8 +78,28 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#DoubleAmp(M
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  SettingsPath: String;
+  SettingsPath, LegacyScipy, Backup: String;
+  Suffix: Integer;
 begin
+  { A CPython 3.13 upgrade can leave an empty scipy namespace visible to
+    Transformers. Move the old extensions aside before copying new files. }
+  if CurStep = ssInstall then
+  begin
+    LegacyScipy := ExpandConstant('{app}\_internal\scipy');
+    if FileExists(LegacyScipy + '\optimize\_lsap.cp313-win_amd64.pyd') and
+       not FileExists(LegacyScipy + '\__init__.py') then
+    begin
+      Backup := LegacyScipy + '.backup-cp313';
+      Suffix := 0;
+      while DirExists(Backup) or FileExists(Backup) do
+      begin
+        Suffix := Suffix + 1;
+        Backup := LegacyScipy + '.backup-cp313-' + IntToStr(Suffix);
+      end;
+      if not RenameFile(LegacyScipy, Backup) then
+        RaiseException(SysErrorMessage(DLLGetLastError));
+    end;
+  end;
   if CurStep <> ssPostInstall then
     Exit;
 

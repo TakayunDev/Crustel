@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 from PyInstaller.config import CONF
 
 project_dir = Path(SPECPATH).resolve().parent
@@ -31,6 +31,8 @@ build_commit_file.parent.mkdir(parents=True, exist_ok=True)
 build_commit_file.write_text(build_commit, encoding='utf-8')
 
 datas = [
+    # kernels reads dependency metadata relative to python_deps.py on import.
+    *collect_data_files('kernels', includes=['_internals/python_depends.json']),
     (str(project_dir / 'locales'), 'locales'),
     (str(project_dir / 'assets'), 'assets'),
     (str(project_dir / 'LICENSE'), '.'),
@@ -51,6 +53,8 @@ for package in (
     'numpy',
     'pandas',
     'timm',
+    'tokenizers',
+    'sentencepiece',
     'huggingface_hub',
     'tqdm',
     'torch',
@@ -83,7 +87,7 @@ from crustel.core.license_catalog import collect_licenses
 
 sources = {Path(src) for _, src, _ in a.pure + a.binaries + a.datas if src}
 catalog = Path(CONF["workpath"]) / "licenses.json"
-catalog.write_text(json.dumps(collect_licenses(sources), ensure_ascii=False), encoding="utf-8")
+catalog.write_text(json.dumps(collect_licenses(sources, strict=True), ensure_ascii=False), encoding="utf-8")
 a.datas.append((catalog.name, str(catalog), "DATA"))
 # Keep dependency discovery and hooks, but load PyTorch from the selected runtime.
 def shared(entry):

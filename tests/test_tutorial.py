@@ -15,6 +15,31 @@ from crustel.ui import tutorial_preview
 
 
 class TutorialTests(TestCase):
+    def test_preview_tag_worker_filters_scores_without_scanning(self):
+        import numpy as np
+        from crustel.analysis.tutorial_samples import analyze
+        files = [Path("one.png")]
+        rows = np.array([[.9, .1]])
+        with patch.dict("os.environ", CRUSTEL_TAG_MODEL="test"), \
+                patch("crustel.analysis.cluster_2tier.get_device", return_value="cpu"), \
+                patch("crustel.analysis.cluster_2tier.extract_wd_features",
+                      return_value=(files, rows, ["sky", "sun"])) as extract:
+            self.assertEqual(analyze("tags", files, Path("models")), {"one.png": {"sky": .9}})
+            extract.assert_called_once_with(files, "cpu", Path("models"), "test")
+
+    def test_samples_skip_unreadable_files_and_limit_decoding(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder)
+            bad = base / "bad.png"
+            bad.write_bytes(b"invalid")
+            photo = base / "photo.png"
+            Image.new("RGB", (1200, 600), "red").save(photo)
+            samples = tutorial_preview.load_samples([bad, base / "missing.png"] + [photo] * 6)
+            self.assertEqual(len(samples), 4)
+            self.assertEqual(samples[0].original_size, (1200, 600))
+            self.assertEqual(samples[0].image.width(), 640)
+            self.assertEqual(samples[0].image.pixelColor(0, 0).name(), "#ff0000")
+
     def test_step_images_prefer_localized_then_shared_then_diagram(self):
         with TemporaryDirectory() as folder:
             base = Path(folder)

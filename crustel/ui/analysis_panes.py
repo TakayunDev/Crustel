@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Qt controls for classification and similarity worker processes."""
+from datetime import datetime
+from collections import Counter
 from functools import partial
 from html import escape
 from pathlib import Path
@@ -12,27 +14,33 @@ from math import ceil
 import zipfile
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QSize, QTimer, QVariantAnimation, Signal, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QSortFilterProxyModel, QStringListModel, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QSlider, QFileDialog, QGroupBox,
-    QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
+    QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
+    QLineEdit, QListView, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QVBoxLayout,
 )
 
 from crustel.core.app_logic import (
-    estimate_progress_from_line, remaining_seconds_from_line, run_classify_process, run_similar_search_process,
+    SimilaritySession, estimate_progress_from_line, remaining_seconds_from_line,
+    run_classify_process, run_face_groups, run_similar_search_process,
 )
-from crustel.core.i18n_manager import t
+from crustel.analysis import category_names, face_groups
+from crustel.core.i18n_manager import get_language, t
+from crustel.core import category_views
+from crustel.core.config_manager import TRANSLATION_MODELS
 from crustel.core.live_tags import LiveTags, READY
-from crustel.ui.image_grid import ImageGrid
+from crustel.ui.face_covers import representative
+from crustel.ui.image_grid import FaceStrip, ImageGrid
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
-from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, LogButton, YesNoDialog, button, image_menu, label, row, stop_button
+from crustel.ui.qt_support import AnalysisLog, IconButton, ManualButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, label, row, stop_button
 
 
 def load_categories(db):
+    labels = {}
     grouped = {}
     locations = {}
     if db.exists():
@@ -44,6 +52,11 @@ def load_categories(db):
                 path = Path(name)
                 if not path.is_file():
                     continue
+                if (top,) not in labels:
+                    labels[top,] = category_views.StandardCategory(top)
+                if (top, sub) not in labels:
+                    labels[top, sub] = category_views.StandardCategory(sub, (top,))
+                top, sub = labels[top,], labels[top, sub]
                 album = grouped.setdefault(top, {}).setdefault(sub, [])
                 locations[path] = (top, sub, len(album))
                 album.append(path)
@@ -159,7 +172,7 @@ class WorkerPane(QGroupBox):
     remaining_changed = Signal(str)
     state_changed = Signal()
 
-    def __init__(self, tasks):
+    def __init__(self, tasks, *, icon_controls=False):
         super().__init__()
         self.tasks = tasks
         self.result_key = None
@@ -174,20 +187,15 @@ class WorkerPane(QGroupBox):
         self.min_btn = CaptionButton(self, "minimize", self.showMinimized)
         self.max_btn = CaptionButton(self, "maximize", self.toggle_maximized)
         self.close_btn = CaptionButton(self, "close", self.close)
-        self.run_btn = button("", self.start, primary=True)
+        self.run_btn = IconButton("search", self.start) if icon_controls else button("", self.start)
+        self.run_btn.setProperty("primary", True)
         self.cancel_event = Event()
         self.stop_btn = stop_button(self.cancel)
         self.state_changed.connect(self.refresh_stop)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(1200)
-        self.log.setMaximumHeight(104)
-        self.log.setMinimumHeight(55)
-        self.log.hide()
+        self.log = AnalysisLog()
         self.status = label(muted=True)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.log_btn = LogButton(compact=True)
-        self.log_btn.toggled.connect(self.log.setVisible)
+        self.log_btn = self.log.toggle
         self.progress = TaskProgressBar()
         self.remaining = label(muted=True)
         self.remaining.hide()
@@ -352,8 +360,7 @@ class WorkerPane(QGroupBox):
     def add_progress(self, *actions):
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(row(self.status, self.remaining, *actions))
-        self.layout_box.addWidget(self.log_btn)
-        self.layout_box.addWidget(self.log)
+        self.log.add_to(self.layout_box)
 
     def refresh_remaining(self):
         seconds = ceil(self.eta_deadline - monotonic())
@@ -383,10 +390,14 @@ class WorkerPane(QGroupBox):
         self.status.setToolTip(text)
         self.progress.setValue(int(estimate_progress_from_line(text, step, self.progress.value())))
 
-    def run(self, work, done, message):
+    def run(self, work, done, message, *, continuing=False):
         self.result_key = None
         self.run_btn.setEnabled(False)
-        self.log.clear()
+        if not continuing:
+            self.log.clear()
+        else:
+            self.log.appendPlainText(message)
+            self.eta_deadline = 0
         self.progress.setValue(0)
         self.progress.set_running(True)
         self.status.setText(message)
@@ -413,12 +424,134 @@ class WorkerPane(QGroupBox):
         self.state_changed.emit()
 
 
+class MergeFacesDialog(QDialog):
+    def __init__(self, pane, groups):
+        super().__init__(pane)
+        self.setWindowTitle(t("faces.merge"))
+        self.setMinimumWidth(360)
+        layout = QVBoxLayout(self)
+        count = len({path for group in groups for path in pane.face_groups[group][1]})
+        prompt = label(t("faces.merge_prompt", groups=len(groups), photos=count))
+        prompt.setWordWrap(True)
+        layout.addWidget(prompt)
+        self.targets = QListWidget()
+        self.targets.setIconSize(QSize(44, 44))
+        self.targets.setAccessibleName(prompt.text())
+        layout.addWidget(self.targets)
+        threshold = pane.face_minimum.value()
+        sparse = [g for g in groups if len(pane.face_groups[g][1]) < threshold]
+        if sparse:
+            self.caution = label(t("faces.sparse_warning", threshold=threshold, count=len(sparse)))
+            self.caution.setWordWrap(True)
+            self.caution.setStyleSheet("background: #fff1c2; color: #633900; padding: 8px; border-radius: 5px;")
+            layout.addWidget(self.caution)
+        rows = {group: i for i, group in enumerate(pane.face_keys)}
+        for group in groups:
+            name, paths = pane.face_groups[group]
+            title = f"{name}  #{group}" if name else pane.face_title(group)
+            index = pane.face_strip.images.index(rows[group])
+            mark = "⚠ " if group in sparse else ""
+            item = QListWidgetItem(index.data(Qt.DecorationRole), f"{mark}{title}  ({len(paths):,})")
+            item.setData(Qt.UserRole, group)
+            self.targets.addItem(item)
+        self.targets.setCurrentRow(next((i for i, g in enumerate(groups) if pane.face_groups[g][0]), 0))
+        warning = label(t("faces.merge_warning"), muted=True)
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        layout.addWidget(row(None, button(t("common.cancel"), self.reject),
+                             button(t("faces.merge"), self.accept, True)))
+
+
+class FaceTargetDialog(QDialog):
+    def __init__(self, pane, source, single):
+        super().__init__(pane)
+        self.setWindowTitle(t("faces.add"))
+        self.resize(410, 420)
+        layout = QVBoxLayout(self)
+        title = pane.face_title(source)
+        scope = t("faces.single") if single else t("viewer.count_suffix", count=len(pane.face_groups[source][1]))
+        layout.addWidget(label(f"{title}  ·  {scope}"))
+        self.query = QLineEdit()
+        self.query.setPlaceholderText(t("faces.search"))
+        self.query.setClearButtonEnabled(True)
+        self.query.installEventFilter(self)
+        layout.addWidget(self.query)
+        albums = pane.face_groups
+        self.groups = sorted((g for g in albums if g != source),
+                             key=lambda g: (not albums[g][0], albums[g][0].casefold(), g))
+        self.proxy = QSortFilterProxyModel(self)
+        names = [f"{pane.face_title(g)}   #{g}" for g in self.groups]
+        self.proxy.setSourceModel(QStringListModel(names, self))
+        self.proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self.targets = QListView()
+        self.targets.setEditTriggers(QListView.NoEditTriggers)
+        self.targets.setModel(self.proxy)
+        self.targets.doubleClicked.connect(self.accept)
+        layout.addWidget(self.targets)
+        self.empty = label(t("common.no_result"), muted=True)
+        layout.addWidget(self.empty)
+        self.confirm = button(t("faces.add") if single else t("faces.merge"), self.accept, True)
+        if not single:
+            threshold = pane.face_minimum.value()
+            caution = label()
+            caution.setWordWrap(True)
+            layout.addWidget(caution)
+            def warn():
+                group = self.target()
+                sparse = sum(len(albums[g][1]) < threshold for g in (source, group) if g is not None)
+                caution.setText(t("faces.sparse_warning", threshold=threshold, count=sparse))
+                caution.setVisible(bool(group and sparse))
+            self.targets.selectionModel().currentChanged.connect(warn)
+            warning = label(t("faces.merge_warning"), muted=True)
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
+        layout.addWidget(row(None, button(t("common.cancel"), self.reject), self.confirm))
+        self.query.textChanged.connect(self.filter_targets)
+        self.query.returnPressed.connect(self.accept)
+        self.filter_targets("")
+        self.query.setFocus()
+
+    def filter_targets(self, text):
+        text = text.strip()
+        self.proxy.setFilterFixedString(text)
+        index = self.proxy.index(0, 0)
+        if text.startswith("#"):
+            for row_number in range(self.proxy.rowCount()):
+                candidate = self.proxy.index(row_number, 0)
+                if candidate.data().endswith(" " + text):
+                    index = candidate
+                    break
+        self.targets.setCurrentIndex(index)
+        self.empty.setVisible(not self.proxy.rowCount())
+        self.confirm.setEnabled(bool(self.proxy.rowCount()))
+
+    def eventFilter(self, watched, event):
+        if watched is self.query and event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Up, Qt.Key_Down):
+            step = 1 if event.key() == Qt.Key_Down else -1
+            row_number = self.targets.currentIndex().row() + step
+            if 0 <= row_number < self.proxy.rowCount():
+                self.targets.setCurrentIndex(self.proxy.index(row_number, 0))
+            return True
+        return super().eventFilter(watched, event)
+
+    def target(self):
+        index = self.proxy.mapToSource(self.targets.currentIndex())
+        return self.groups[index.row()] if index.isValid() else None
+
+    def accept(self):
+        if self.target() is not None:
+            super().accept()
+
+
 class ClassifierPane(WorkerPane):
     classified = Signal()
     tags_ready = Signal(object, object)
     tags_updated = Signal(object)
     preview_discarded = Signal()
+    titles_ready = Signal(int, object)
+    translated_tags = Signal(int, object)
     categories_changed = Signal()
+    faces_changed = Signal()
     selected = Signal(object, object, int)
 
     def __init__(self, tasks):
@@ -426,55 +559,988 @@ class ClassifierPane(WorkerPane):
         self.live = None
         self.tags_ready.connect(self.merge_batch)
         self.state_changed.connect(self.finish_preview)
-        self.rebuild_btn = button("", self.confirm_rebuild)
+        self.rebuild_btn = button("", self.rebuild_from_menu)
         self.categories = ImageGrid(tasks, size=256)
         self.categories.use_preview_list()
-        self.categories.setMinimumHeight(104)
+        self.categories.setMinimumHeight(64)
         self.categories.clicked.connect(self.choose)
         self.categories.activated.connect(self.choose)
         self.categories.setContextMenuPolicy(Qt.NoContextMenu)
         self.up = button("↑", self.go_up)
         self.categories.backRequested.connect(self.up.click)
-        self.location = label()
-        self.location.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.location = button("", self.update_location)
+        self.location.setCheckable(True)
+        self.location.setChecked(True)
+        self.category_mode = ThemedComboBox()
+        for mode in category_views.MODES:
+            self.category_mode.addItem("", mode)
+        self.category_mode.currentIndexChanged.connect(self.switch_categories)
+        self.generated_titles = {}
+        self.translation_tags = ()
+        self.naming_version = 0
+        self.naming_jobs = set()
+        self.deferred_downloads = set()
+        self.active_downloads = set()
+        self.download_translation = button("", self.retry_translation)
+        self.download_translation.hide()
+        self.titles_ready.connect(self.update_titles)
+        self.naming_timer = QTimer(self)
+        self.naming_timer.setSingleShot(True)
+        self.naming_timer.timeout.connect(self.start_naming)
+        self.category_search = IconButton("search", self.toggle_category_search)
+        self.category_search.setCheckable(True)
+        self.category_query = QLineEdit()
+        self.category_query.setClearButtonEnabled(True)
+        self.category_query.textChanged.connect(lambda: self.show_level(self.level))
+        self.category_tags = {}
+        self.saved_categories = ({}, {})
+        self.view_generation = 0
+        self.category_language = get_language()
         self.groups = {}
         self.locations = {}
         self.level = ()
+        self.keys = []
+        self.albums = []
         self.layout_box.setSpacing(3)
         self.layout_box.setContentsMargins(5, 4, 5, 4)
-        self.layout_box.addWidget(row(self.up, self.location, self.rebuild_btn, self.run_btn))
+        self.docked_margins = self.layout_box.contentsMargins()
+        self.category_check = QCheckBox()
+        self.category_check.setChecked(True)
+        self.face_check = QCheckBox()
+        self.category_check.toggled.connect(lambda on: self.ensure_choice(on, self.face_check))
+        self.face_check.toggled.connect(lambda on: self.ensure_choice(on, self.category_check))
+        self.faces = button("", self.toggle_faces)
+        self.faces.setCheckable(True)
+        self.faces.setChecked(True)
+        self.face_strip = FaceStrip(tasks)
+        self.face_strip.selectionModel().selectionChanged.connect(self.filter_faces)
+        self.face_options = QFrame(self, Qt.Popup)
+        self.face_options.setFrameShape(QFrame.StyledPanel)
+        options = QVBoxLayout(self.face_options)
+        self.hide_sparse = QCheckBox()
+        self.face_minimum = QSpinBox()
+        self.face_minimum.setRange(1, 9999)
+        self.face_minimum.setValue(3)
+        self.face_minimum.setKeyboardTracking(False)
+        self.minimum_label = label()
+        options.addWidget(row(self.minimum_label, self.face_minimum))
+        options.addWidget(self.hide_sparse)
+        self.face_options_btn = IconButton("more", lambda: show_popup(self.face_options, self.face_options_btn))
+        self.hide_sparse.toggled.connect(self.refresh_face_visibility)
+        self.face_minimum.valueChanged.connect(self.refresh_face_visibility)
+        self.face_query = QLineEdit()
+        self.face_query.setClearButtonEnabled(True)
+        self.face_query.textChanged.connect(self.refresh_face_visibility)
+        self.face_filter = ThemedComboBox()
+        self.face_order = ThemedComboBox()
+        for control, keys in ((self.face_filter, ("all", "named", "unnamed", "sparse")),
+                              (self.face_order, ("photos", "name", "taken", "added"))):
+            for key in keys:
+                control.addItem("", key)
+            control.currentIndexChanged.connect(self.change_face_view)
+        self.face_search = IconButton("search", self.toggle_face_search)
+        self.face_search.setCheckable(True)
+        self.organize = button("", self.toggle_organize)
+        self.organize.setCheckable(True)
+        self.reference_icon = label()
+        self.reference_icon.setFixedSize(48, 48)
+        self.reference_text = label()
+        self.reference_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.combine_checked = button("", self.merge_faces)
+        self.reference_row = row(self.reference_icon, self.reference_text, self.combine_checked)
+        self.face_strip.checksChanged.connect(self.update_reference)
+        self.face_strip.images.dataChanged.connect(self.update_reference)
+        self.face_strip.coverRequested.connect(self.pick_cover)
+        self.loading_vectors = False
+        self.similar_faces = button("", self.sort_faces)
+        self.similar_faces.setCheckable(True)
+        self.face_anchor = None
+        self.face_scores = {}
+        self.sort_timer = QTimer(self)
+        self.sort_timer.setSingleShot(True)
+        self.sort_timer.timeout.connect(self.sort_faces)
+        self.expand_faces = button("", lambda: self.face_strip.expand(self.expand_faces.isChecked()))
+        self.expand_faces.setCheckable(True)
+        self.empty_faces = label(muted=True)
+        self.empty_faces.setWordWrap(True)
+        self.category_filter = ()
+        self.filters = QListWidget()
+        self.filters.setFlow(QListWidget.LeftToRight)
+        self.filters.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
+        self.filters.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.filters.setFixedHeight(36)
+        self.filters.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.filters.clicked.connect(self.remove_filter)
+        self.clear_btn = button("", self.clear_filters)
+        self.merge_btn = button("", self.merge_faces)
+        self.merge_btn.hide()
+        self.face_strip.mergeRequested.connect(self.merge_faces)
+        self.face_strip.addRequested.connect(lambda row: self.add_to_group(self.face_keys[row]))
+        self.face_strip.deleteGroupRequested.connect(lambda row: self.delete_face(self.face_keys[row]))
+        self.filter_row = row(self.filters, self.merge_btn, self.clear_btn)
+        self.filter_row.hide()
+        self.replacing = False
+        self.face_keys = []
+        self.face_groups = {}
+        self.face_generation = 0
+        self.face_load_job = None
+        self.face_reload_pending = False
+        self.face_strip.images.renameRequested.connect(self.rename_face)
+        self.face_strip.itemDelegate().closeEditor.connect(self.face_editor_closed)
+        self.face_count = QSpinBox()
+        self.face_count.setRange(-1, 8)
+        self.face_count.setValue(-1)
+        self.face_count.valueChanged.connect(self.filter_faces)
+        self.run_menu, self.run_more = self.options_popup("down", self.rebuild_btn, align_left=True)
+        self.analysis_options, self.analysis_settings = self.options_popup(
+            "settings", self.category_check, self.face_check)
+        self.category_options, self.category_more = self.options_popup("more", self.category_mode, self.download_translation)
+        options.insertWidget(0, self.face_count)
+        options.insertWidget(1, row(self.face_filter, self.face_order))
+        options.insertWidget(2, row(self.similar_faces, self.expand_faces))
+        self.similar_faces.clicked.connect(self.face_options.hide)
+        self.expand_faces.clicked.connect(self.face_options.hide)
+        self.category_mode.activated.connect(self.category_options.hide)
+        for header in (self.faces, self.location):
+            header.setObjectName("analysisSection")
+            header.setFixedHeight(30)
+            header.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+        run = row(self.run_btn, self.run_more)
+        run.layout().setSpacing(2)
+        self.manual = ManualButton("analysis")
+        self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings, self.manual))
+        self.layout_box.addWidget(self.progress)
+        self.layout_box.addWidget(self.filter_row)
+        self.layout_box.addWidget(row(self.faces, self.face_search, self.organize, self.face_options_btn))
+        self.layout_box.addWidget(self.face_query)
+        self.layout_box.addWidget(self.reference_row)
+        self.layout_box.addWidget(self.empty_faces)
+        self.layout_box.addWidget(self.face_strip)
+        self.layout_box.addWidget(row(self.location, self.up, self.category_search, self.category_more))
+        self.layout_box.addWidget(self.category_query)
         self.layout_box.addWidget(self.categories, 1)
-        self.add_progress(self.stop_btn)
+        self.category_spacer = self.layout_box.count()
+        self.layout_box.addStretch(0)
+        self.log.add_to(self.layout_box)
         self.generation = 0
         self.refresh_language()
 
+    def options_popup(self, symbol, *controls, align_left=False):
+        panel = QFrame(self, Qt.Popup)
+        panel.setFrameShape(QFrame.StyledPanel)
+        layout = QVBoxLayout(panel)
+        for control in controls:
+            layout.addWidget(control)
+        trigger = IconButton(symbol, lambda: show_popup(panel, trigger, align_left=align_left))
+        return panel, trigger
+
+    def rebuild_from_menu(self):
+        self.run_menu.hide()
+        self.confirm_rebuild()
+
+    def toggle_face_search(self):
+        opened = self.face_search.isChecked()
+        self.face_query.setVisible(opened)
+        if opened:
+            self.face_query.setFocus()
+        else:
+            self.face_query.clear()
+
     def refresh_language(self):
+        self.analysis_settings.describe("settings.title")
+        self.run_more.describe("classifier.rebuild")
+        self.download_translation.setText(t("runtime.download") + " · " + t("settings.translation_model"))
+        self.category_more.describe("category.mode")
+        self.category_search.describe("category.search")
+        self.category_query.setPlaceholderText(t("category.search"))
+        self.face_search.describe("faces.query")
+        self.category_check.setText(t("analysis.categories"))
+        self.face_check.setText(t("faces.run"))
+        self.empty_faces.setText(t("faces.empty"))
+        self.expand_faces.setText(t("faces.grid"))
+        self.expand_faces.setToolTip(t("faces.zoom"))
+        self.face_query.setPlaceholderText(t("faces.query"))
+        self.organize.setText(t("faces.organize"))
+        for control in (self.face_filter, self.face_order):
+            for i in range(control.count()):
+                key = control.itemData(i)
+                control.setItemText(i, t("common.all" if key == "all" else "faces." + key))
+        self.face_options_btn.describe("faces.options")
+        self.minimum_label.setText(t("faces.minimum"))
+        self.face_minimum.setAccessibleName(t("faces.minimum"))
+        self.hide_sparse.setText(t("faces.hide_sparse"))
+        self.similar_faces.setText(t("faces.similar"))
+        self.similar_faces.setToolTip(t("faces.similar_hint"))
+        self.clear_btn.setText(t("analysis.clear"))
+        self.merge_btn.setText(t("faces.merge"))
+        self.face_strip.setToolTip(t("faces.filter"))
+        self.toggle_faces()
+        self.face_count.setSpecialValueText(t("faces.any"))
+        self.face_count.setPrefix(t("faces.tab") + " ")
+        self.face_count.setToolTip(t("faces.filter"))
         self.setTitle(t("classifier.title"))
         self.log_btn.refresh_language()
-        self.run_btn.setText(t("classifier.run"))
+        self.manual.refresh_language()
+        self.run_btn.setText("▶  " + t("classifier.run"))
         self.rebuild_btn.setText(t("classifier.rebuild"))
         self.refresh_stop()
         self.up.setToolTip(t("common.back"))
+        for i, mode in enumerate(category_views.MODES):
+            self.category_mode.setItemText(i, t("category." + mode))
+        self.category_mode.setAccessibleName(t("category.mode"))
+        self.category_mode.setToolTip(t("category.mode"))
+        if self.category_language != get_language():
+            self.category_language = get_language()
+            if self.category_mode.currentIndex():
+                self.switch_categories()
+            else:
+                self.refresh_titles()
+                self.schedule_naming()
         self.update_location()
 
+    def toggle_category_search(self):
+        self.category_query.setVisible(self.category_search.isChecked())
+        if self.category_search.isChecked():
+            self.category_query.setFocus()
+        else:
+            self.category_query.clear()
+
+    def category_label(self, key):
+        if get_language() == "ja" and isinstance(key, category_views.StandardCategory):
+            return self.generated_titles.get(key.path, key)
+        return key
+
+    def category_path(self, parts):
+        return " / ".join(map(self.category_label, parts))
+
+    def naming_busy(self):
+        return any(not job.done() for job in self.naming_jobs)
+
+    def translation_key(self):
+        return self.settings.cache_path(), self.settings.translation_model
+
+    def retry_translation(self):
+        self.category_options.hide()
+        self.deferred_downloads.discard(self.translation_key())
+        self.schedule_naming()
+
+    def request_translation_download(self, root, model):
+        key = root, model
+        if key in self.active_downloads or key in self.deferred_downloads:
+            return
+        self.active_downloads.add(key)
+        prompt = t("category.download_prompt", model=TRANSLATION_MODELS[model][1],
+                   repo=model, folder=root / "models")
+        answer = YesNoDialog.ask(self, t("settings.translation_model"), prompt)
+
+        def finish(error=None, *, declined=False):
+            self.active_downloads.discard(key)
+            if declined or error is not None:
+                self.deferred_downloads.add(key)
+            if self.tasks.closed or self.translation_key() != key:
+                return
+            if declined or error is not None:
+                self.download_translation.setVisible(True)
+                if error is not None:
+                    self.log.appendPlainText(f"{model}: {error}")
+                    self.log_btn.setChecked(True)
+            else:
+                self.schedule_naming()
+
+        if answer != QMessageBox.Yes or self.tasks.closed or self.translation_key() != key:
+            finish(declined=True)
+            return
+        work = partial(category_names.model_folder, root, model, download=True)
+        job = self.tasks.run(work, lambda _: finish(), finish)
+        if job is not None:
+            self.naming_jobs.add(job)
+
+    def schedule_naming(self):
+        self.naming_version += 1
+        self.naming_timer.stop()
+        enabled = get_language() == "ja" and (bool(self.translation_tags) or (not self.category_mode.currentIndex() and bool(self.saved_categories[1])))
+        self.download_translation.setVisible(bool(enabled and self.translation_key() in self.deferred_downloads))
+        if enabled:
+            self.naming_timer.start(350)
+
+    def start_naming(self):
+        version = self.naming_version
+        root = self.settings.cache_path()
+        locations = {} if self.category_mode.currentIndex() else self.saved_categories[1]
+        model = self.settings.translation_model
+        tags = self.category_tags
+
+        def stopped():
+            return self.tasks.closed or version != self.naming_version
+
+        def publish(titles):
+            if not stopped():
+                self.titles_ready.emit(version, titles)
+
+        def failed(error):
+            if stopped():
+                return
+            if isinstance(error, category_names.DownloadRequired):
+                self.request_translation_download(root, model)
+            else:
+                self.log.appendPlainText(f"{t('settings.translation_model')} · {model}: {error}")
+                self.log_btn.setChecked(True)
+
+        self.naming_jobs = {job for job in self.naming_jobs if not job.done()}
+        job = self.tasks.run(partial(category_names.generate, root, locations, tags, stopped, publish, model,
+                                     tags=self.translation_tags, publish_tags=partial(self.translated_tags.emit, version)),
+                             lambda _: None, failed)
+        if job is not None:
+            self.naming_jobs.add(job)
+
+    def update_titles(self, version, titles):
+        if version == self.naming_version:
+            counts = Counter((path[:-1], title) for path, title in titles.items())
+            self.generated_titles = {}
+            numbers = Counter()
+            for path, title in sorted(titles.items()):
+                group = path[:-1], title
+                numbers[group] += 1
+                self.generated_titles[path] = title if counts[group] == 1 else f"{title} ({numbers[group]})"
+            self.refresh_titles()
+
+    def refresh_titles(self):
+        if self.category_query.text().strip():
+            self.show_level(self.level)
+        else:
+            model = self.categories.images
+            for i, key in enumerate(self.keys):
+                model.items[i] = self.category_item(key, self.albums[i])
+            if model.items:
+                model.dataChanged.emit(model.index(0), model.index(len(model.items) - 1), [Qt.DisplayRole])
+            self.update_location()
+        self.update_filters()
+        self.categories_changed.emit()
+
     def update_location(self):
-        title = " / ".join(self.level) or t("classifier.categories")
-        self.location.setText(title)
+        title = self.category_path(self.level) or t("classifier.categories")
+        opened = self.location.isChecked()
+        count = len(self.groups.get(self.level[0], {})) if self.level else len(self.groups)
+        total = f"{len(self.keys)}/{count}" if len(self.keys) != count else str(count)
+        self.location.setText(f"{'▾' if opened else '▸'} {title}  {total}")
         self.location.setToolTip(title)
+        self.categories.setVisible(opened)
+        self.up.setVisible(opened and bool(self.level))
         self.up.setEnabled(bool(self.level))
+        self.category_more.setVisible(opened)
+        self.category_search.setVisible(opened)
+        self.category_query.setVisible(opened and self.category_search.isChecked())
+        self.layout_box.setStretch(self.category_spacer, 0 if opened else 1)
+
+    def ensure_choice(self, checked, other):
+        if not checked and not other.isChecked():
+            other.setChecked(True)
+
+    def toggle_faces(self):
+        opened = self.faces.isChecked()
+        count = len(self.face_groups)
+        shown = len(self.face_keys)
+        total = str(count) if shown == count else f"{shown}/{count}"
+        self.faces.setText(f"{'▾' if opened else '▸'} {t('faces.tab')}  {total}")
+        self.face_search.setVisible(opened and bool(count))
+        self.face_query.setVisible(opened and bool(count) and self.face_search.isChecked())
+        self.organize.setVisible(opened and (shown > 1 or self.organize.isChecked()))
+        self.organize.setEnabled(not self.loading_vectors and (shown > 1 or self.organize.isChecked()))
+        self.reference_row.setVisible(opened and self.face_strip.organizing)
+        self.face_options_btn.setVisible(opened)
+        self.face_strip.setVisible(opened and bool(shown))
+        self.face_count.setVisible(opened and bool(getattr(self.face_groups, "faces", {})))
+        self.expand_faces.setVisible(opened and bool(shown))
+        self.similar_faces.setVisible(opened and shown > 1)
+        self.empty_faces.setText(t("faces.hidden" if count else "faces.empty"))
+        self.empty_faces.setVisible(opened and not shown)
+        self.faces_changed.emit()
+
+    def load_faces(self):
+        self.face_generation += 1
+        generation = self.face_generation
+        if not self.settings.image_roots:
+            self.face_load_job = None
+            return
+
+        def loaded(groups):
+            if generation == self.face_generation:
+                self.face_load_job = None
+                if self.face_strip.state() == QAbstractItemView.EditingState:
+                    # Resetting the model would orphan the name editor and
+                    # silently discard the rename being typed. Reload fresh
+                    # data once editing ends instead of showing this result,
+                    # which may predate the rename.
+                    self.face_reload_pending = True
+                    return
+                self.face_groups = groups
+                self.display_faces()
+
+        def failed(error):
+            if generation == self.face_generation:
+                self.face_load_job = None
+                self.face_error(error)
+
+        self.face_load_job = self.tasks.run(partial(face_groups.albums, self.settings), loaded, failed)
+
+    def face_editor_closed(self, editor, hint):
+        if self.face_reload_pending:
+            self.face_reload_pending = False
+            QTimer.singleShot(0, self.load_faces)
+
+    def face_error(self, error):
+        self.status.setText(t("common.error"))
+        self.log.appendPlainText(str(error))
+        self.log_btn.setChecked(True)
+
+    def face_title(self, group):
+        return self.face_groups[group][0] or f"{t('faces.tab')} {group}"
+
+    def face_caption(self, group):
+        title = self.face_title(group)
+        count = f"{len(self.face_groups[group][1]):,}"
+        if group == self.face_anchor:
+            count += " · " + t("faces.reference")
+        elif group in self.face_scores:
+            count += f" · {self.face_scores[group]:.0%}"
+        return f"{title}\n{count}"
+
+    def pick_cover(self, number):
+        albums = self.face_groups
+        group = self.face_keys[number]
+        choices = [(p, f) for p in albums[group][1] for f in getattr(albums, "faces", {}).get(p, ())
+                   if f.group == group]
+        if not choices or not self.run_btn.isEnabled():
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(t("faces.cover") + " · " + self.face_title(group))
+        dialog.resize(620, 440)
+        layout = QVBoxLayout(dialog)
+        grid = ImageGrid(self.tasks, size=112)
+        grid.images.replace([(f"#{f.id}", (p, f.box)) for p, f in choices])
+        layout.addWidget(grid)
+        grid.select(next((i for i, (_, f) in enumerate(choices) if f.id == albums.pins.get(group)), 0))
+        grid.doubleClicked.connect(dialog.accept)
+        layout.addWidget(row(button(t("faces.auto"), lambda: dialog.done(2)), None,
+                             button(t("common.save"), dialog.accept), button(t("common.cancel"), dialog.reject)))
+        result = dialog.exec()
+        index = grid.currentIndex()
+        grid.images.cancel_pending()
+        dialog.deleteLater()
+        if not result or albums is not self.face_groups or not self.run_btn.isEnabled():
+            return
+        if result == 1 and not index.isValid():
+            return
+        pin = choices[index.row()][1].id if result == 1 else None
+        try:
+            face_groups.pin_face(self.settings, group, pin)
+        except Exception as error:
+            self.face_error(error)
+            return
+        if pin is None:
+            albums.pins.pop(group, None)
+        else:
+            albums.pins[group] = pin
+        albums.representatives.pop(group, None)
+        if group in self.face_keys:
+            model = self.face_strip.images
+            n = self.face_keys.index(group)
+            model.items[n] = self.face_caption(group), representative(self.settings, albums, group)
+            model.dataChanged.emit(model.index(n), model.index(n), [Qt.DecorationRole])
+
+    def change_face_view(self):
+        if self.sender() is self.face_order:
+            self.similar_faces.setChecked(False)
+        self.refresh_face_visibility()
+
+    def visible_face_keys(self):
+        albums = self.face_groups
+        mode = self.face_filter.currentData()
+        query = self.face_query.text().strip().casefold()
+        minimum = self.face_minimum.value()
+        keys = []
+        for group, (name, paths) in albums.items():
+            if query and query not in self.face_title(group).casefold() and query not in f"#{group}":
+                continue
+            if (mode == "named" and not name) or (mode == "unnamed" and name):
+                continue
+            if mode == "sparse":
+                if len(paths) >= minimum:
+                    continue
+            elif self.hide_sparse.isChecked() and len(paths) < minimum:
+                continue
+            keys.append(group)
+        order = self.face_order.currentData()
+
+        def taken(path):
+            if path.name.lower().startswith("vrchat_"):
+                try:
+                    return datetime.strptime(path.name[7:26], "%Y-%m-%d_%H-%M-%S").timestamp()
+                except (ValueError, OSError, OverflowError):
+                    pass
+            return getattr(albums, "stamps", {}).get(path, (0,))[0] / 1e9
+
+        def rank(group):
+            name, paths = albums[group]
+            if order == "name":
+                return not name, name.casefold(), group
+            if order == "taken":
+                return -max(map(taken, paths)), group
+            if order == "added":
+                return -max(getattr(albums, "added", {}).get(p, 0) for p in paths), group
+            return -len(paths), group
+
+        return sorted(keys, key=rank)
+
+    def set_organizing(self, active):
+        grid = self.face_strip
+        self.organize.setChecked(active)
+        grid.organizing = active
+        grid.checked = {0} if active else set()
+        grid.setSelectionMode(QListView.NoSelection if active else QListView.ExtendedSelection)
+        for control in (self.face_order, self.face_filter, self.face_query, self.face_search, self.face_options_btn):
+            control.setEnabled(not active)
+        self.similar_faces.setEnabled(not active and not self.loading_vectors)
+        self.reference_row.setVisible(active and self.faces.isChecked())
+        self.update_reference()
+        grid.viewport().update()
+
+    def toggle_organize(self):
+        if self.organize.isChecked():
+            self.similar_faces.setChecked(True)
+        else:
+            self.set_organizing(False)
+        self.sort_faces()
+
+    def update_reference(self, *_):
+        grid = self.face_strip
+        if not grid.organizing or not self.face_keys:
+            return
+        index = grid.images.index(0)
+        grid.images.request(index)
+        self.reference_icon.setPixmap(index.data(Qt.DecorationRole).pixmap(48, 48))
+        group = self.face_keys[0]
+        caption = f"{t('faces.reference')} · {self.face_title(group)} ({len(self.face_groups[group][1])})"
+        self.reference_text.setText(caption)
+        self.reference_text.setToolTip(caption)
+        self.combine_checked.setText(f"{t('faces.merge')} ({len(grid.checked)})")
+        self.combine_checked.setEnabled(len(grid.checked) > 1)
+
+    def refresh_face_visibility(self):
+        if not self.face_groups:
+            return
+        previous = set(self.chosen_faces())
+        self.sort_faces()
+        if set(self.chosen_faces()) != previous:
+            self.apply_filters()
+
+    def sort_faces(self):
+        self.sort_timer.stop()
+        albums = self.face_groups
+        if not albums:
+            return
+        keys = self.visible_face_keys()
+        visible = set(keys)
+        selected = [g for g in self.chosen_faces() if g in visible]
+        if len(keys) < 2:
+            self.similar_faces.setChecked(False)
+        anchor = None
+        scores = {}
+        if self.similar_faces.isChecked() and self.loading_vectors:
+            return
+        if self.similar_faces.isChecked():
+            if getattr(albums, "vectors", None) is None:
+                generation = self.face_generation
+                self.loading_vectors = True
+                self.organize.setEnabled(False)
+                self.similar_faces.setEnabled(False)
+                self.similar_faces.setText("…")
+
+                def ready(vectors):
+                    if generation != self.face_generation or albums is not self.face_groups:
+                        return
+                    self.loading_vectors = False
+                    self.similar_faces.setEnabled(True)
+                    self.similar_faces.setText(t("faces.similar"))
+                    if vectors:
+                        albums.vectors = vectors
+                        if hasattr(albums, "representatives"):
+                            albums.representatives.clear()
+                        self.sort_faces()
+                    else:
+                        self.similar_faces.setChecked(False)
+                        self.set_organizing(False)
+                        self.sort_faces()
+                        self.status.setText(t("faces.no_vectors"))
+
+                def failed(error):
+                    if generation == self.face_generation and albums is self.face_groups:
+                        ready({})
+                        self.face_error(error)
+
+                self.tasks.run(partial(face_groups.group_vectors, self.settings, albums), ready, failed)
+                return
+            if not selected:
+                anchor = next((g for g in keys if g in albums.vectors), None)
+            else:
+                anchor = self.face_anchor if self.face_anchor in selected else selected[0]
+            scores = face_groups.similarity_scores(albums.vectors, anchor)
+            if len(visible.intersection(scores)) < 2:
+                self.similar_faces.setChecked(False)
+                self.status.setText(t("faces.no_vectors"))
+                anchor, scores = None, {}
+            else:
+                keys.sort(key=lambda g: (g != anchor, -scores.get(g, -2)))
+        self.face_anchor, self.face_scores = anchor, scores
+        organizing = self.organize.isChecked() and anchor is not None
+        self.replacing = True
+        self.populate_strip(keys)
+        grid = self.face_strip
+        for group in selected:
+            index = grid.images.index(self.face_keys.index(group))
+            grid.selectionModel().select(index, QItemSelectionModel.Select)
+        if selected:
+            index = grid.images.index(self.face_keys.index(selected[0]))
+            grid.selectionModel().setCurrentIndex(index, QItemSelectionModel.NoUpdate)
+            grid.scrollTo(index)
+        else:
+            grid.scrollToTop()
+            grid.horizontalScrollBar().setValue(0)
+        self.set_organizing(organizing)
+        if organizing:
+            grid.scrollTo(grid.images.index(0))
+        self.replacing = False
+        self.toggle_faces()
+        self.update_filters()
+
+    def populate_strip(self, keys):
+        self.face_keys = keys
+        covers = getattr(self.face_groups, "covers", {})
+        previews = [covers.get(g, self.face_groups[g][1]) for g in self.face_keys]
+        self.face_strip.images.names = [self.face_groups[g][0] for g in self.face_keys]
+        self.face_strip.sparse = {i for i, g in enumerate(keys) if len(self.face_groups[g][1]) < self.face_minimum.value()}
+        self.face_strip.images.replace([(self.face_caption(g), representative(self.settings, self.face_groups, g))
+                                        for g in keys])
+        self.face_strip.itemDelegate().albums = previews
+
+    def display_faces(self):
+        self.loading_vectors = False
+        self.set_organizing(False)
+        self.sort_timer.stop()
+        self.similar_faces.setEnabled(True)
+        self.similar_faces.setChecked(False)
+        self.similar_faces.setText(t("faces.similar"))
+        self.face_anchor = None
+        self.face_scores = {}
+        self.replacing = True
+        self.populate_strip(self.visible_face_keys())
+        self.face_count.setValue(-1)
+        self.replacing = False
+        self.toggle_faces()
+        self.update_filters()
+
+    def face_labels(self, path):
+        rows = getattr(self.face_groups, "faces", {}).get(path, ())
+        return [(f.box, f"{self.face_title(f.group)}  #{f.id}", f.group) for f in rows]
+
+    def open_face(self, group):
+        if group not in self.face_groups:
+            return
+        self.reset_filters()
+        self.show_level(())
+        if group in self.face_keys:
+            self.face_strip.select(self.face_keys.index(group))
+        else:
+            # Hiding small groups affects the strip only, not photo navigation.
+            self.selected.emit((self.face_title(group),), self.face_groups[group][1], -1)
+
+    def chosen_faces(self):
+        return [self.face_keys[i.row()] for i in self.face_strip.selectedIndexes()]
+
+    def filter_faces(self, *_):
+        if self.replacing:
+            return
+        self.apply_filters()
+        selected = self.chosen_faces()
+        if (self.similar_faces.isChecked() and self.similar_faces.isEnabled()
+                and len(selected) == 1 and selected[0] != self.face_anchor):
+            # Do not reset the model from inside Qt's selectionChanged handler.
+            self.sort_timer.start(0)
+
+    def update_filters(self):
+        self.filters.clear()
+        self.conditions = []
+        selected = self.chosen_faces()
+        self.merge_btn.setVisible(len(selected) > 1 and not self.face_strip.organizing)
+        for group in selected:
+            self.conditions.append(("face", group))
+            self.filters.addItem(self.face_title(group) + "  ×")
+        if self.face_count.value() >= 0:
+            self.conditions.append(("count", None))
+            self.filters.addItem(self.face_count.text() + "  ×")
+        for depth, title in enumerate(self.category_filter):
+            self.conditions.append(("category", depth))
+            self.filters.addItem(self.category_label(title) + "  ×")
+        self.filter_row.setVisible(bool(self.conditions))
+
+    def remove_filter(self, index):
+        kind, value = self.conditions[index.row()]
+        if kind == "face":
+            selection = self.face_strip.selectionModel()
+            selection.select(self.face_strip.images.index(self.face_keys.index(value)), QItemSelectionModel.Deselect)
+        elif kind == "count":
+            self.face_count.setValue(-1)
+        else:
+            self.category_filter = self.category_filter[:value]
+            self.show_level(self.category_filter[:1])
+            self.apply_filters()
+
+    def clear_filters(self):
+        self.reset_filters()
+        self.show_level(())
+        self.apply_filters()
+
+    def reset_filters(self):
+        self.replacing = True
+        self.category_filter = ()
+        self.face_strip.clearSelection()
+        self.face_count.setValue(-1)
+        self.replacing = False
+        self.update_filters()
+
+    def apply_filters(self):
+        self.update_filters()
+        groups = self.chosen_faces()
+        count = self.face_count.value()
+        photos = getattr(self.face_groups, "faces", {})
+        labels = list(self.category_filter)
+        if labels:
+            top = self.groups[labels[0]]
+            paths = top[labels[1]] if len(labels) == 2 else [p for child in top.values() for p in child]
+        elif groups:
+            paths = self.face_groups[groups[0]][1]
+        elif count >= 0:
+            paths = list(photos)
+        else:
+            self.selected.emit((), [], -1)
+            return
+        for group in groups:
+            included = set(self.face_groups[group][1])
+            paths = [p for p in paths if p in included]
+        if count >= 0:
+            paths = [p for p in paths if p in photos and len(photos[p]) == count]
+            labels.append(self.face_count.text())
+        if groups:
+            labels.append(" AND ".join(self.face_title(g) for g in groups))
+        self.selected.emit(tuple(labels), paths, -1)
+
+    def merge_faces(self):
+        groups = ([self.face_keys[i] for i in sorted(self.face_strip.checked)]
+                  if self.face_strip.organizing else self.chosen_faces())
+        if len(groups) < 2 or not self.run_btn.isEnabled():
+            return
+        albums = self.face_groups
+        dialog = MergeFacesDialog(self, groups)
+        if self.face_strip.organizing:
+            dialog.targets.setCurrentRow(0)
+        try:
+            if dialog.exec() != QDialog.Accepted or albums is not self.face_groups or not self.run_btn.isEnabled():
+                return
+            target = dialog.targets.currentItem().data(Qt.UserRole)
+        finally:
+            dialog.deleteLater()
+        self.commit_merge(groups, target)
+
+    def add_to_group(self, group, path=None, face=None):
+        albums = self.face_groups
+        if not self.run_btn.isEnabled() or group not in albums:
+            return
+        if face is not None and face not in albums.faces.get(path, ()):
+            return
+        dialog = FaceTargetDialog(self, group, face is not None)
+        try:
+            if dialog.exec() != QDialog.Accepted or albums is not self.face_groups or not self.run_btn.isEnabled():
+                return
+            target = dialog.target()
+            if target not in albums:
+                return
+        finally:
+            dialog.deleteLater()
+        if face is None:
+            self.commit_merge([group, target], target)
+            return
+        try:
+            face_groups.move_face(self.settings, face, target)
+        except Exception as error:
+            self.face_error(error)
+            return
+        selected = self.chosen_faces()
+        albums.move_face(path, face, target)
+        self.refresh_edited_faces(selected)
+
+    def clear_face_data(self):
+        filtered = bool(self.chosen_faces()) or self.face_count.value() >= 0
+        self.face_generation += 1
+        self.face_load_job = None
+        self.face_groups = face_groups.Albums()
+        self.display_faces()
+        if filtered:
+            self.apply_filters()
+
+    def delete_face(self, group, path=None, face=None):
+        albums = self.face_groups
+        if not self.run_btn.isEnabled() or group not in albums:
+            return
+        if face is not None and face not in albums.faces.get(path, ()):
+            return
+        key = "faces.delete_one" if face is not None else "faces.delete_group"
+        title = f"{self.face_title(group)}  #{group}"
+        prompt = t(key + "_prompt", name=title, count=len(albums[group][1]))
+        if YesNoDialog.ask(self, t(key), prompt) != QMessageBox.Yes:
+            return
+        if albums is not self.face_groups or not self.run_btn.isEnabled():
+            return
+        try:
+            face_groups.delete_faces(self.settings, group, face)
+        except Exception as error:
+            self.face_error(error)
+            return
+        selected = self.chosen_faces()
+        albums.remove_faces(group, path, face)
+        self.refresh_edited_faces(selected)
+        if face is None and (group in selected or self.face_count.value() >= 0):
+            self.apply_filters()
+
+    def refresh_edited_faces(self, selected):
+        self.loading_vectors = False
+        self.set_organizing(False)
+        self.face_load_job = None
+        self.face_generation += 1
+        self.sort_timer.stop()
+        self.similar_faces.setEnabled(True)
+        self.similar_faces.setText(t("faces.similar"))
+        self.replacing = True
+        self.populate_strip(self.visible_face_keys())
+        for key in selected:
+            if key in self.face_keys:
+                index = self.face_strip.images.index(self.face_keys.index(key))
+                self.face_strip.selectionModel().select(index, QItemSelectionModel.Select)
+        self.replacing = False
+        self.toggle_faces()
+        self.update_filters()
+        if self.similar_faces.isChecked():
+            self.sort_faces()
+
+    def commit_merge(self, groups, target):
+        albums = self.face_groups
+        try:
+            face_groups.merge(self.settings, groups, target)
+        except Exception as error:
+            self.face_error(error)
+            return
+        albums.combine(groups, target)
+        self.face_load_job = None
+        self.face_generation += 1
+        count = self.face_count.value()
+        by_similarity = self.similar_faces.isChecked()
+        self.display_faces()
+        self.replacing = True
+        self.face_count.setValue(count)
+        if target in self.face_keys:
+            self.face_strip.select(self.face_keys.index(target))
+        self.replacing = False
+        if by_similarity and len(self.face_keys) > 1:
+            self.similar_faces.setChecked(True)
+            self.sort_faces()
+        self.apply_filters()
+
+    def rename_face(self, number, name):
+        self.rename_group(self.face_keys[number], name)
+
+    def rename_group(self, group, name, *, keep_photo=False):
+        if group not in self.face_groups or not self.run_btn.isEnabled():
+            return
+        name = name.strip()
+        try:
+            face_groups.rename(self.settings, group, name)
+        except Exception as error:
+            self.face_error(error)
+            return
+        self.face_groups[group] = name, self.face_groups[group][1]
+        if self.face_load_job is not None:
+            # A load already in flight may hold the old name; do not let it
+            # overwrite this rename, but reload after editing to pick up
+            # any other changes it carried.
+            self.face_generation += 1
+            self.face_load_job = None
+            if self.face_strip.state() == QAbstractItemView.EditingState:
+                self.face_reload_pending = True
+            else:
+                QTimer.singleShot(0, self.load_faces)
+        if not self.face_strip.organizing and (self.face_query.text() or self.face_filter.currentIndex()
+                                               or self.face_order.currentData() == "name"):
+            QTimer.singleShot(0, self.refresh_face_visibility)
+        if group not in self.face_keys:
+            self.faces_changed.emit()
+            return
+        number = self.face_keys.index(group)
+        model = self.face_strip.images
+        model.names[number] = name
+        model.items[number] = (self.face_caption(group), model.items[number][1])
+        index = model.index(number)
+        model.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.EditRole])
+        self.faces_changed.emit()
+        if group in self.chosen_faces():
+            if keep_photo:
+                self.update_filters()
+            else:
+                self.apply_filters()
+
+    def classify_faces(self, rebuild=False, *, continuing=False):
+        settings = self.settings
+        self.cancel_event = Event()
+
+        def done(success):
+            if settings is not self.settings:
+                return
+            self.result_key = "common.done" if success else "classifier.stopped"
+            self.status.setText(t(self.result_key))
+            if success:
+                self.load_faces()
+            else:
+                self.progress.setValue(0)
+
+        work = partial(run_face_groups, settings, lambda line: self.line.emit(line, 0),
+                       self.cancel_event, rebuild=rebuild)
+        self.run(work, done, t("worker.avatar"), continuing=continuing)
+
+    def category_item(self, key, paths):
+        return f"{self.category_label(key)}  ({len(paths):,})", paths[0]
 
     def show_level(self, level):
         self.level = level
-        self.update_location()
         groups = self.groups[level[0]] if level else self.groups
-        self.keys = sorted(groups)
+        query = self.category_query.text().strip().casefold()
+
+        def matches(key):
+            return query in key.casefold() or query in self.category_label(key).casefold()
+
+        self.keys = sorted(key for key in groups if not query or matches(key)
+                           or (level and matches(level[0]))
+                           or (not level and any(map(matches, groups[key]))))
+        if self.category_mode.currentIndex():
+            def size(key):
+                return len(groups[key]) if level else sum(map(len, groups[key].values()))
+            self.keys.sort(key=lambda key: (key == t("category.unknown"), -size(key)))
+        self.update_location()
         self.albums = []
         items = []
         for key in self.keys:
             group = groups[key]
             paths = group if level else [p for child in group.values() for p in child]
             self.albums.append(paths)
-            items.append((f"{key}  ({len(paths):,})", paths[0]))
+            items.append(self.category_item(key, paths))
         self.categories.images.replace(items)
         self.categories.itemDelegate().albums = self.albums
         self.categories.scrollToTop()
@@ -482,11 +1548,10 @@ class ClassifierPane(WorkerPane):
     def choose(self, index):
         if not index.isValid():
             return
-        folder = (*self.level, self.keys[index.row()])
-        paths = self.albums[index.row()]
+        self.category_filter = (*self.level, self.keys[index.row()])
         if not self.level:
-            self.show_level(folder)
-        self.selected.emit(folder, paths, -1)
+            self.show_level(self.category_filter)
+        self.apply_filters()
 
     def go_up(self):
         if self.level:
@@ -502,25 +1567,78 @@ class ClassifierPane(WorkerPane):
         if location is None:
             return
         top, sub, number = location
+        self.reset_filters()
+        self.category_filter = (top, sub)
+        self.update_filters()
         self.show_level((top,))
+        if sub not in self.keys:
+            self.category_query.clear()
         self.categories.select(self.keys.index(sub))
         self.selected.emit((top, sub), self.groups[top][sub], number)
 
+    def set_category_tags(self, index):
+        self.category_tags = index
+        if self.category_mode.currentIndex():
+            self.switch_categories()
+        else:
+            self.schedule_naming()
+
+    def switch_categories(self):
+        self.schedule_naming()
+        self.view_generation += 1
+        generation = self.view_generation
+        mode = self.category_mode.currentData()
+        if self.category_filter:
+            self.category_filter = ()
+            self.apply_filters()
+
+        def display(result):
+            if generation != self.view_generation:
+                return
+            self.groups, self.locations = result
+            self.show_level(())
+            self.categories_changed.emit()
+
+        if mode == "standard":
+            display(self.saved_categories)
+            return
+        display(({}, {}))
+        paths = self.saved_categories[1]
+        if paths and self.category_tags:
+            self.location.setText(t("viewer.image_loading"))
+            work = partial(category_views.build_categories, mode, paths, self.category_tags, get_language())
+            def failed(error):
+                if generation == self.view_generation:
+                    self.update_location()
+                    self.log.appendPlainText(str(error))
+            self.tasks.run(work, display, failed)
+
     def refresh_categories(self):
+        self.generated_titles = {}
+        self.naming_version += 1
+        self.naming_timer.stop()
         self.generation += 1
+        self.view_generation += 1
+        self.saved_categories = ({}, {})
         token = self.generation
+        self.reset_filters()
+        self.face_groups = {}
+        self.display_faces()
+        self.load_faces()
         self.groups = {}
         self.locations = {}
         self.categories_changed.emit()
         self.categories.images.icons.clear()
         self.show_level(())
+        if not self.settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
 
         def loaded(result):
             if token != self.generation:
                 return
-            self.groups, self.locations = result
-            self.categories_changed.emit()
-            self.show_level(())
+            self.saved_categories = result
+            self.switch_categories()
 
         def failed(exc):
             if token == self.generation:
@@ -530,14 +1648,27 @@ class ClassifierPane(WorkerPane):
         self.tasks.run(partial(load_categories, Path(self.settings.db_path())), loaded, failed)
 
     def refresh_stop(self):
+        self.category_check.setEnabled(self.run_btn.isEnabled())
+        self.face_check.setEnabled(self.run_btn.isEnabled())
+        self.merge_btn.setEnabled(self.run_btn.isEnabled())
+        self.face_strip.images.editable = self.run_btn.isEnabled()
         self.rebuild_btn.setEnabled(self.run_btn.isEnabled())
+        self.run_more.setVisible(self.run_btn.isEnabled())
+        self.analysis_settings.setVisible(self.run_btn.isEnabled())
+        self.progress.setVisible(not self.run_btn.isEnabled())
         super().refresh_stop()
 
     def confirm_rebuild(self):
         settings = self.settings
+        if not settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
+        models = [settings.tag_model] if self.category_check.isChecked() else []
+        if self.face_check.isChecked():
+            models.extend([settings.face_detector.split("/")[0], settings.face_encoder])
         answer = YesNoDialog.ask(
             self, t("classifier.rebuild"),
-            t("classifier.rebuild_prompt", folder="\n".join(map(str, settings.image_roots)), model=settings.tag_model),
+            t("classifier.rebuild_prompt", folder="\n".join(map(str, settings.image_roots)), model=" · ".join(dict.fromkeys(models))),
         )
         if answer == QMessageBox.Yes and settings is self.settings:
             self.start(no_cache=True)
@@ -557,6 +1688,13 @@ class ClassifierPane(WorkerPane):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
+        if not settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
+        include_faces = self.face_check.isChecked() and resume is None
+        if include_faces and not self.category_check.isChecked():
+            self.classify_faces(no_cache)
+            return
         db = settings.db_path()
         self.cancel_event = Event()
         try:
@@ -602,42 +1740,67 @@ class ClassifierPane(WorkerPane):
             self.live = None
             self.refresh_categories()
             self.classified.emit()
-            if resume:
+            if include_faces:
+                self.classify_faces(no_cache, continuing=True)
+            elif resume:
                 resume()
 
         self.run(work, done, t("classifier.running_status"))
+
+
+PRESETS = {"balanced": 65, "color": 10, "composition": 15, "outfit": 90, "mood": 55, "avatar": 20}
+
+
+class HistoryThumbnail(QStyledItemDelegate):
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.text = ""
+
+    def sizeHint(self, option, index):
+        return QSize(62, 38)
 
 
 class PickerPane(WorkerPane):
     openResults = Signal(object, int, bool)
 
     def __init__(self, tasks, classifier, viewer):
-        super().__init__(tasks)
+        super().__init__(tasks, icon_controls=True)
         self.viewer = viewer
         self.classifier = classifier
+        self.search_session = SimilaritySession()
         self.current = None
         self.history = []
         self.generation = 0
-        self.history_box = ThemedComboBox()
-        self.history_box.setIconSize(QSize(54, 32))
-        self.history_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.history_box.activated.connect(self.restore_search)
+        self.history_strip = QListWidget()
+        self.history_strip.setItemDelegate(HistoryThumbnail(self.history_strip))
+        self.history_strip.setFlow(QListWidget.LeftToRight)
+        self.history_strip.setIconSize(QSize(54, 32))
+        self.history_strip.setFixedHeight(58)
+        self.history_strip.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.history_strip.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
+        self.history_strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.history_strip.clicked.connect(lambda index: self.restore_search(index.row()))
+        self.history_strip.activated.connect(lambda index: self.restore_search(index.row()))
+        self.preset_box = ThemedComboBox()
+        self.preset_box.addItems(list(PRESETS))
+        self.preset_box.activated.connect(self.apply_preset)
         self.mode_box = ThemedComboBox()
         self.mode_box.addItems(MODES)
-        self.mode_help = label("?")
-        self.mode_help.setObjectName("helpIcon")
-        self.mode_help.setFixedSize(18, 18)
-        self.mode_help.setAlignment(Qt.AlignCenter)
-        self.mode_help.setCursor(Qt.WhatsThisCursor)
-        self.mode_help.setToolTipDuration(15000)
+        self.mode_box.setToolTipDuration(15000)
+        for box in (self.preset_box, self.mode_box):
+            box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.mode_box.currentIndexChanged.connect(self.update_mode_help)
-        self.back_btn = button("←", self.back)
-        self.chain_btn = button("", self.chain)
+        self.back_btn = IconButton("back", self.back)
+        self.forward_btn = IconButton("forward", lambda: self.restore_search(self.history_strip.currentRow()+1))
+        self.chain_count = label(muted=True)
+        self.stack_btn = IconButton("stack")
+        self.stack_btn.setCheckable(True)
+        self.stack_btn.toggled.connect(self.stack_history)
         self.state_changed.connect(self.refresh_actions)
         self.items = []
         self.query = QLineEdit()
         self.query.returnPressed.connect(self.start)
-        self.browse = button("…", self.pick)
+        self.browse = IconButton("folder", self.pick)
         self.weight = QSlider(Qt.Horizontal)
         self.weight.setRange(0, 100)
         self.weight.setMinimumWidth(90)
@@ -653,6 +1816,8 @@ class PickerPane(WorkerPane):
         self.weight_label = label()
         self.limit_label = label()
         self.grid = ImageGrid(tasks, 156, multiple=True)
+        self.grid.quick_search = self.grid.reserve_heart = True
+        self.grid.searchRequested.connect(self.search)
         self.grid.set_thumbnail_layout(QSize(116, 86), cards=True)
         self.matches = MatchDelegate(self)
         self.grid.clicked.connect(self.explore_result)
@@ -665,38 +1830,66 @@ class PickerPane(WorkerPane):
         self.grid.setItemDelegate(self.matches)
         self.grid.doubleClicked.connect(lambda index: self.open(index.row(), True))
         self.grid.menuRequested.connect(self.context)
-        self.view_btn = button("", lambda: self.open(self.grid.currentIndex().row(), False))
-        self.copy_btn = button("", self.copy_selected)
+        self.view_btn = IconButton("view", lambda: self.open(self.grid.currentIndex().row(), False))
+        self.copy_btn = IconButton("copy", self.copy_selected)
+        self.settings_btn = IconButton("settings", self.show_search_settings)
+        self.settings_popup = QFrame(self, Qt.Popup)
+        self.settings_popup.setFrameShape(QFrame.StyledPanel)
+        popup = QVBoxLayout(self.settings_popup)
+        popup.addWidget(row(self.weight_label, self.weight, self.weight_value))
+        popup.addWidget(row(self.limit_label, None, self.limit))
+        self.history_row = row(self.back_btn, self.history_strip, self.forward_btn, self.chain_count, self.stack_btn)
         self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
-        self.layout_box.addWidget(row(self.weight_label, self.weight, self.weight_value,
-                                       self.limit_label, self.limit))
-        self.layout_box.addWidget(row(self.mode_box, self.mode_help, self.chain_btn))
-        self.layout_box.addWidget(row(self.back_btn, self.history_box))
+        self.manual = ManualButton("similar")
+        self.layout_box.addWidget(row(self.preset_box, self.mode_box, self.settings_btn, self.manual))
+        self.layout_box.addWidget(self.history_row)
         self.layout_box.addWidget(self.grid, 1)
-        self.layout_box.addWidget(row(self.view_btn, self.copy_btn))
         self.zoom_controls = ThumbnailZoom(self.grid)
-        self.add_progress(self.stop_btn, self.zoom_controls)
+        self.add_progress(self.stop_btn, self.view_btn, self.copy_btn, self.zoom_controls)
         self.refresh_language()
+
+    def show_search_settings(self):
+        show_popup(self.settings_popup, self.settings_btn)
+        self.weight.setFocus()
 
     def refresh_language(self):
         self.setTitle(t("picker.title"))
         self.zoom_controls.refresh_language()
-        self.back_btn.setToolTip(t("common.back"))
-        self.history_box.setPlaceholderText(t("match.history"))
+        self.back_btn.describe("common.back")
+        self.settings_btn.describe("common.settings")
+        self.stack_btn.describe("match.stack")
+        self.history_strip.setAccessibleName(t("match.history"))
+        self.forward_btn.describe("common.forward")
+        self.preset_box.setAccessibleName(t("match.preset"))
+        self.preset_box.setToolTip(t("match.preset"))
+        for i, key in enumerate(PRESETS):
+            self.preset_box.setItemText(i, t("preset."+key))
+            if key == "avatar":
+                self.preset_box.setItemData(i, t("picker.avatar_hint"), Qt.ToolTipRole)
+        for i, entry in enumerate(self.history):
+            self.history_strip.item(i).setToolTip(self.history_tip(entry))
         for i, key in enumerate(MODES):
             self.mode_box.setItemText(i, t("match."+key))
         self.refresh_mode_flows()
         self.refresh_actions()
         self.log_btn.refresh_language()
+        self.manual.refresh_language()
         self.query.setPlaceholderText(t("picker.query_label"))
-        self.browse.setToolTip(t("common.browse"))
-        self.run_btn.setText(t("picker.run"))
+        self.browse.describe("common.browse")
+        self.run_btn.describe("picker.run")
         self.refresh_stop()
         self.weight_label.setText(t("picker.alpha_label"))
         self.weight.setAccessibleName(t("picker.alpha_label"))
         self.limit_label.setText(t("picker.top_label"))
-        self.view_btn.setText(t("picker.view_all_left"))
-        self.copy_btn.setText(t("picker.copy_selected"))
+        self.limit.setAccessibleName(t("picker.top_label"))
+        self.view_btn.describe("picker.view_all_left")
+        self.copy_btn.describe("picker.copy_selected")
+
+    def apply_preset(self, index):
+        key = tuple(PRESETS)[index]
+        self.weight.setValue(PRESETS[key])
+        if self.current and self.query.text() == str(self.current.source):
+            self.start(chain=True)
 
     def pick(self):
         path, _ = QFileDialog.getOpenFileName(self, t("picker.choose_dialog_title"),
@@ -730,16 +1923,15 @@ class PickerPane(WorkerPane):
         self.update_mode_help()
 
     def update_mode_help(self):
-        self.mode_help.setToolTip(self.mode_box.currentData(Qt.ToolTipRole))
-        self.mode_help.setAccessibleName(self.mode_box.currentText())
-        self.mode_help.setAccessibleDescription(self.mode_box.currentData(Qt.AccessibleDescriptionRole))
+        self.mode_box.setToolTip(self.mode_box.currentData(Qt.ToolTipRole))
+        self.mode_box.setAccessibleName(self.mode_box.currentText())
+        self.mode_box.setAccessibleDescription(self.mode_box.currentData(Qt.AccessibleDescriptionRole))
 
     def context(self, number, pos):
-        extra = [(t("picker.open_in_viewer"), lambda: self.open(number, True)),
-                 (t("picker.copy_selected"), self.copy_selected)]
         path = self.items[number][1]
-        extra.extend(self.viewer.image_navigation_actions(path))
-        image_menu(self, pos, path, self.search, extra, trash=self.viewer.trash_image)
+        image_menu(self, pos, path, self.search, self.viewer.image_navigation_actions(path),
+                   open_viewer=lambda: self.open(number, True),
+                   file_action=(t("picker.copy_selected"), self.copy_selected), trash=self.viewer.trash_image)
 
     def trash_current(self):
         index = self.grid.currentIndex()
@@ -756,14 +1948,14 @@ class PickerPane(WorkerPane):
             entry = self.history[i]
             if entry.source == path:
                 self.history.pop(i)
-                self.history_box.removeItem(i)
+                self.history_strip.takeItem(i)
                 continue
             entry.items = [item for item in entry.items if item[1] != path]
-            self.history_box.setItemText(i, self.search_summary(entry))
+            self.history_strip.item(i).setText(self.search_summary(entry))
         if self.current and self.current.source == path:
             self.present(None)
             self.status.clear()
-            self.history_box.setCurrentIndex(-1)
+            self.history_strip.setCurrentRow(-1)
         elif self.current:
             self.present(self.current)
             if self.items:
@@ -777,13 +1969,23 @@ class PickerPane(WorkerPane):
 
     def refresh_actions(self):
         idle = self.run_btn.isEnabled()
-        self.back_btn.setEnabled(idle and self.history_box.currentIndex() > 0)
-        self.history_box.setEnabled(idle and bool(self.history))
-        self.chain_btn.setEnabled(idle and bool(self.items))
+        number = self.history_strip.currentRow()
+        self.back_btn.setEnabled(idle and (number > 0 or (number < 0 and bool(self.history))))
+        self.forward_btn.setEnabled(idle and 0 <= number < len(self.history)-1)
+        self.history_row.setVisible(len(self.history) > 1 or (idle and bool(self.history) and not self.current))
+        self.history_strip.setEnabled(idle)
+        self.preset_box.setEnabled(idle)
+        self.settings_btn.setEnabled(idle)
+        self.view_btn.setVisible(idle)
+        self.copy_btn.setVisible(idle)
+        if not idle:
+            self.settings_popup.hide()
+        self.stack_btn.setEnabled(idle)
         for widget in (self.mode_box, self.weight, self.limit, self.query, self.browse):
             widget.setEnabled(idle)
         depth = len(self.current.trail)-1 if self.current else 0
-        self.chain_btn.setText(t("match.chain", n=depth))
+        self.chain_count.setVisible(depth > 0)
+        self.chain_count.setText(t("match.chain", n=depth))
 
     def update_exploration(self):
         self.grid.viewport().update()
@@ -823,27 +2025,38 @@ class PickerPane(WorkerPane):
     def reset_searches(self):
         self.generation += 1
         self.history.clear()
-        self.history_box.clear()
+        self.history_strip.clear()
         self.present(None)
 
-    def chain(self):
-        row_index = self.grid.currentIndex().row()
-        if 0 <= row_index < len(self.items):
-            self.search(self.items[row_index][1])
+    def stack_history(self, stacked):
+        strip = self.history_strip
+        strip.setWrapping(stacked)
+        strip.setResizeMode(QListWidget.Adjust)
+        strip.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if stacked else Qt.ScrollBarAsNeeded)
+        strip.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if stacked else Qt.ScrollBarAlwaysOff)
+        strip.setFixedHeight(2 * 38 + 2 * strip.frameWidth() if stacked else 58)
+        strip.doItemsLayout()
+        strip.scrollTo(strip.currentIndex())
 
     def back(self):
-        self.restore_search(self.history_box.currentIndex()-1)
+        number = self.history_strip.currentRow()
+        self.restore_search((number if number >= 0 else len(self.history)) - 1)
 
     def restore_search(self, number):
         if not 0 <= number < len(self.history):
             return
-        self.history_box.setCurrentIndex(number)
+        self.history_strip.setCurrentRow(number)
         entry = self.history[number]
         self.query.setText(str(entry.source))
         self.weight.setValue(entry.weight)
+        self.preset_box.setCurrentIndex(tuple(PRESETS).index(entry.preset))
         self.limit.setValue(entry.limit)
         self.mode_box.setCurrentIndex(MODES.index(entry.mode))
         self.present(entry)
+
+    @staticmethod
+    def history_tip(entry):
+        return f"{entry.source}\n{t('preset.'+entry.preset)} · {t('match.'+entry.mode)} · {entry.weight}%"
 
     @staticmethod
     def search_summary(entry):
@@ -867,9 +2080,12 @@ class PickerPane(WorkerPane):
             return
         self.status.setText(t("picker.done_count", count=len(self.items)))
         def loaded(image):
+            pixmap = QPixmap.fromImage(image)
+            for i, item in enumerate(self.history):
+                if item.source == entry.source:
+                    self.history_strip.item(i).setIcon(QIcon(pixmap))
             if self.current is entry:
-                self.matches.reference = QPixmap.fromImage(image)
-                self.history_box.setItemIcon(self.history_box.currentIndex(), QIcon(self.matches.reference))
+                self.matches.reference = pixmap
                 if self.matches.number >= 0:
                     self.matches.delay.start()
         self.tasks.run(partial(preview_image, entry.source), loaded, lambda error: None)
@@ -878,6 +2094,9 @@ class PickerPane(WorkerPane):
         if not self.run_btn.isEnabled():
             return
         settings = self.settings
+        if not settings.image_roots:
+            self.status.setText(t("settings.no_folder"))
+            return
         query = self.query.text().strip().strip('"')
         if not query:
             self.query.setFocus()
@@ -896,7 +2115,14 @@ class PickerPane(WorkerPane):
                 return
             if YesNoDialog.ask(self, t("picker.db_missing_title"),
                                t("picker.db_missing_prompt"), QMessageBox.Yes) == QMessageBox.Yes:
-                self.classifier.start(self.start)
+                pending = self.generation
+
+                def resume():
+                    # A live search may have consumed the request before analysis ended.
+                    if pending == self.generation and self.query.text().strip().strip('"') == query:
+                        self.start(chain=chain)
+
+                self.classifier.start(resume)
             return
         mode = MODES[self.mode_box.currentIndex()]
         if mode == "liked" and not any(key.startswith("photo:") for key in self.viewer.collection.favorites):
@@ -906,11 +2132,13 @@ class PickerPane(WorkerPane):
             self.status.setText(t("viewer.collecting"))
             return
         weight, limit = self.weight.value(), self.limit.value()
+        preset = tuple(PRESETS)[self.preset_box.currentIndex()]
         previous = self.current.trail if chain and self.current else ()
         source = Path(query).absolute()
+        self.generation += 1
         generation = self.generation
         self.present(None)
-        self.history_box.setCurrentIndex(-1)
+        self.history_strip.setCurrentRow(-1)
 
         query_prefix = t("picker.query_label") + " "
 
@@ -924,7 +2152,7 @@ class PickerPane(WorkerPane):
         pool_size = candidate_count(mode, limit)
         work = partial(run_similar_search_process, query, db, str(weight / 100),
                        str(pool_size), Path(settings.img_dir), report, settings=settings, live=live,
-                       cancel_event=self.cancel_event)
+                       cancel_event=self.cancel_event, session=self.search_session, preset=preset)
 
         def done(result):
             if settings is not self.settings or generation != self.generation:
@@ -945,15 +2173,18 @@ class PickerPane(WorkerPane):
                 return
             filtered = filter_results(items, source, mode, limit, self.viewer.collection,
                                       self.viewer._tag_index)
-            trail = (*previous, source) if source not in previous else (source,)
-            entry = Search(source, weight, limit, mode, filtered, trail)
+            if previous and previous[-1] == source:
+                trail = previous
+            else:
+                trail = (*previous, source) if source not in previous else (source,)
+            entry = Search(source, weight, limit, mode, filtered, trail, preset)
             self.history.append(entry)
             if len(self.history) > 30:
                 self.history.pop(0)
-                self.history_box.removeItem(0)
-            self.history_box.addItem(self.search_summary(entry))
-            self.history_box.setCurrentIndex(len(self.history)-1)
-            self.history_box.setItemData(len(self.history)-1, str(source), Qt.ToolTipRole)
+                self.history_strip.takeItem(0)
+            self.history_strip.addItem(self.search_summary(entry))
+            self.history_strip.setCurrentRow(len(self.history)-1)
+            self.history_strip.currentItem().setToolTip(self.history_tip(entry))
             self.present(entry)
 
         self.run(work, done, t("picker.searching_status"))

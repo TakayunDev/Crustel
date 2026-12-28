@@ -163,6 +163,11 @@ def apply_theme(app, theme="system"):
             padding: 3px 7px; font-size: 12px; border-radius: 4px;
         }}
         QPushButton#logButton:!checked {{ color: {link}; border-color: {link}; }}
+        QPushButton#analysisSection {{
+            background: transparent; border: none; color: {link}; font-weight: 600;
+            text-align: left; padding: 0 6px;
+        }}
+        QPushButton#analysisSection:hover, QPushButton#analysisSection:focus {{ background: {hover}; }}
         QPushButton#logDisclosure {{
             background: {tool_bg}; color: {muted}; border: none;
             padding: 1px 8px; font-size: 11px; font-weight: 400;
@@ -189,6 +194,10 @@ def apply_theme(app, theme="system"):
         }}
         QLabel[muted="true"] {{ color: {muted}; }}
         QWidget#imageDetails {{ background: {content}; border-radius: 8px; }}
+        QLabel#similarityPreview {{
+            background: {card}; border: 1px solid {border}; border-radius: 6px;
+        }}
+        QLabel#similarityPreview QLabel {{ color: {fg}; background: transparent; }}
         QTextBrowser#imageTags {{ background: transparent; border: none; padding: 0; }}
         QPushButton#tagMore {{
             padding: 1px 8px; color: {fg}; background: {button_bg}; border: 1px solid {border};

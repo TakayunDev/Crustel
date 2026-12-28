@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
+<title>紫の夕空と窓辺</title>
+<rect width="800" height="500" fill="#aa99ed"/>
+<circle cx="173" cy="158" r="61" fill="#ffe2be"/>
+<path fill="#e4cdf8" d="M0 195Q51 142 103 195Q126 163 157 202H0M196 277Q220 240 258 259Q296 193 373 277Z"/>
+<path fill="#8076c6" d="M0 365Q180 287 383 370T800 301V500H0Z"/>
+<path fill="#564e94" d="M0 404Q135 321 365 398T800 342V500H0Z"/>
+<path fill="#383761" d="M310 0H327V500H310ZM0 442H800V500H0Z"/>
+<g transform="translate(545 258) scale(1.0715999999999999) rotate(-5)">
+<path fill="#423860" d="M-99 0C-99-135 99-135 99 0C100 45 117 84 77 95Q47 105 0 100Q-47 105-77 95C-117 84-100 45-99 0"/>
+<g transform="scale(-1 1)">
+<path fill="#423860" d="M29-78C48-99 80-129 91-119C103-108 100-59 90-28Z"/>
+<path fill="#f39591" d="M49-79Q85-116 85-98Q88-75 81-53Q67-69 49-79"/>
+</g>
+<g transform="scale(1 1)">
+<path fill="#423860" d="M29-78C48-99 80-129 91-119C103-108 100-59 90-28Z"/>
+<path fill="#f39591" d="M49-79Q85-116 85-98Q88-75 81-53Q67-69 49-79"/>
+</g>
+<path fill="#f5be75" d="M-142 420C-128 210-157 110-39 95Q0 91 39 95C157 110 128 210 142 420Z"/>
+<path fill="#fff3d7" d="M-41 96Q0 152 41 96Q0 83-41 96"/>
+<path fill="#ffe0c6" d="M-23 53H23V98Q0 120-23 98Z"/>
+<path fill="#ffe0c6" d="M-81-4C-80-97 80-97 81-4C85 44 54 70 0 75C-54 70-85 44-81-4"/>
+<path fill="#423860" d="M-86 37Q-72 26-70-12Q-51-9-34-17Q-37-25-32-33Q-30-11 17-14Q27-21 28-35Q33-8 68-12Q71 19 86 35C113-138-113-138-86 37"/>
+<g transform="translate(-33 13)">
+<ellipse cx="-15" cy="19" rx="12" ry="6" fill="#ffb1a0"/>
+<ellipse rx="8" ry="12" fill="#312d45"/>
+<circle cx="-2" cy="-5" r="3" fill="white"/>
+</g>
+<g transform="translate(33 13)">
+<ellipse cx="15" cy="19" rx="12" ry="6" fill="#ffb1a0"/>
+<ellipse rx="8" ry="12" fill="#312d45"/>
+<circle cx="-2" cy="-5" r="3" fill="white"/>
+</g>
+<path d="M-9 37Q0 46 9 37" stroke="#a55350" stroke-linecap="round" fill="none" stroke-width="4"/>
+</g>
+<path fill="#292949" d="M0 420H333V500H0ZM139 420Q78 420 67 362Q129 360 139 420M139 420Q142 345 217 341Q212 407 139 420M800 0H629Q652 70 724 41Q710 96 764 129L800 95Z"/>
+<g transform="translate(240 84) scale(0.69) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+<g transform="translate(405 169) scale(0.8) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+</svg>

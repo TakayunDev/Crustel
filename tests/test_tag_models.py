@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -14,6 +16,67 @@ from crustel.core.config_manager import DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG
 
 
 class TagModelTests(TestCase):
+    def test_category_evidence(self):
+        def classify(**scores):
+            tags = {name: i for i, name in enumerate(scores)}
+            row = np.array(list(scores.values()), dtype=np.float32)
+            subject = classifier.classify_subject(row, tags)
+            return subject, classifier.classify_event_or_clothing(row, tags, subject)
+
+        self.assertEqual(classify(no_humans=.9, solo=.3, forest=.9, night=.8),
+                         ("01_scenery_or_other", "scenery_nature"))
+        self.assertEqual(classify(**{"4boys": .8, "indoors": .8, "smile": .9}),
+                         ("00_character", "other_outfit"))
+        self.assertEqual(classify(solo=.9, beach=.4, kimono=.94)[1], "kimono_wafuku")
+        self.assertEqual(classify(solo=.9, christmas_tree=.93, hoodie=.55)[1],
+                         "event_christmas_tree_decor")
+        self.assertEqual(classify(solo=.9, cat_ears=.92, bed=.9, indoors=.95)[1][:4], "cat_")
+
+    def test_category_views(self):
+        from crustel.core.category_views import category_pair
+        for scores, expected in [
+            ({"1girl": .9, "1boy": .9}, "pair"),
+            ({"3boys": .8, "2boys": .5}, "many"),
+            ({"1girl": .8, "multiple_boys": .85}, "multiple"),
+            ({"no_humans": .9, "solo": .45}, "none"),
+            ({"solo": .34}, "unknown"),
+        ]:
+            self.assertEqual(category_pair("people", scores)[0], expected)
+        self.assertEqual(category_pair("place", {"outdoors": .9, "beach": .75, "sunset": .8}),
+                         ("water", "sunset"))
+        self.assertEqual(category_pair("outfit", {"shirt": .9, "maid": .8}), ("costume", "maid"))
+
+    def test_cloud_file_attributes(self):
+        from crustel.core.library_cache import is_local_file
+        path = Path("photo.png")
+        for flags in (0, 0x100000, stat.FILE_ATTRIBUTE_OFFLINE, 0x40000, 0x400000):
+            info = SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=flags)
+            with self.subTest(flags=flags), patch.object(Path, "stat", return_value=info):
+                self.assertEqual(is_local_file(path), flags in (0, 0x100000))
+
+    @patch.object(classifier, "get_device", return_value="cpu")
+    @patch.object(classifier, "extract_wd_features")
+    def test_online_only_images_survive_rebuild(self, extract, _device):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "photos.npz"
+            local, remote, unseen = (root / name for name in ("a.png", "b.png", "c.png"))
+            for path in (local, remote, unseen):
+                path.touch()
+            classifier.save_cache(db, [remote], np.array([[.8]], dtype=np.float16),
+                                  ["sky"], ["a"], ["b"], ["c"])
+            extract.return_value = ([local], np.array([[.5]], dtype=np.float16), ["sky"])
+            with patch.object(classifier, "is_local_file", side_effect=lambda p: p == local):
+                classifier.main(root, db, use_cache=False)
+                self.assertEqual(extract.call_args.args[0], [local])
+                self.assertEqual(classifier._load_features(db)[0], [local, remote])
+                local.unlink()
+                classifier.main(root, db, use_cache=False)
+                extract.assert_called_once()
+                paths, matrix, _ = classifier._load_features(db)
+                self.assertEqual(paths, [remote])
+                self.assertAlmostEqual(float(matrix[0, 0]), .8, places=3)
+
     def test_cpu_lite_reuses_vit_weights_and_quantizes_linear_layers(self):
         from crustel.core.config_manager import CPU_LITE_MODEL
         from crustel.core.app_logic import redownload_tag_model

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
+<title>月夜に手を振る</title>
+<rect width="800" height="500" fill="#453551"/>
+<circle cx="400" cy="275" r="242" fill="#ffce77"/>
+<g transform="translate(98 95) scale(1) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+<g transform="translate(690 132) scale(1.5) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+<g transform="translate(186 191) scale(0.65) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+<g transform="translate(62 350) scale(0.6) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+<g transform="translate(583 52) scale(0.6) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+<g transform="translate(735 389) scale(0.8) rotate(0)">
+<path fill="#fff3d7" d="M0-20Q3-3 16 0Q3 3 0 20Q-3 3-16 0Q-3-3 0-20"/>
+</g>
+<path fill="#92606a" d="M0 401Q120 350 330 433T800 372V500H0Z"/>
+<g transform="translate(400 273) scale(1.3347999999999998) rotate(6)">
+<path fill="#312d45" d="M-99 0C-99-135 99-135 99 0C100 45 117 84 77 95Q47 105 0 100Q-47 105-77 95C-117 84-100 45-99 0"/>
+<g transform="scale(-1 1)">
+<path fill="#312d45" d="M29-78C48-99 80-129 91-119C103-108 100-59 90-28Z"/>
+<path fill="#f39591" d="M49-79Q85-116 85-98Q88-75 81-53Q67-69 49-79"/>
+</g>
+<g transform="scale(1 1)">
+<path fill="#312d45" d="M29-78C48-99 80-129 91-119C103-108 100-59 90-28Z"/>
+<path fill="#f39591" d="M49-79Q85-116 85-98Q88-75 81-53Q67-69 49-79"/>
+</g>
+<path fill="#e87361" d="M-142 420C-128 210-157 110-39 95Q0 91 39 95C157 110 128 210 142 420Z"/>
+<path fill="#fff3d7" d="M-41 96Q0 152 41 96Q0 83-41 96"/>
+<path fill="#ffe0c6" d="M-23 53H23V98Q0 120-23 98Z"/>
+<path fill="#ffe0c6" d="M-81-4C-80-97 80-97 81-4C85 44 54 70 0 75C-54 70-85 44-81-4"/>
+<path fill="#312d45" d="M-86 31Q-73 21-70-7Q-46-6-21-28Q-26-17-34-12Q3-17 17-44Q24-14 66-8Q71 24 87 37C106-134-106-134-86 31"/>
+<g transform="translate(-33 13)">
+<ellipse cx="-15" cy="19" rx="12" ry="6" fill="#ffb1a0"/>
+<path d="M-11 3Q-1-12 11 3" stroke="#312d45" stroke-linecap="round" stroke-width="5" fill="none"/>
+</g>
+<g transform="translate(33 13)">
+<ellipse cx="15" cy="19" rx="12" ry="6" fill="#ffb1a0"/>
+<path d="M-11 3Q-1-12 11 3" stroke="#312d45" stroke-linecap="round" stroke-width="5" fill="none"/>
+</g>
+<path fill="#b95858" d="M-13 34Q0 37 13 34C10 53-10 53-13 34"/>
+</g>
+<g transform="translate(187 289) scale(1.14) rotate(-24)">
+<path fill="#ffe0c6" d="M-23 55Q-20 31-32 15L-42-3C-47-15-36-20-29-11L-23-3L-26-31Q-26-46-15-41Q-11-39-9-15L-8-44Q-6-57 4-51Q8-49 7-17L11-39Q16-52 24-42Q26-39 21-12L26-24Q33-35 39-25Q41-18 34 8Q31 21 22 33L22 54Z"/>
+<path fill="#e87361" d="M-30 40Q-1 47 30 40C40 40 31 55 38 82C61 181 59 237 0 238C-59 237-61 181-38 82C-31 55-40 40-30 40Z"/>
+<path fill="#fff3d7" d="M-34 53Q0 60 34 53L34 60Q0 67-34 60Z"/>
+</g>
+<g transform="translate(601 322) scale(1.14) rotate(21)">
+<path fill="#ffe0c6" d="M-23 55Q-20 31-32 15L-42-3C-47-15-36-20-29-11L-23-3L-26-31Q-26-46-15-41Q-11-39-9-15L-8-44Q-6-57 4-51Q8-49 7-17L11-39Q16-52 24-42Q26-39 21-12L26-24Q33-35 39-25Q41-18 34 8Q31 21 22 33L22 54Z"/>
+<path fill="#e87361" d="M-30 40Q-1 47 30 40C40 40 31 55 38 82C61 181 59 237 0 238C-59 237-61 181-38 82C-31 55-40 40-30 40Z"/>
+<path fill="#fff3d7" d="M-34 53Q0 60 34 53L34 60Q0 67-34 60Z"/>
+</g>
+</svg>

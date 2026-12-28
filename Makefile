@@ -34,7 +34,9 @@ check-deps:
 setup.iss: packaging/setup.iss.in scripts/make_version.py scripts/make_setup.py
 	"$(PYTHON)" scripts/make_setup.py --dist-dir "$(DIST_DIR)"
 
-installer: build setup.iss
+installer: build
+	"$(PYTHON)" scripts/qt_sources.py
+	"$(PYTHON)" scripts/make_setup.py --dist-dir "$(DIST_DIR)"
 	"$(ISCC)" -Q build/setup.iss
 
 clean:

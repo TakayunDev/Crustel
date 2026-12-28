@@ -3,15 +3,18 @@
 
 """Shared UI helpers and a GUI-thread dispatcher for background work."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from functools import partial
+import re
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Signal, Qt
-from PySide6.QtGui import QKeySequence, QPainter
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy,
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Signal, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter, QPen, QTextCursor
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
-from crustel.core.i18n_manager import t
+from crustel.core.i18n_manager import get_language, t
+from crustel.ui.image_grid import decode
 
 
 class YesNoDialog(QMessageBox):
@@ -60,6 +63,101 @@ class YesNoDialog(QMessageBox):
         return result
 
 
+class IconButton(QPushButton):
+    """Small palette-aware controls for image browsing and similarity search."""
+
+    def __init__(self, symbol, callback=None):
+        super().__init__()
+        self.symbol = symbol
+        self.setFixedSize(30, 30)
+        self.setStyleSheet("padding: 0;")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAutoDefault(False)
+        if callback:
+            self.clicked.connect(lambda: callback())
+
+    def describe(self, key):
+        self.setToolTip(t(key))
+        self.setAccessibleName(t(key))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.translate(15, 15)
+            p.setPen(QPen(self.palette().buttonText().color(), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            if self.symbol == "search":
+                p.drawEllipse(-8, -8, 12, 12)
+                p.drawLine(3, 3, 8, 8)
+            elif self.symbol in ("rotate_left", "rotate_right"):
+                if self.symbol == "rotate_right":
+                    p.scale(-1, 1)
+                p.drawArc(-7, -7, 14, 14, 145 * 16, -285 * 16)
+                p.drawPolyline([QPoint(-7, -9), QPoint(-7, -3), QPoint(-1, -3)])
+            elif self.symbol == "calendar":
+                p.drawRoundedRect(-8, -7, 16, 15, 2, 2)
+                p.drawLine(-8, -2, 8, -2)
+                for x in (-4, 4):
+                    p.drawLine(x, -9, x, -5)
+                for x in (-4, 0, 4):
+                    p.drawPoint(x, 3)
+            elif self.symbol == "grid":
+                for x in (-8, 2):
+                    for y in (-8, 2):
+                        p.drawRoundedRect(x, y, 6, 6, 1, 1)
+            elif self.symbol == "info":
+                p.drawEllipse(-8, -8, 16, 16)
+                p.drawPoint(0, -4)
+                p.drawLine(0, -1, 0, 4)
+            elif self.symbol == "folder":
+                p.drawPolygon([QPoint(x, y) for x, y in
+                               [(-9, -7), (-3, -7), (0, -4), (9, -4), (9, 7), (-9, 7)]])
+                p.drawLine(-9, -1, 9, -1)
+            elif self.symbol == "down":
+                p.drawLine(-5, -2, 0, 3)
+                p.drawLine(0, 3, 5, -2)
+            elif self.symbol == "more":
+                p.setPen(Qt.NoPen)
+                p.setBrush(self.palette().buttonText())
+                for x in (-6, 0, 6):
+                    p.drawEllipse(x - 2, -2, 4, 4)
+            elif self.symbol == "settings":
+                p.drawEllipse(-6, -6, 12, 12)
+                p.drawEllipse(-2, -2, 4, 4)
+                for _ in range(8):
+                    p.drawLine(0, -6, 0, -8)
+                    p.rotate(45)
+            elif self.symbol == "view":
+                p.drawRoundedRect(-9, -7, 18, 14, 2, 2)
+                p.drawEllipse(3, -4, 2, 2)
+                p.drawPolyline([QPoint(-8, 5), QPoint(-2, -1), QPoint(5, 6)])
+            elif self.symbol == "copy":
+                p.drawRoundedRect(-4, -4, 11, 13, 2, 2)
+                p.drawPolyline([QPoint(-7, 4), QPoint(-8, 4), QPoint(-8, -8), QPoint(3, -8), QPoint(3, -7)])
+            elif self.symbol == "stack":
+                p.drawPolygon([QPoint(0, -8), QPoint(9, -4), QPoint(0, 0), QPoint(-9, -4)])
+                for y in (0, 4):
+                    p.drawPolyline([QPoint(-9, y), QPoint(0, y+4), QPoint(9, y)])
+            elif self.symbol in ("back", "forward"):
+                if self.symbol == "forward":
+                    p.rotate(180)
+                p.drawPolyline([QPoint(3, -6), QPoint(-3, 0), QPoint(3, 6)])
+
+
+def show_popup(popup, anchor, *, align_left=False):
+    """Align a floating panel with its button, keeping it on the same screen."""
+    popup.adjustSize()
+    origin = anchor.mapToGlobal(QPoint(0, 0))
+    screen = anchor.screen().availableGeometry()
+    x = origin.x() if align_left else origin.x() + anchor.width() - popup.width()
+    x = min(x, screen.right() - popup.width() + 1)
+    y = origin.y() + anchor.height() + 4
+    if y + popup.height() > screen.bottom() + 1:
+        y = origin.y() - popup.height() - 4
+    popup.move(max(screen.left(), x), max(screen.top(), y))
+    popup.show()
+
+
 class ThemedComboBox(QComboBox):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -70,16 +168,29 @@ class ThemedComboBox(QComboBox):
 class Tasks(QObject):
     completed = Signal(object, object, object)
 
-    def __init__(self, parent):
+    def __init__(self, parent, limits):
         super().__init__(parent)
         self.pool = ThreadPoolExecutor(max_workers=4)
+        self.configure(limits)
+        # A visible photo must not wait behind the thumbnail and library queues.
+        self.photos = ThreadPoolExecutor(max_workers=3, thread_name_prefix="photo")
         self.closed = False
         self.completed.connect(self._deliver, Qt.QueuedConnection)
 
-    def run(self, work, done, failed=None):
+    def configure(self, limits):
+        self.limits = limits
+        if getattr(self, "thumbnail_workers", None) != limits.thumbnails:
+            previous = getattr(self, "thumbnails", None)
+            self.thumbnail_workers = limits.thumbnails
+            self.thumbnails = ThreadPoolExecutor(max_workers=limits.thumbnails, thread_name_prefix="thumb")
+            if previous:
+                # Queued thumbnail callbacks still own entries in ImageList.pending.
+                previous.shutdown(wait=False)
+
+    def run(self, work, done, failed=None, *, executor=None):
         if self.closed:
             return
-        future = self.pool.submit(work)
+        future = (executor or self.pool).submit(work)
         future.add_done_callback(partial(self._finish, done, failed))
         return future
 
@@ -101,6 +212,8 @@ class Tasks(QObject):
 
     def stop(self):
         self.closed = True
+        self.thumbnails.shutdown(wait=False, cancel_futures=True)
+        self.photos.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=False, cancel_futures=True)
 
 
@@ -118,6 +231,27 @@ def button(text, callback, primary=False):
     widget.setProperty("primary", primary)
     widget.clicked.connect(lambda checked=False: callback())
     return widget
+
+
+def open_manual(page=""):
+    language = "" if get_language() == "ja" else "en/"
+    url = QUrl(f"https://takayundev.github.io/Crustel/{language}" + (f"{page}/" if page else ""))
+    if not QDesktopServices.openUrl(url):
+        QMessageBox.information(None, t("menu.manual"), url.toString())
+
+
+class ManualButton(QPushButton):
+    def __init__(self, page):
+        super().__init__("?")
+        self.setAutoDefault(False)
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(lambda: open_manual(page))
+        self.refresh_language()
+
+    def refresh_language(self):
+        self.setToolTip(t("menu.manual"))
+        self.setAccessibleName(t("menu.manual"))
 
 
 class ThumbnailZoom(QWidget):
@@ -152,6 +286,47 @@ class ThumbnailZoom(QWidget):
         for btn, key in ((self.less, "common.zoom_out"), (self.more, "common.zoom_in")):
             btn.setToolTip(t(key))
             btn.setAccessibleName(t(key))
+
+
+class AnalysisLog(QPlainTextEdit):
+    """Keep stage changes and errors, replacing only consecutive progress lines."""
+    def __init__(self):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setMaximumBlockCount(1200)
+        self.setMaximumHeight(104)
+        self.setMinimumHeight(55)
+        self.hide()
+        self.stage = None
+        self.toggle = LogButton(compact=True)
+        self.toggle.toggled.connect(self.setVisible)
+
+    def add_to(self, layout):
+        layout.addWidget(self.toggle)
+        layout.addWidget(self)
+
+    def appendPlainText(self, text, stage=None):
+        text = text.strip()
+        if not text:
+            return
+        if stage is None:
+            text = re.sub(r"\[[=>. -]+\]\s*(?=\d+(?:\.\d+)?%)", "", text)
+            match = re.match(r"^(.*?)\s*\d+(?:\.\d+)?%\s*(?:\||\([\d,]+/)", text)
+            if match:
+                stage = match[1]
+                text = re.sub(r"%\s*\|[^|]*\|", "%  ", text, count=1)
+        scroll = self.verticalScrollBar()
+        position = scroll.value()
+        follow = position == scroll.maximum()
+        line = f"{datetime.now():%H:%M:%S}   {text}"
+        if stage is not None and self.stage == stage and not self.document().isEmpty():
+            cursor = QTextCursor(self.document().lastBlock())
+            cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+            cursor.insertText(line)
+        else:
+            super().appendPlainText(line)
+        self.stage = stage
+        scroll.setValue(scroll.maximum() if follow else position)
 
 
 class LogButton(QPushButton):
@@ -225,14 +400,33 @@ def invoke(parent, callback):
         QMessageBox.warning(parent, t("common.error"), str(exc))
 
 
-def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None):
+def open_default(path):
+    if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.absolute()))):
+        raise OSError(t("viewer.open_failed", path=path))
+
+
+def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None,
+               open_viewer=None, file_action=None, face_actions=()):
     menu = QMenu(parent)
-    for title, callback in extra:
+    for title, callback in face_actions:
         menu.addAction(title, callback)
+    if face_actions:
+        menu.addSeparator()
+    menu.addAction(t("viewer.copy_image"), lambda: parent.tasks.run(
+        partial(decode, path), QGuiApplication.clipboard().setImage))
     menu.addAction(t("viewer.ctx_find_similar"), lambda: similar(path))
-    menu.addSeparator()
+    opening = menu.addMenu(t("common.open"))
+    if open_viewer:
+        opening.addAction(t("picker.open_in_viewer"), open_viewer)
+    opening.addAction(t("viewer.open_default"), lambda: invoke(parent, partial(open_default, path)))
     for title, callback in image_actions.menu_items(path):
-        menu.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
+        opening.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
+    if extra:
+        related = menu.addMenu(t("viewer.related"))
+        for title, callback in extra:
+            related.addAction(title, callback)
+    if file_action:
+        menu.addAction(*file_action)
     if trash is not None:
         menu.addSeparator()
         menu.addAction(t("viewer.trash") + "\tDel", lambda: trash(path, parent))

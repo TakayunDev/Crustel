@@ -2,15 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """PySide6 viewer and image details."""
+from dataclasses import dataclass
+from datetime import date
 from functools import partial
 from html import escape
 from pathlib import Path
 import re
+from threading import Event
+from time import monotonic
 
-from PySide6.QtCore import QEvent, QFile, QSize, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QApplication, QCompleter, QGridLayout, QGroupBox, QLineEdit, QMenu, QMessageBox, QSizePolicy,
+    QApplication, QCheckBox, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
+    QLineEdit, QMenu, QMessageBox, QSizePolicy,
     QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -20,11 +25,13 @@ from crustel.collection.memory_collection import Card, Collection, scan_library
 from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
 from crustel.collection.discoveries import combo, discover, level
 from crustel.core.app_logic import scan_images_and_groups
-from crustel.core.i18n_manager import folder_title, t
+from crustel.core.library_cache import local_stat
+from crustel.core.i18n_manager import folder_title, get_language, t
 from crustel.ui.image_grid import ImageGrid, Photo, decode
 from crustel.core.image_metadata import read_image_metadata
 from crustel.core.image_tags import matching_images
-from crustel.ui.qt_support import ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
+from crustel.core.tag_aliases import japanese_terms
+from crustel.ui.qt_support import AnalysisLog, IconButton, ManualButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, invoke, label, row
 
 
 VRCHAT_CAPTURE = re.compile(
@@ -43,6 +50,41 @@ def thumbnail_caption(path, badge=""):
 
 SHELVES = ("memories", "worlds", "awards", "favorites")
 CARD_MODES = ("folders", *SHELVES)
+
+
+@dataclass(frozen=True)
+class DateRange:
+    start: date
+    end: date
+
+    def __str__(self):
+        return str(self.start) if self.start == self.end else f"{self.start} – {self.end}"
+
+
+class PhotoCalendar(QCalendarWidget):
+    """Mark days that have photos without formatting every date in the library."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.days = set()
+        self.period = None
+        self.anchor = None
+        self.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
+        self.setDateEditEnabled(False)
+
+    def paintCell(self, painter, rect, day):
+        super().paintCell(painter, rect, day)
+        value = day.toPython()
+        if self.period and self.period.start <= value <= self.period.end:
+            color = self.palette().highlight().color()
+            color.setAlpha(65)
+            painter.fillRect(rect, color)
+        if value in self.days:
+            painter.save()
+            painter.setPen(Qt.NoPen)
+            palette = self.palette()
+            painter.setBrush(palette.highlightedText() if day == self.selectedDate() else palette.highlight())
+            painter.drawEllipse(QPoint(rect.center().x(), rect.bottom() - 3), 2, 2)
+            painter.restore()
 
 
 class ShelfButton(QPushButton):
@@ -100,7 +142,46 @@ class ShelfButton(QPushButton):
         painter.drawPath(self.symbol)
 
 
+class TagNames(QStringListModel):
+    """Keep the English tag in EditRole while matching bilingual display labels."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.translations = {}
+
+    def terms(self, name):
+        return japanese_terms(name) or ((self.translations[name],) if name in self.translations else ())
+
+    def data(self, index, role=Qt.DisplayRole):
+        original = super().data(index, role)
+        if role == Qt.DisplayRole and original:
+            terms = self.terms(original)
+            if terms:
+                return f"{original}  ·  {' / '.join(terms)}"
+        return original
+
+
+class FaceNameEdit(QLineEdit):
+    def event(self, event):
+        if event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.deleteLater()
+
+
 class ViewerPane(QGroupBox):
+    semantic_progress = Signal(object, object)
+    semantic_scope = Signal(object, object, int, str)
     similar = Signal(object)
     explored = Signal()
     indexing = Signal(int, int)
@@ -124,30 +205,66 @@ class ViewerPane(QGroupBox):
         self.current_idx = -1
         self.history = []
         self.forward = []
-        self.scan_id = self.detail_id = 0
+        self.scan_id = self.metadata_id = 0
         self.photo_job = self.metadata_job = None
+        self.photo_requests = {}
+        self.photo_key = None
+        self.prefetch_timer = QTimer(self)
+        self.prefetch_timer.setSingleShot(True)
+        self.prefetch_timer.timeout.connect(self.prefetch_photos)
         self.callbacks = []
-        self.back_btn = button("←", self.navigate_back)
-        self.next_btn = button("→", self.navigate_forward)
+        self.back_btn = IconButton("back", self.navigate_back)
+        self.next_btn = IconButton("forward", self.navigate_forward)
         self.folders_btn = ShelfButton("folders", self.show_folders)
         self.combo = ThemedComboBox()
-        self.combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.combo.setMinimumContentsLength(8)
-        self.combo.setSizeAdjustPolicy(ThemedComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.combo.setMinimumWidth(80)
+        self.combo.currentTextChanged.connect(self.combo.setToolTip)
         self.combo.activated.connect(self._on_folder_filter_changed)
-        self.toggle = button("", self.switch_mode)
+        self.toggle = IconButton("view", self.switch_mode)
+        self.semantic_stop = None
+        self.semantic_mode = QCheckBox()
+        self.semantic_mode.toggled.connect(self.search_mode_changed)
+        self.semantic_progress.connect(self.update_semantic_progress)
+        self.semantic_scope.connect(self.show_semantic_scope)
+        self.semantic_status = button("", self.cancel_semantic)
+        self.semantic_status.hide()
+        self.log = AnalysisLog()
+        self.log_btn = self.log.toggle
+        self.semantic_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.tag_input = QLineEdit()
+        self.tag_input.setMinimumWidth(84)
         self.tag_input.setClearButtonEnabled(True)
-        self.tag_names = QStringListModel(self)
+        self.tag_names = TagNames(self)
         self.tag_candidates = QCompleter(self.tag_names, self)
+        self.tag_candidates.setCompletionRole(Qt.DisplayRole)
         self.tag_candidates.setCaseSensitivity(Qt.CaseInsensitive)
         self.tag_candidates.setFilterMode(Qt.MatchContains)
         self.tag_input.setCompleter(self.tag_candidates)
         self.tag_candidates.activated[str].connect(self.search_tag)
         self.tag_input.returnPressed.connect(self.search_tag)
-        self.tag_button = button("", lambda: self.search_tag())
+        self.tag_button = IconButton("search", self.search_tag)
+        self.tag_button.setProperty("primary", True)
+        self.date_btn = IconButton("calendar", self.choose_dates)
+        self.date_popup = QFrame(self, Qt.Popup)
+        self.date_popup.setFrameShape(QFrame.StyledPanel)
+        self.calendar = PhotoCalendar(self.date_popup)
+        self.calendar.clicked.connect(self.show_day)
+        self.calendar.activated.connect(self.show_day)
+        self.range_btn = button("", self.reset_range)
+        self.range_btn.setCheckable(True)
+        self.today_btn = button("", self.show_today)
+        self.date_status = label()
+        self.all_dates = button("", self.show_all_dates)
+        calendar_layout = QVBoxLayout(self.date_popup)
+        calendar_layout.setContentsMargins(5, 5, 5, 5)
+        calendar_layout.addWidget(self.calendar)
+        calendar_layout.addWidget(self.date_status)
+        calendar_layout.addWidget(row(self.range_btn, self.today_btn, self.all_dates))
+        self.date_btn.setEnabled(False)
         self.tag_feedback = label(muted=True)
-        self.tag_input.textChanged.connect(self.tag_feedback.clear)
+        self.tag_feedback.hide()
+        self.tag_input.textChanged.connect(self.tag_feedback.hide)
         self.crumb = label(heading=True)
         self.world_input = QLineEdit()
         self.world_input.setClearButtonEnabled(True)
@@ -168,8 +285,7 @@ class ViewerPane(QGroupBox):
         self.classifier.state_changed.connect(self.sync_analysis_count)
         self.crumb_count.setObjectName("crumbCount")
         self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.meta_btn = button("", self.update_details)
-        self.meta_btn.setCheckable(True)
+        self.meta_btn = IconButton("info", self.show_metadata)
         self.favorite_btn = button("♡", self.toggle_photo_favorite)
         self.favorite_btn.setCheckable(True)
         self.favorite_btn.setFixedSize(24, 24)
@@ -178,7 +294,11 @@ class ViewerPane(QGroupBox):
         self.summary = label(muted=True)
         self.summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.metadata = QTextBrowser()
-        self.metadata.setMaximumHeight(150)
+        self.metadata_popup = QFrame(self, Qt.Popup)
+        self.metadata_popup.setFrameShape(QFrame.StyledPanel)
+        meta_layout = QVBoxLayout(self.metadata_popup)
+        meta_layout.setContentsMargins(6, 6, 6, 6)
+        meta_layout.addWidget(self.metadata)
         self.metadata.setOpenLinks(False)
         self.metadata.anchorClicked.connect(self._open_link)
         self.tags = QTextBrowser()
@@ -188,11 +308,17 @@ class ViewerPane(QGroupBox):
         self.tag_more.setCursor(Qt.PointingHandCursor)
         self.tag_more.hide()
         self.tags_expanded = False
+        self.tag_scroll = 0
         self.tag_width = 0
         self.tags.setOpenLinks(False)
         self.tags.anchorClicked.connect(lambda url: self._open_tag(
             int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier)))
         self.tag_label = label(muted=True)
+        self.translate_tags = QPushButton()
+        self.translate_tags.setCheckable(True)
+        self.translate_tags.setStyleSheet("padding: 1px 5px;")
+        self.translate_tags.toggled.connect(self.update_tag_translation)
+        self.classifier.translated_tags.connect(self.receive_tag_translations)
         self.tag_help = label("?")
         self.tag_help.setObjectName("helpIcon")
         self.tag_help.setFixedSize(18, 18)
@@ -215,17 +341,18 @@ class ViewerPane(QGroupBox):
         block.addWidget(self.meta_btn, 0, 0)
         block.addWidget(self.summary, 0, 1)
         block.addWidget(self.favorite_btn, 0, 2, Qt.AlignRight | Qt.AlignVCenter)
-        block.addWidget(self.metadata, 1, 0, 1, 3)
-        block.addWidget(self.category_title, 2, 0, Qt.AlignCenter)
-        block.addWidget(self.category_label, 2, 1, 1, 2)
-        block.addWidget(row(self.tag_label, self.tag_help), 3, 0, Qt.AlignHCenter | Qt.AlignTop)
-        block.addWidget(self.tags, 3, 1)
-        block.addWidget(self.tag_more, 3, 2, Qt.AlignTop)
+        block.addWidget(self.category_title, 1, 0, Qt.AlignCenter)
+        block.addWidget(self.category_label, 1, 1, 1, 2)
+        block.addWidget(row(self.tag_label, self.translate_tags, self.tag_help), 2, 0, Qt.AlignHCenter | Qt.AlignTop)
+        block.addWidget(self.tags, 2, 1)
+        block.addWidget(self.tag_more, 2, 2, Qt.AlignTop)
         self.tags.setObjectName("imageTags")
         self.tags.document().setDocumentMargin(0)
         self.details.hide()
         self.stack = QStackedWidget()
         self.grid = ImageGrid(tasks, size=136, icon_height=77)
+        self.grid.quick_search = True
+        self.grid.searchRequested.connect(self.similar.emit)
         self.returning_to_photo = False
         self.single_scroll = None
         self.reveal_timer = QTimer(self)
@@ -251,6 +378,23 @@ class ViewerPane(QGroupBox):
         self.notice = CollectionNotice()
         self.level_toast = LevelToast()
         self.photo = Photo()
+        self.rename_hover = QShortcut(QKeySequence("F2"), self.photo)
+        self.rename_hover.setAutoRepeat(False)
+        self.rename_hover.setEnabled(False)
+        self.rename_hover.activated.connect(self.rename_hovered_face)
+        self.classifier.faces_changed.connect(self.refresh_face_labels)
+        self.rotate_left = IconButton("rotate_left", lambda: self.photo.turn(-90))
+        self.rotate_right = IconButton("rotate_right", lambda: self.photo.turn(90))
+        self.face_toggle = QCheckBox()
+        self.face_toggle.setChecked(True)
+        self.face_toggle.setFocusPolicy(Qt.NoFocus)
+        self.face_toggle.toggled.connect(self.refresh_face_labels)
+        self.photo.faceClicked.connect(self.classifier.open_face)
+        self.rotation_controls = row(self.face_toggle, self.rotate_left, self.rotate_right)
+        self.rotation_controls.setEnabled(False)
+        self.photo.readyChanged.connect(self.rotation_controls.setEnabled)
+        for btn in (self.rotate_left, self.rotate_right):
+            btn.setFocusPolicy(Qt.NoFocus)
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.photo)
         # Scroll-area viewports can consume side buttons before the main window sees them.
@@ -273,14 +417,21 @@ class ViewerPane(QGroupBox):
         self.next_image = button("›", lambda: self.move_image(1))
         self.find_btn = button("", self.find)
         layout = QVBoxLayout(self)
-        layout.addWidget(row(self.back_btn, self.next_btn, self.combo, self.toggle))
-        layout.addWidget(row(self.tag_input, self.tag_button, self.tag_feedback))
+        toolbar = row(self.back_btn, self.next_btn, self.combo, self.semantic_mode, self.tag_input,
+                      self.tag_button, self.date_btn, self.toggle)
+        toolbar.layout().setSpacing(3)
+        toolbar.layout().setStretchFactor(self.combo, 2)
+        toolbar.layout().setStretchFactor(self.tag_input, 3)
+        layout.addWidget(toolbar)
+        layout.addWidget(self.tag_feedback)
         body = QHBoxLayout()
         sidebar = QVBoxLayout()
         sidebar.setSpacing(5)
         for btn in self.navigation.values():
             sidebar.addWidget(btn)
         sidebar.addStretch()
+        self.manual = ManualButton("viewer")
+        sidebar.addWidget(self.manual, 0, Qt.AlignHCenter)
         body.addLayout(sidebar)
         content = QVBoxLayout()
         content.addWidget(row(self.crumb, self.world_input, self.analysis_count,
@@ -291,8 +442,10 @@ class ViewerPane(QGroupBox):
         body.addLayout(content, 1)
         layout.addLayout(body, 1)
         self.zoom_controls = ThumbnailZoom(self.grid)
+        layout.addWidget(self.semantic_status)
         layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image,
-                             self.find_btn, self.zoom_controls))
+                             self.find_btn, self.zoom_controls, self.rotation_controls))
+        self.log.add_to(layout)
         for key, callback in [("Alt+Left", self.navigate_back), ("Alt+Right", self.navigate_forward),
                               ("Left", lambda: self.move_image(-1)), ("Right", lambda: self.move_image(1)),
                               ("Esc", self.switch_mode)]:
@@ -304,6 +457,9 @@ class ViewerPane(QGroupBox):
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide) and watched is self.photo.viewport():
+            self.rename_hover.setEnabled(kind == QEvent.MouseMove and
+                                         self.photo.face_at(event.position().toPoint()) is not None)
         if kind == QEvent.Resize and watched is self.tags.viewport():
             self.layout_tags()
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
@@ -322,23 +478,39 @@ class ViewerPane(QGroupBox):
         self.sync_analysis_count()
         self.zoom_controls.refresh_language()
         self.setTitle(t("viewer.title"))
-        self.back_btn.setToolTip(t("common.back"))
-        self.next_btn.setToolTip(t("common.forward"))
+        self.back_btn.describe("common.back")
+        self.next_btn.describe("common.forward")
         for key, btn in self.navigation.items():
             title = t("viewer.bc_folders" if key == "folders" else "memory."+key)
             btn.setToolTip(title)
             btn.setAccessibleName(title)
         self.world_btn.setText(t("common.open_world"))
-        self.meta_btn.setText(t("viewer.metadata"))
+        self.meta_btn.describe("viewer.metadata")
+        self.face_toggle.setText(t("viewer.face_boxes"))
+        self.face_toggle.setToolTip(t("viewer.face_hint"))
+        self.rotate_left.describe("viewer.rotate_left")
+        self.rotate_right.describe("viewer.rotate_right")
         self.favorite_btn.setToolTip(t("memory.favorites"))
         self.favorite_btn.setAccessibleName(t("memory.favorites"))
-        self.tag_input.setPlaceholderText(t("viewer.tag_keyword"))
+        self.log_btn.refresh_language()
+        self.manual.refresh_language()
+        self.semantic_mode.setText(t("viewer.semantic"))
         self.world_input.setPlaceholderText(t("viewer.world_search"))
         self.world_input.setAccessibleName(t("viewer.world_search"))
-        self.tag_button.setText(t("viewer.tag_search"))
-        self.tag_feedback.clear()
+        self.search_mode_changed()
+        self.date_btn.setAccessibleName(t("viewer.dates"))
+        self.all_dates.setText(t("common.all"))
+        self.range_btn.setText(t("viewer.date_range"))
+        self.today_btn.setText(t("viewer.today"))
+        self.calendar.setLocale(QLocale(get_language().replace("-", "_")))
+        self.date_btn.setToolTip(t("viewer.date_hint"))
+        self.tag_feedback.hide()
         self.category_title.setText(t("viewer.category"))
         self.tag_label.setText(t("viewer.tags"))
+        self.translate_tags.setText(t("viewer.translate_tags"))
+        self.translate_tags.setVisible(get_language() == "ja")
+        if self.translate_tags.isChecked():
+            self.update_tag_translation()
         self.tag_help.setToolTip(t("viewer.tag_and"))
         self.tag_help.setAccessibleName(t("viewer.tag_and"))
         self.find_btn.setText(t("viewer.to_similar"))
@@ -352,10 +524,13 @@ class ViewerPane(QGroupBox):
             self.combo.addItem(f"{folder_title(name)} ({len(files):,})", name)
 
     def reload(self, root, cache):
+        self.cancel_semantic()
+        self.date_popup.hide()
+        self.date_btn.setEnabled(False)
         self.scan_id += 1
         scan_id = self.scan_id
         roots = root if isinstance(root, tuple) else (Path(root),)
-        self.root = roots[0]
+        self.root = roots[0] if roots else None
         self.collection = Collection(cache, roots)
         self.grid.explored = self.collection.explored
         self.scan_count = 0
@@ -370,12 +545,19 @@ class ViewerPane(QGroupBox):
         self.apply(("grid", None, [], -1, {}, ()))
         self.world_input.clear()
         self.combo.clear()
+        self.log.clear()
+        if not roots:
+            self.collection.ready = True
+            self.status.setText(t("settings.no_folder"))
+            return
         self.status.setText(t("viewer.collecting"))
+        self.log.appendPlainText(t("viewer.collecting"), "scan")
 
         def loaded(result):
             if scan_id != self.scan_id:
                 return
             files, _, groups = result
+            self.log.appendPlainText(t("viewer.count_suffix", count=len(files)), "scan")
             self.groups = dict(groups)
             self.all_image_files = files
             folders = len(groups) > 1 or (groups and files[0].parent != self.root)
@@ -389,12 +571,16 @@ class ViewerPane(QGroupBox):
                     return
                 if files is not self.all_image_files:
                     info = {p: info[p] for p in self.all_image_files if p in info}
+                self.log.appendPlainText(f"{t('common.done')}  ·  {t('viewer.count_suffix', count=len(info))}", "index")
                 if not self.collection.populate(info, self.groups):
+                    self.log.appendPlainText(t("memory.failed"))
                     self.notice.announce(t("memory.failed"))
+                self.date_btn.setEnabled(bool(info))
                 self.refresh_collection()
 
             def failed(error):
                 if scan_id == self.scan_id:
+                    self.log.appendPlainText(str(error))
                     self.collection.ready = True
                     self.refresh_collection()
                     self.notice.announce(t("memory.failed"))
@@ -404,10 +590,11 @@ class ViewerPane(QGroupBox):
                     return self.tasks.closed or self.scan_id != scan_id
 
                 progress = partial(self.indexing.emit, scan_id)
-                self.tasks.run(partial(scan_library, files, cache, stop, progress), indexed, failed)
+                self.tasks.run(partial(scan_library, files, cache, stop, progress, self.tasks.limits.headers), indexed, failed)
             missing = [str(path) for path in roots if not path.is_dir()]
             if missing:
                 self.status.setText(t("common.folder_not_found", path=", ".join(missing)))
+                self.log.appendPlainText(self.status.text())
             self.images_loaded.emit()
 
         self.tasks.run(partial(scan_images_and_groups, roots), loaded)
@@ -416,8 +603,10 @@ class ViewerPane(QGroupBox):
         if scan_id != self.scan_id or self.collection.ready:
             return
         self.scan_count = count
+        message = f"{t('viewer.collecting')}   {count:,} / {len(self.all_image_files):,}"
+        self.log.appendPlainText(message, "index")
         if self.mode == "worlds":
-            self.status.setText(f"{t('viewer.collecting')}   {count:,} / {len(self.all_image_files):,}")
+            self.status.setText(message)
 
     def snapshot(self):
         return (self.mode, self.folder, self.image_files, self.current_idx,
@@ -483,8 +672,20 @@ class ViewerPane(QGroupBox):
             self.history.append(self.snapshot())
             self.apply(self.forward.pop())
 
+    def visible_faces(self, path):
+        return self.classifier.face_labels(path) if self.face_toggle.isChecked() else []
+
+    def refresh_face_labels(self):
+        if self.mode == "single" and not self.photo.status and 0 <= self.current_idx < len(self.image_files):
+            path = self.image_files[self.current_idx]
+            self.photo.face_labels = self.visible_faces(path)
+            self.photo.viewport().update()
+
     def show_category(self, level, paths, number):
-        self.go("grid", paths, max(0, number), folder=level)
+        if level:
+            self.go("grid", paths, max(0, number), folder=level)
+        else:
+            self.go("grid", self.all_image_files)
 
     def show_folders(self):
         if self.groups:
@@ -493,6 +694,70 @@ class ViewerPane(QGroupBox):
     def _on_folder_filter_changed(self, index=0):
         name = self.combo.itemData(index)
         self.go("grid", self.groups.get(name, self.all_image_files), folder=name)
+
+    def choose_dates(self):
+        days = {record[0] for record in self.collection.info.values()}
+        if not days:
+            return
+        self.calendar.days = days
+        period = self.folder if isinstance(self.folder, DateRange) else None
+        self.range_btn.setChecked(bool(period and period.start != period.end))
+        self.reset_range()
+        day = period.start if period else max(days)
+        if self.mode not in CARD_MODES and self.current_idx >= 0:
+            current = self.collection.info.get(self.image_files[self.current_idx])
+            if current:
+                day = current[0]
+        self.calendar.setSelectedDate(QDate(day))
+        self.calendar.showSelectedDate()
+        show_popup(self.date_popup, self.date_btn)
+        self.calendar.setFocus()
+
+    def reset_range(self):
+        self.calendar.anchor = None
+        self.calendar.period = self.folder if isinstance(self.folder, DateRange) else None
+        self.calendar.updateCells()
+        self.date_status.setVisible(self.range_btn.isChecked())
+        self.date_status.setText(t("viewer.date_start"))
+        self.date_popup.adjustSize()
+
+    def show_today(self):
+        self.range_btn.setChecked(False)
+        self.reset_range()
+        today = QDate.currentDate()
+        self.calendar.setSelectedDate(today)
+        self.calendar.showSelectedDate()
+        self.show_day(today)
+
+    def show_day(self, selected):
+        if not self.date_popup.isVisible():
+            return
+        day = selected.toPython()
+        if self.range_btn.isChecked():
+            if self.calendar.anchor is None:
+                self.calendar.anchor = day
+                self.calendar.period = None
+                self.calendar.updateCells()
+                self.date_status.setText(f"{day}  →  {t('viewer.date_end')}")
+                self.date_popup.adjustSize()
+                return
+            period = DateRange(*sorted((self.calendar.anchor, day)))
+        else:
+            period = DateRange(day, day)
+        info = self.collection.info
+        paths = [p for p in self.all_image_files if p in info and period.start <= info[p][0] <= period.end]
+        if paths:
+            self.date_popup.hide()
+            self.go("grid", paths, folder=period)
+        else:
+            self.reset_range()
+            self.date_status.setText(t("viewer.no_images"))
+            self.date_status.show()
+            self.date_popup.adjustSize()
+
+    def show_all_dates(self):
+        self.date_popup.hide()
+        self._on_folder_filter_changed(0)
 
     def refresh_collection(self):
         if self.mode in CARD_MODES:
@@ -595,14 +860,20 @@ class ViewerPane(QGroupBox):
         self.back_btn.setEnabled(bool(self.history))
         self.next_btn.setEnabled(bool(self.forward))
         self.toggle.setEnabled(bool(self.image_files))
-        self.toggle.setText(t("viewer.to_grid_mode" if single or folders else "viewer.to_single"))
-        category = isinstance(self.folder, tuple)
-        self.combo.setCurrentIndex(self.combo.findData(self.folder) if self.folder and not category else 0)
-        title = " / ".join(self.folder) if category else folder_title(self.folder or t("viewer.bc_all"))
+        self.toggle.symbol = "grid" if single or folders else "view"
+        self.toggle.describe("viewer.to_grid_mode" if single or folders else "viewer.to_single_mode")
+        self.toggle.update()
+        period = self.folder if isinstance(self.folder, DateRange) else None
+        folder = None if period else self.folder
+        category = isinstance(folder, tuple)
+        self.combo.setCurrentIndex(self.combo.findData(folder) if folder and not category else 0)
+        title = self.classifier.category_path(folder) if category else folder_title(folder or t("viewer.bc_all"))
         if self._result_tags:
             title = " AND ".join(self._result_tags)
-        elif self._search_result_badges:
+        elif self._search_result_badges and not category:
             title = t("viewer.bc_search")
+        if period:
+            title = str(period)
         if folders:
             title = t("viewer.bc_folders") if self.mode == "folders" else t("memory."+self.mode)
         count = f"{len(self.image_files):,}"
@@ -613,6 +884,7 @@ class ViewerPane(QGroupBox):
         self.crumb.setToolTip(title)
         self.stack.setCurrentWidget(self.photo if single else self.grid)
         self.zoom_controls.setVisible(not single)
+        self.rotation_controls.setVisible(single)
         if single:
             self.photo.setFocus()
         else:
@@ -679,7 +951,7 @@ class ViewerPane(QGroupBox):
             elif self.mode == "favorites":
                 text = t("memory.star_hint")
             else:
-                text = t("viewer.no_images")
+                text = t("settings.no_folder" if self.collection and not self.collection.roots else "viewer.no_images")
         elif self.mode == "folders":
             text = t("viewer.folder_status", idx=number+1, total=len(self.cards),
                      label=card.title, count=len(card.paths))
@@ -722,12 +994,12 @@ class ViewerPane(QGroupBox):
             self.go("grid" if self.mode == "single" else "single", self.image_files,
                     number, self.folder, self._search_result_badges, self._result_tags)
 
-    def show_search_results(self, items, selected_idx=0, *, result_tags=(), single=False):
+    def show_search_results(self, items, selected_idx=0, *, result_tags=(), single=False, face_labels=()):
         if items:
             badges = {path: raw.partition("]")[0] + "] " if "]" in raw else raw + " "
                       for raw, path in items}
             self.go("single" if single else "grid", [p for _, p in items],
-                    max(0, min(selected_idx, len(items)-1)), badges=badges, tags=result_tags)
+                    max(0, min(selected_idx, len(items)-1)), folder=face_labels or None, badges=badges, tags=result_tags)
 
     def find(self):
         if self.current_idx >= 0:
@@ -761,23 +1033,72 @@ class ViewerPane(QGroupBox):
             self.go("grid", paths, paths.index(path), folder=(self.collection.world_name(world),))
             self.grid.setFocus()
 
+    def rename_hovered_face(self):
+        pointer = self.photo.face_pointer
+        if pointer is None or self.current_idx < 0 or isinstance(QApplication.focusWidget(), FaceNameEdit):
+            return
+        hit = self.face_hit(self.image_files[self.current_idx], pointer)
+        if hit:
+            face, rect = hit
+            self.edit_face_name(self.classifier.face_groups, face.group, rect)
+
+    def face_hit(self, path, point):
+        pane = self.classifier
+        if not self.photo.face_labels or self.mode != "single" or not pane.run_btn.isEnabled():
+            return None
+        faces = getattr(pane.face_groups, "faces", {}).get(path, ())
+        for face, (rect, _, group) in reversed(list(zip(faces, self.photo.face_rects()))):
+            if face.group == group and rect.contains(point):
+                return face, rect
+
+    def edit_face_name(self, albums, group, rect):
+        pane = self.classifier
+        if albums is not pane.face_groups or group not in albums or not pane.run_btn.isEnabled():
+            return
+        viewport = self.photo.viewport()
+        editor = FaceNameEdit(albums[group][0], viewport)
+        editor.setAttribute(Qt.WA_DeleteOnClose)
+        editor.setMaxLength(80)
+        editor.setAccessibleName(t("faces.name"))
+        editor.setPlaceholderText(t("faces.name"))
+        editor.resize(min(220, viewport.width()), editor.sizeHint().height())
+        editor.move(max(0, min(rect.left(), viewport.width() - editor.width())),
+                    max(0, min(rect.top(), viewport.height() - editor.height())))
+        editor.returnPressed.connect(lambda: pane.rename_group(group, editor.text(), keep_photo=True)
+                                     if albums is pane.face_groups else None)
+        editor.returnPressed.connect(editor.close)
+        editor.show()
+        editor.selectAll()
+        editor.setFocus()
+
+    def face_actions(self, path, pos):
+        if pos is None:
+            return ()
+        hit = self.face_hit(path, self.photo.viewport().mapFromGlobal(pos))
+        if not hit:
+            return ()
+        face, rect = hit
+        pane = self.classifier
+        return [(t("faces.rename"), partial(self.edit_face_name, pane.face_groups, face.group, rect)),
+                (t("faces.add"), partial(pane.add_to_group, face.group, path, face)),
+                (t("faces.delete_one"), partial(pane.delete_face, face.group, path, face))]
+
     def context(self, number, pos):
-        if self.mode in CARD_MODES:
+        if self.mode in CARD_MODES and not self.is_photo_card(number):
             menu = QMenu(self)
             menu.addAction(t("viewer.ctx_open_folder"), lambda: self.open_at(number))
-            if self.is_photo_card(number):
-                path = self.image_files[number]
-                menu.addSeparator()
-                menu.addAction(t("viewer.trash") + "\tDel", lambda: self.trash_image(path, self))
             menu.exec(pos)
             menu.deleteLater()
         elif number >= 0:
             path = self.image_files[number]
             fixed = self.collection.state.get("covers", {}).get(str(path.parent)) == str(path)
             extra = self.image_navigation_actions(path)
+            cover = None
             if fixed or "photo:"+str(path) in self.collection.favorites:
-                extra.append((t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path)))
-            image_menu(self, pos, path, self.similar.emit, extra, trash=self.trash_image)
+                cover = (t("hunt.reset_cover" if fixed else "hunt.cover"), lambda: self.toggle_cover(path))
+            image_menu(self, pos, path, self.similar.emit, extra, trash=self.trash_image,
+                       open_viewer=(lambda: self.open_at(number)) if self.is_photo_card(number) else None,
+                       file_action=cover, face_actions=self.face_actions(path, pos))
 
     def is_photo_card(self, number):
         return (self.mode == "favorites" and 0 <= number < len(self.cards)
@@ -912,37 +1233,162 @@ class ViewerPane(QGroupBox):
         added = {name for scores in index.values() for name in scores} - names
         if added:
             self.tag_names.setStringList(sorted(names | added, key=str.casefold))
+            if self.translate_tags.isChecked():
+                self.queue_tag_translation()
         if self.mode not in CARD_MODES and self.current_idx >= 0:
             if self.image_files[self.current_idx].absolute() in index:
                 self.refresh_tags()
+
+    def clear_analysis_results(self):
+        self.set_tag_index({})
+        self.history.clear()
+        self.forward.clear()
+        if self._search_result_badges or (self.mode in ("single", "grid") and isinstance(self.folder, tuple)):
+            self.apply(("grid", None, self.all_image_files, 0 if self.all_image_files else -1, {}, ()))
+        else:
+            self.back_btn.setEnabled(False)
+            self.next_btn.setEnabled(False)
 
     def set_tag_index(self, index):
         self.analysis_timer.stop()
         self._changed_folders.clear()
         self._tag_index = index
+        self.classifier.set_category_tags(index)
         self.sync_analysis_count()
         names = {name for scores in index.values() for name in scores}
         self.tag_names.setStringList(sorted(names, key=str.casefold))
+        self.update_tag_translation()
         self.refresh_collection()
-        self.tag_feedback.clear()
+        self.tag_feedback.hide()
         self.refresh_tags()
+
+    def search_mode_changed(self):
+        semantic = self.semantic_mode.isChecked()
+        self.tag_input.setCompleter(None if semantic else self.tag_candidates)
+        self.tag_input.setPlaceholderText(t("viewer.sentence" if semantic else "viewer.tag_keyword"))
+        key = "viewer.semantic" if semantic else "viewer.tag_search"
+        self.tag_button.describe(key)
+        self.tag_input.setAccessibleName(t(key))
+        self.tag_feedback.hide()
+
+    def cancel_semantic(self):
+        if self.semantic_stop:
+            self.semantic_stop.set()
+            self.semantic_status.setText(t("classifier.stopping"))
+
+    def update_semantic_progress(self, stop, info):
+        if stop is not self.semantic_stop or stop.is_set():
+            return
+        summary = f"{t(info.stage)}  {info.count:,} / {info.total:,}"
+        if info.rate:
+            left = round((info.total - info.count) / info.rate)
+            minutes, seconds = divmod(left, 60)
+            summary += f"  ·  {info.rate:.1f} {t('worker.unit')}/s"
+            if left:
+                summary += f"  ·  {t('worker.remaining')} {minutes:02d}:{seconds:02d}"
+        details = f"{info.device}  ·  {summary}"
+        if info.skipped:
+            details += f"  ·  {t('worker.skip')} {info.skipped:,}"
+        self.log.appendPlainText(details, info.stage)
+        self.semantic_status.setToolTip(details)
+        self.semantic_status.setText(f"{summary}  ·  {t('classifier.stop')}")
+
+    def show_semantic_scope(self, stop, labels, count, model):
+        if stop is not self.semantic_stop or stop.is_set():
+            return
+        if labels:
+            self.log.appendPlainText(f"{t('faces.tab')}  ·  {' + '.join(labels)}  ·  {t('viewer.count_suffix', count=count)}")
+        if model and count:
+            self.semantic_status.setText(f"{model}  ·  {t('viewer.semantic_loading')}  ·  {t('classifier.stop')}")
+            self.semantic_status.setToolTip(self.semantic_status.text())
+            self.log.appendPlainText(f"{model}  ·  {count:,} {t('worker.unit')}")
+
+    def search_sentence(self, query):
+        from crustel.analysis.face_query import resolve
+        from crustel.analysis.semantic import search
+
+        if self.semantic_stop:
+            return
+        if not self.all_image_files or not self.collection:
+            self.tag_feedback.setText(t("common.no_result"))
+            self.tag_feedback.show()
+            return
+        stop = self.semantic_stop = Event()
+        files = list(self.all_image_files)
+        roots, directory = self.collection.roots, self.collection.file.parent
+        self.tag_feedback.hide()
+        model = self.classifier.settings.semantic_model
+        loading = self.classifier.face_load_job
+        albums = self.classifier.face_groups.copy()
+        self.semantic_status.setText(f"{t('viewer.semantic')}  ·  {t('classifier.stop')}")
+        started = monotonic()
+        self.log.appendPlainText(f"{t('viewer.semantic')}  ·  {len(files):,} {t('worker.unit')}")
+        self.semantic_status.setToolTip(self.semantic_status.text())
+        self.semantic_status.show()
+        for control in (self.tag_button, self.tag_input, self.semantic_mode):
+            control.setEnabled(False)
+
+        def work():
+            groups = loading.result() if loading is not None else albums
+            scene, labels, candidates = resolve(query, groups, files)
+            if stop.is_set() or self.tasks.closed:
+                return None
+            self.semantic_scope.emit(stop, labels, len(candidates), model if scene else "")
+            if not candidates or not scene:
+                return labels, candidates, False
+            ranked = search(scene, candidates, roots, directory, lambda: stop.is_set() or self.tasks.closed,
+                            partial(self.semantic_progress.emit, stop), model=model)
+            return labels, ranked, True
+
+        def finish(items, error=None):
+            result = "common.cancel" if stop.is_set() else "common.error" if error else "common.done"
+            self.log.appendPlainText(f"{t(result)}  ·  {t('worker.elapsed')} {monotonic() - started:.1f} s")
+            if error and not stop.is_set():
+                self.log.appendPlainText(str(error))
+                self.log_btn.setChecked(True)
+            self.semantic_stop = None
+            self.semantic_status.hide()
+            for control in (self.tag_button, self.tag_input, self.semantic_mode):
+                control.setEnabled(True)
+            if stop.is_set():
+                return
+            if error:
+                QMessageBox.warning(self, t("common.error"), str(error))
+            elif items and items[1]:
+                labels, matches, ranked = items
+                if ranked:
+                    self.show_search_results(matches, face_labels=labels)
+                else:
+                    self.go("grid", matches, folder=labels)
+            else:
+                self.tag_feedback.setText(t("common.no_result"))
+                self.tag_feedback.show()
+
+        self.tasks.run(work, finish, partial(finish, None))
 
     def search_tag(self, keyword=None):
         query = (keyword or self.tag_input.text()).strip()
         if not query:
             return
+        if self.semantic_mode.isChecked():
+            self.search_sentence(query)
+            return
         self.tag_candidates.setCompletionPrefix(query)
         model = self.tag_candidates.completionModel()
-        names = [model.index(i, 0).data() for i in range(model.rowCount())]
-        tag = next((name for name in names if name.casefold() == query.casefold()), None)
-        if not tag and len(names) > 1:
+        candidates = [model.index(i, 0) for i in range(model.rowCount())]
+        exact = [item for item in candidates if query.casefold() in (
+            item.data(Qt.EditRole).casefold(), item.data().casefold()
+        ) or query in self.tag_names.terms(item.data(Qt.EditRole))]
+        if len(exact or candidates) > 1:
             self.tag_candidates.complete()
             return
-        if not names:
+        if not candidates:
+            self.tag_feedback.show()
             self.tag_feedback.setText(t("worker.pending" if self.classifier.live else "common.no_result"))
             return
-        tag = tag or names[0]
-        self.tag_input.setText(tag)
+        selected = (exact or candidates)[0]
+        tag = selected.data(Qt.EditRole)
+        self.tag_input.setText(tag if query.isascii() else selected.data())
         self._search_tags((tag,))
 
     def _open_tag(self, position: int, *, combine: bool = False):
@@ -961,6 +1407,7 @@ class ViewerPane(QGroupBox):
 
     def _search_tags(self, tags, combine=False):
         matches = matching_images(self._tag_index, tags, self.all_image_files or self.image_files)
+        self.tag_feedback.setVisible(not matches)
         self.tag_feedback.setText("" if matches else t("common.no_result"))
         if matches:
             if self.mode == "grid" and self._result_tags == tags:
@@ -979,8 +1426,16 @@ class ViewerPane(QGroupBox):
             )
 
     def toggle_tags(self):
+        if self.mode == "grid":
+            # Resizing the grid briefly limits its scroll range to the first batch.
+            self.cancel_reveal()
+            self.grid.keep_scroll(self.grid.verticalScrollBar().value())
+        if self.tags_expanded:
+            self.tag_scroll = self.tags.verticalScrollBar().value()
         self.tags_expanded = not self.tags_expanded
         self.layout_tags()
+        if self.tags_expanded:
+            self.tags.verticalScrollBar().setValue(self.tag_scroll)
 
     def layout_tags(self):
         # Measure the full column, including space occupied by the toggle.
@@ -1002,12 +1457,45 @@ class ViewerPane(QGroupBox):
             self.tags.verticalScrollBar().setValue(0)
 
     def measure_tags(self):
+        self.tag_scroll = 0
         self.tags_expanded = False
         self.tags.setLineWrapMode(QTextBrowser.NoWrap)
         self.tag_width = self.tags.document().idealWidth()
         self.layout_tags()
 
-    def refresh_tags(self):
+    def queue_tag_translation(self):
+        tags = ()
+        if self.translate_tags.isChecked() and get_language() == "ja":
+            visible = {}
+            if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
+                visible = self._tag_index.get(self.image_files[self.current_idx].absolute(), {})
+            ordered = dict.fromkeys((*visible, *self.tag_names.stringList()))
+            tags = tuple(name for name in ordered if not self.tag_names.terms(name))
+        if tags != self.classifier.translation_tags:
+            self.classifier.translation_tags = tags
+            self.classifier.schedule_naming()
+
+    def update_tag_translation(self):
+        self.tag_names.translations.clear()
+        self.queue_tag_translation()
+        self.update_tag_labels()
+
+    def receive_tag_translations(self, version, names):
+        if version != self.classifier.naming_version or not self.translate_tags.isChecked():
+            return
+        self.tag_names.translations.update(names)
+        self.update_tag_labels(names)
+
+    def update_tag_labels(self, changes=None):
+        model = self.tag_names
+        if model.rowCount():
+            model.dataChanged.emit(model.index(0), model.index(model.rowCount() - 1), [Qt.DisplayRole])
+        if changes is not None and not any(tag in changes for tag, _ in self._visible_tags):
+            return
+        if 0 <= self.current_idx < len(self.image_files):
+            self.refresh_tags(preserve=True)
+
+    def refresh_tags(self, *, preserve=False):
         self._visible_tags = []
         if self.mode in CARD_MODES or self.current_idx < 0:
             return
@@ -1019,48 +1507,161 @@ class ViewerPane(QGroupBox):
         self._visible_tags = list(scores.items())
         links = []
         for i, (name, score) in enumerate(self._visible_tags):
-            text = f"{escape(name)} {score:.0%}"
+            terms = self.tag_names.terms(name) if self.translate_tags.isChecked() and get_language() == "ja" else ()
+            caption = f"{terms[0]} ({name})" if terms else name
+            text = f"{escape(caption)} {score:.0%}"
             if name in self._result_tags:
                 text = f'<b style="background:#295ab9;color:white"> ✓ {text} </b>'
             links.append(f'<a href="{i}">{text}</a>')
+        expanded = preserve and self.tags_expanded
+        scroll = self.tags.verticalScrollBar().value() if expanded else 0
         self.tags.setHtml(" &nbsp; · &nbsp; ".join(links))
         self.measure_tags()
+        if expanded:
+            self.tags_expanded = True
+            self.layout_tags()
+            self.tags.verticalScrollBar().setValue(scroll)
 
     def refresh_category(self):
+        if isinstance(self.folder, tuple) and not self._result_tags:
+            title = self.classifier.category_path(self.folder)
+            self.crumb.setText(title)
+            self.crumb.setToolTip(title)
         location = None
         if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
             location = self.classifier.locations.get(self.image_files[self.current_idx])
-        text = f"{location[0]} / {location[1]}" if location else ""
+        text = self.classifier.category_path(location[:2]) if location else ""
         self.category_title.setVisible(bool(text))
         self.category_label.setText(text)
         self.category_label.setToolTip(text)
         self.category_label.setVisible(bool(text))
 
-    def update_details(self):
-        self.refresh_category()
-        for job in (self.photo_job, self.metadata_job):
-            if job:
+    def show_metadata(self):
+        self.metadata.setFixedSize(min(520, max(280, self.width() - 48)), 220)
+        show_popup(self.metadata_popup, self.meta_btn, align_left=True)
+        self.metadata.setFocus()
+        self.load_metadata(self.image_files[self.current_idx], expanded=True)
+
+    def reset_prefetch(self):
+        self.prefetch_timer.stop()
+        if self.mode == "single" and self.current_idx >= 0:
+            self.retain_photos([self.image_files[self.current_idx]])
+            self.prefetch_timer.start(70)
+        else:
+            self.retain_photos(())
+
+    def retain_photos(self, paths):
+        for key in list(self.photo_requests):
+            if key[0] not in paths:
+                _, job = self.photo_requests.pop(key)
                 job.cancel()
-        self.detail_id += 1
-        token = self.detail_id
+
+    def prefetch_photos(self):
+        if self.tasks.closed or self.mode != "single" or self.current_idx < 0:
+            return
+        if not self.tasks.limits.prefetch_pixels:
+            return
+        for distance in range(1, self.tasks.limits.radius + 1):
+            for number in (self.current_idx + distance, self.current_idx - distance):
+                if 0 <= number < len(self.image_files):
+                    self.request_photo(self.image_files[number], preload=True)
+
+    def request_photo(self, path, *, preload=False):
+        stat = local_stat(path)
+        if preload and stat is None:
+            return
+        key = (path, stat.st_mtime_ns, stat.st_size) if stat else (path, None, None)
+        for previous in list(self.photo_requests):
+            if previous[0] == path and previous != key:
+                self.photo_requests.pop(previous)[1].cancel()
+        if not preload:
+            self.photo_key = key
+        existing = self.photo_requests.get(key)
+        if existing:
+            _, job = existing
+            if preload:
+                return
+            self.photo_job = job
+            if not job.done():
+                self.photo.show_status()
+                return
+            if not job.cancelled() and not job.exception() and job.result() is not None:
+                self.show_decoded(path, job.result())
+                return
+            self.photo_requests.pop(key)
+
+        ticket = object()
+
+        def complete(image, error=None):
+            entry = self.photo_requests.get(key)
+            if entry is None or entry[0] is not ticket:
+                return
+            if image is None or image.width() * image.height() > self.tasks.limits.prefetch_pixels:
+                self.photo_requests.pop(key)
+            if key != self.photo_key or self.mode != "single":
+                return
+            if error is not None:
+                self.photo.show_status(failed=True)
+                self.summary.setText(t("viewer.load_error", name=path.name, err=error))
+            elif image is None:
+                self.request_photo(path)
+            elif self.photo.status == "loading":
+                self.show_decoded(path, image)
+
+        if not preload:
+            self.photo.show_status()
+        work = partial(decode, path, max_pixels=self.tasks.limits.prefetch_pixels) if preload else partial(decode, path)
+        job = self.tasks.run(work, complete, partial(complete, None), executor=self.tasks.photos)
+        if job:
+            self.photo_requests[key] = (ticket, job)
+            if not preload:
+                self.photo_job = job
+
+    def show_decoded(self, path, image):
+        self.photo.show_image(image, self.visible_faces(path))
+        # Avoid starting speculative reads while the user holds an arrow key.
+        self.prefetch_timer.start(70)
+
+    def update_details(self):
+        self.metadata_popup.hide()
+        self.refresh_category()
+        self.metadata_id += 1
+        if self.metadata_job:
+            self.metadata_job.cancel()
+        self.prefetch_timer.stop()
+        self.photo_key = None
+        self.photo_job = None
+        single = self.mode == "single" and self.current_idx >= 0
+        radius = self.tasks.limits.radius if self.tasks.limits.prefetch_pixels else 0
+        start = max(0, self.current_idx - radius)
+        self.retain_photos(self.image_files[start:self.current_idx + radius + 1] if single else ())
         visible = self.mode not in CARD_MODES and self.current_idx >= 0
         self.details.setVisible(visible)
         if not visible:
             return
         self.refresh_photo_favorite()
         path = self.image_files[self.current_idx]
-        if self.mode == "single" and str(path) not in self.collection.seen:
+        if single:
+            self.grid.images.cancel_pending()
+            self.request_photo(path)
+        if single and str(path) not in self.collection.seen:
             self.collection.seen.add(str(path))
             self.collection.save()
         self.refresh_tags()
+        self.load_metadata(path, expanded=False)
+
+    def load_metadata(self, path, *, expanded):
+        if expanded:
+            self.metadata_id += 1
+            if self.metadata_job:
+                self.metadata_job.cancel()
+        token = self.metadata_id
         self.summary.clear()
         self.metadata.clear()
         self.callbacks.clear()
-        expanded = self.meta_btn.isChecked()
-        self.metadata.setVisible(expanded)
 
         def loaded(result):
-            if token != self.detail_id:
+            if token != self.metadata_id:
                 return
             summary, modified, fields = result
             self.summary.setText(summary)
@@ -1079,21 +1680,10 @@ class ViewerPane(QGroupBox):
             self.metadata.setHtml("<br>".join(lines))
 
         def failed(exc):
-            if token == self.detail_id:
+            if token == self.metadata_id:
                 self.summary.setText(t("viewer.load_error", name=path.name, err=exc))
 
         self.metadata_job = self.tasks.run(partial(read_image_metadata, path, expanded), loaded, failed)
-        if self.mode == "single":
-            def photo_failed(exc):
-                if token == self.detail_id:
-                    self.photo.show_status(failed=True)
-                    failed(exc)
-
-            self.photo.show_status()
-            self.photo_job = self.tasks.run(
-                partial(decode, path),
-                lambda image: self.photo.show_image(image) if token == self.detail_id else None,
-                photo_failed)
 
     def _open_link(self, url):
         index = int(url.path())

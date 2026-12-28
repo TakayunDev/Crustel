@@ -15,10 +15,10 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QPoint, QTimer, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
 from crustel.core.config_manager import LauncherSettings, TAG_MODELS
 from crustel.ui.launcher import SettingsDialog, SingleWindowLauncher
@@ -38,6 +38,9 @@ class QtGuiTests(TestCase):
 
     def setUp(self):
         self.addCleanup(set_language, get_language())
+        self.namer = self.enterContext(patch("crustel.analysis.category_names.get_generator")).return_value
+        self.namer.batch_size = 16
+        self.namer.batch.side_effect = lambda requests: [""] * len(requests)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -58,6 +61,63 @@ class QtGuiTests(TestCase):
         self.win.show()
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
+
+    def test_calendar_range_and_today(self):
+        from PySide6.QtCore import QDate
+
+        view = self.viewer
+        self.wait_for(view.date_btn.isEnabled)
+        today = QDate.currentDate()
+        first, last = today.addDays(-50), today.addDays(-1)
+        for day, path in zip((first, last, today), self.files):
+            view.collection.info[path] = (day.toPython(), "", "")
+        view.date_btn.click()
+        view.range_btn.click()
+        view.calendar.clicked.emit(last)
+        self.assertTrue(view.date_popup.isVisible())
+        view.calendar.clicked.emit(first)
+        self.assertFalse(view.date_popup.isVisible())
+        self.assertEqual(view.image_files, self.files[:2])
+        self.assertIn(first.toPython().isoformat(), view.crumb.text())
+        view.date_btn.click()
+        view.calendar.clicked.emit(first)
+        view.today_btn.click()
+        self.assertEqual(view.image_files, self.files[2:])
+        self.assertFalse(view.date_popup.isVisible())
+        view.collection.info[self.files[2]] = (last.toPython(), "", "")
+        view.date_btn.click()
+        view.today_btn.click()
+        self.assertTrue(view.date_popup.isVisible())
+        self.assertEqual(view.date_status.text(), t("viewer.no_images"))
+        view.all_dates.click()
+        self.assertEqual(view.image_files, self.files)
+
+    def test_floating_calendar_filters_one_day(self):
+        from datetime import date
+        from PySide6.QtCore import QDate
+
+        view = self.viewer
+        self.wait_for(view.date_btn.isEnabled)
+        for day, path in zip((1, 3, 3), self.files):
+            view.collection.info[path] = (date(2025, 1, day), "", "")
+        before = view.grid.geometry()
+        view.date_btn.click()
+        self.assertTrue(view.date_popup.isVisible())
+        self.assertEqual(view.date_popup.windowType(), Qt.Popup)
+        self.assertEqual(view.grid.geometry(), before)
+        self.assertEqual(view.calendar.days, {date(2025, 1, 1), date(2025, 1, 3)})
+        view.calendar.clicked.emit(QDate(2025, 1, 2))
+        self.assertTrue(view.date_popup.isVisible())
+        view.calendar.clicked.emit(QDate(2025, 1, 3))
+        self.assertFalse(view.date_popup.isVisible())
+        self.assertEqual(view.image_files, self.files[1:])
+        view.open_at(1)
+        view.navigate_back()
+        self.assertEqual(view.crumb.text(), "2025-01-03")
+        view.date_btn.click()
+        view.all_dates.click()
+        self.assertEqual(view.image_files, self.files)
+        self.assertFalse(view.date_popup.isVisible())
 
     def test_collection_relative_paths_and_legacy_save(self):
         import json
@@ -228,6 +288,37 @@ class QtGuiTests(TestCase):
         with np.load(self.settings.db_path()) as data:
             self.assertNotIn(str(path), data["files"].tolist())
 
+    def test_image_menu_copy_and_default_app(self):
+        from PySide6.QtWidgets import QMenu
+
+        def select(menu, pos):
+            entries = {a.text(): a for a in menu.actions()}
+            entries[t("viewer.copy_image")].trigger()
+            opening = entries[t("common.open")].menu()
+            actions = {a.text(): a for a in opening.actions()}
+            self.assertIn(t("common.open_location"), actions)
+            actions[t("viewer.open_default")].trigger()
+            self.assertIn(t("viewer.related"), entries)
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        picker = self.win.picker
+        picker.items = [("[95%]", self.files[2])]
+        class TestMenu(QMenu):
+            exec = select
+
+        with (patch("crustel.ui.qt_support.QMenu", TestMenu),
+              patch("crustel.ui.qt_support.QGuiApplication") as app,
+              patch("crustel.ui.qt_support.QDesktopServices.openUrl", return_value=True) as launch):
+            copied = app.clipboard.return_value.setImage
+            for pane, index in ((self.viewer, 2), (picker, 0)):
+                pane.context(index, None)
+                self.wait_for(lambda: copied.called)
+                image = copied.call_args.args[0]
+                self.assertEqual((image.width(), image.height()), (240, 120))
+                self.assertEqual(Path(launch.call_args.args[0].toLocalFile()), self.files[2])
+                copied.reset_mock()
+                launch.reset_mock()
+
     def test_context_trash_uses_clicked_image_and_handles_failure(self):
         from PySide6.QtWidgets import QMenu
 
@@ -255,7 +346,7 @@ class QtGuiTests(TestCase):
         entry = Search(self.files[0], 65, 20, "precise",
                        [("[95%]", self.files[1]), ("[91%]", self.files[2])], ())
         picker.history.append(entry)
-        picker.history_box.addItem("test")
+        picker.history_strip.addItem("test")
         picker.present(entry)
         with (patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes),
               patch("crustel.ui.ui_panes.QFile") as file):
@@ -263,6 +354,97 @@ class QtGuiTests(TestCase):
             file.assert_called_once_with(str(self.files[1]))
         self.assertEqual(picker.items, [("[91%]", self.files[2])])
         self.assertNotIn(self.files[1], self.viewer.image_files)
+
+    def test_category_download_permission_and_retry(self):
+        from crustel.analysis import category_names
+        pane = self.win.classifier
+        self.wait_for(lambda: len(pane.locations) == 3)
+        set_language("ja")
+        root, model = pane.translation_key()
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.No) as ask, \
+                patch.object(category_names, "model_folder") as download, \
+                patch.object(category_names, "get_generator", side_effect=category_names.DownloadRequired(model)):
+            pane.schedule_naming()
+            self.wait_for(lambda: not pane.download_translation.isHidden())
+            self.assertIn(model, ask.call_args.args[2])
+            self.assertIn(str(root / "models"), ask.call_args.args[2])
+            pane.request_translation_download(root, model)
+            ask.assert_called_once()
+            download.assert_not_called()
+            ask.return_value = QMessageBox.Yes
+            pane.download_translation.click()
+            self.wait_for(lambda: download.called and not pane.active_downloads)
+            download.assert_called_once_with(root, model, download=True)
+            self.assertTrue(pane.download_translation.isHidden())
+            self.assertEqual(ask.call_count, 2)
+
+    def test_generated_category_titles_and_search(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: len(pane.locations) == 3)
+        set_language("ja")
+        pane.refresh_language()
+        self.namer.batch.side_effect = lambda requests: [
+            ("夜空" if broad else "月の光") if "alpha" in tags or "moon" in tags else ("海辺" if broad else "波打ち際")
+            for tags, broad in requests]
+        np.savez(self.settings.db_path(), files=list(map(str, self.files)),
+                 top_labels=["alpha", "alpha", "beta"], sub_labels=["sub1", "sub1", "sub2"])
+        pane.refresh_categories()
+        self.wait_for(lambda: "alpha" in pane.groups)
+        pane.set_category_tags({p.absolute(): {"moon" if i < 2 else "sea": .9}
+                                for i, p in enumerate(self.files)})
+        self.wait_for(lambda: len(pane.generated_titles) == 4)
+        self.assertIn("夜空", pane.categories.images.index(0).data())
+        pane.category_search.click()
+        pane.category_query.setText("月の")
+        self.assertEqual(pane.keys, ["alpha"])
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(pane.keys, ["sub1"])
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(pane.category_filter, ("alpha", "sub1"))
+        self.assertIn("月の光", pane.filters.item(1).text())
+        self.assertIn("夜空", pane.location.text())
+        self.assertEqual(self.viewer.crumb.text(), "夜空 / 月の光")
+        self.assertEqual(self.viewer.category_label.text(), self.viewer.crumb.text())
+        pane.category_query.setText("SUB2")
+        self.assertFalse(pane.keys)
+        pane.go_up()
+        self.assertEqual(pane.keys, ["beta"])
+        pane.category_search.click()
+        self.assertEqual(pane.keys, ["alpha", "beta"])
+        self.assertEqual(pane.category_label("sub1"), "sub1")
+        set_language("en")
+        pane.refresh_language()
+        self.viewer.refresh_language()
+        self.assertEqual(self.viewer.crumb.text(), "alpha / sub1")
+        self.assertEqual(pane.category_filter, ("alpha", "sub1"))
+
+    def test_category_modes_reuse_viewer_tags(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: len(pane.locations) == 3)
+        saved = pane.locations
+        first, second, third = self.files
+        self.viewer.set_tag_index({
+            first: {"solo": .9, "portrait": .8, "kimono": .9, "beach": .9},
+            second: {"1girl": .9, "1boy": .8, "beach": .8},
+            third: {"no_humans": .9, "forest": .9},
+        })
+        with patch("crustel.ui.analysis_panes.run_classify_process") as run:
+            pane.category_mode.setCurrentIndex(pane.category_mode.findData("people"))
+            self.wait_for(lambda: len(pane.locations) == 3)
+            self.assertEqual(pane.locations[second][0], t("category.pair"))
+            pane.category_mode.setCurrentIndex(pane.category_mode.findData("place"))
+            self.wait_for(lambda: len(pane.locations) == 3)
+            self.assertEqual(pane.keys[0], t("category.water"))
+            pane.choose(pane.categories.images.index(0))
+            self.assertCountEqual(self.viewer.image_files, [first, second])
+            pane.category_mode.setCurrentIndex(pane.category_mode.findData("outfit"))
+            self.wait_for(lambda: len(pane.locations) == 3)
+            self.assertEqual(pane.locations[first][0], t("category.japanese"))
+            pane.open_category(first)
+            self.assertEqual(self.viewer.image_files, [first])
+            pane.category_mode.setCurrentIndex(0)
+            self.assertIs(pane.locations, saved)
+            run.assert_not_called()
 
     def test_multiple_image_folders(self):
         from crustel.core.config_manager import load_settings, save_settings
@@ -273,7 +455,7 @@ class QtGuiTests(TestCase):
             folder = self.root / name
             folder.mkdir()
             Image.new("RGB", (12, 12)).save(folder / "same.png")
-        self.assertFalse(dialog.remove_btn.isEnabled())
+        self.assertTrue(dialog.remove_btn.isEnabled())
         with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory",
                    return_value=str(self.root / "A")):
             dialog.change_folder()
@@ -290,7 +472,43 @@ class QtGuiTests(TestCase):
         dialog.folders.setCurrentRow(0)
         dialog.remove_btn.click()
         self.assertEqual(dialog.values().image_roots, roots[1:])
+        self.assertTrue(dialog.remove_btn.isEnabled())
+        dialog.remove_btn.click()
         self.assertFalse(dialog.remove_btn.isEnabled())
+        self.assertFalse(dialog.change_btn.isEnabled())
+        save_settings(dialog.values(), config)
+        self.assertEqual(load_settings(config).image_roots, ())
+        with patch("crustel.ui.launcher.QFileDialog.getExistingDirectory", return_value=str(roots[0])):
+            dialog.add_folder()
+        self.assertEqual(dialog.values().image_roots, roots[:1])
+
+    def test_unconfigured_library(self):
+        from dataclasses import replace
+        self.win.settings = replace(self.settings, img_dir="")
+        with patch("crustel.ui.ui_panes.scan_images_and_groups") as scan, \
+                patch("crustel.ui.launcher.prune_library") as prune, \
+                patch("crustel.ui.analysis_panes.run_classify_process") as classify:
+            self.win.reload()
+            self.win.classifier.start()
+            self.win.picker.start()
+            self.win.clean_library()
+            self.assertEqual(self.viewer.all_image_files, [])
+            self.assertFalse(self.win.classifier.groups)
+            self.assertFalse(self.viewer._tag_index)
+            guide = self.win.tutorial
+            guide.show()
+            self.assertFalse(guide.sample_button.isEnabled())
+            guide.confirm.click()
+            self.assertEqual(guide.index, 1)
+            guide.go(STEPS.index("analysis"))
+            self.assertFalse(guide.run.isEnabled())
+            guide.close()
+            scan.assert_not_called()
+            prune.assert_not_called()
+            classify.assert_not_called()
+        self.win.settings = self.settings
+        self.win.reload()
+        self.wait_for(lambda: len(self.viewer.all_image_files) == 3)
 
     def test_root_folder_translates_without_rescanning(self):
         from crustel.core.i18n_manager import SUPPORTED_LANGS
@@ -316,6 +534,63 @@ class QtGuiTests(TestCase):
         self.assertEqual(view.crumb.text(), "(Root)")
         self.assertEqual(view.image_files, self.files)
         self.assertEqual(view.combo.currentData(), ".")
+
+    def test_viewer_presets_and_live_custom_limits(self):
+        from crustel.core.config_manager import load_settings, save_settings
+        from crustel.core.viewer_limits import ViewerLimits, resolve_limits
+        from crustel.ui.launcher import ViewerPerformanceDialog
+
+        with patch("os.process_cpu_count", return_value=24), \
+                patch("crustel.core.viewer_limits.available_mib", return_value=12288):
+            self.assertEqual(resolve_limits("standard", None), ViewerLimits(16, 8, 3, 512, 2048))
+            self.assertEqual(resolve_limits("fast", None).thumbnails, 24)
+            self.assertEqual(resolve_limits("eco", None).thumbnails, 4)
+        with patch("crustel.core.viewer_limits.available_mib", return_value=500):
+            self.assertEqual(resolve_limits("standard", None).radius, 0)
+        config = self.root / "viewer.json"
+        dialog = SettingsDialog(self.win, self.settings)
+        self.assertEqual(dialog.viewer_profile.currentData(), "standard")
+        details = ViewerPerformanceDialog(dialog, "standard", ViewerLimits())
+        self.assertTrue(all(box.isReadOnly() for box in details.fields.values()))
+        dialog.viewer_profile.setCurrentIndex(dialog.viewer_profile.findData("custom"))
+        expected = ViewerLimits(3, 2, 0, 64, 128)
+
+        def customize(details):
+            for key, field in details.fields.items():
+                self.assertFalse(field.isReadOnly())
+                field.setValue(getattr(expected, key))
+            return details.DialogCode.Accepted
+
+        with patch.object(ViewerPerformanceDialog, "exec", customize):
+            dialog.viewer_details()
+        with (patch("crustel.ui.launcher.SettingsDialog", return_value=dialog),
+              patch.object(dialog, "exec", return_value=dialog.DialogCode.Accepted),
+              patch("crustel.ui.launcher.save_settings", side_effect=lambda s: save_settings(s, config)),
+              patch.object(self.win, "reload") as reload):
+            self.win.edit_settings()
+            reload.assert_not_called()
+        self.assertEqual(load_settings(config).viewer_custom, expected)
+        self.assertEqual(load_settings(config).viewer_profile, "custom")
+        self.assertEqual(self.win.tasks.limits, expected)
+        self.assertEqual(self.win.tasks.thumbnail_workers, 3)
+        self.viewer.open_at(1)
+        self.wait_for(lambda: self.viewer.photo.status is None)
+        self.viewer.prefetch_photos()
+        self.assertFalse(self.viewer.photo_requests)
+
+    def test_prefetch_three_in_each_direction(self):
+        from crustel.core.viewer_limits import ViewerLimits
+
+        self.win.tasks.configure(ViewerLimits())
+        paths = [self.root / f"near{i}.png" for i in range(9)]
+        for path in paths:
+            path.write_bytes(self.files[0].read_bytes())
+        self.viewer.go("single", paths, 4)
+        self.wait_for(lambda: len(self.viewer.photo_requests) == 7)
+        self.assertEqual({key[0] for key in self.viewer.photo_requests}, set(paths[1:8]))
+        self.viewer.move_image(1)
+        self.wait_for(lambda: len(self.viewer.photo_requests) == 7)
+        self.assertEqual({key[0] for key in self.viewer.photo_requests}, set(paths[2:9]))
 
     def test_resource_limits_saved_without_restarting_analysis(self):
         from crustel.core.config_manager import load_settings, save_settings
@@ -456,7 +731,7 @@ class QtGuiTests(TestCase):
         view.go("grid", paths)
         entry = Search(self.files[0], 65, 600, "precise", [("[90%]", p) for p in paths], ())
         picker.history.append(entry)
-        picker.history_box.addItem("test")
+        picker.history_strip.addItem("test")
         picker.present(entry)
         for grid in (view.grid, picker.grid):
             self.wait_for_grid_layout(grid)
@@ -623,6 +898,17 @@ class QtGuiTests(TestCase):
         path.write_text('{"theme":"unknown"}')
         self.assertEqual(load_settings(path).theme, "system")
 
+    def test_similarity_preview_tracks_theme(self):
+        from crustel.ui.theme_manager import PALETTES
+
+        self.addCleanup(self.win.apply_current_theme)
+        matches = self.win.picker.matches
+        for theme in ("pink", "dark"):
+            self.win.apply_current_theme(override=theme)
+            image = matches.preview.grab().toImage()
+            self.assertEqual(image.pixelColor(10, 10).name(), PALETTES[theme][1])
+            self.assertEqual(matches.caption.palette().windowText().color().name(), PALETTES[theme][2])
+
     def test_arctic_colors_after_pink_preview(self):
         self.addCleanup(self.win.apply_current_theme)
         self.win.apply_current_theme(override="pink")
@@ -697,6 +983,8 @@ class QtGuiTests(TestCase):
         with patch("crustel.ui.launcher.stop_child_processes"):
             self.win.close()
         self.win.tasks.pool.shutdown(wait=True)
+        self.win.tasks.photos.shutdown(wait=True)
+        self.win.tasks.thumbnails.shutdown(wait=True)
         self.win.deleteLater()
         self.app.processEvents()
 
@@ -765,6 +1053,131 @@ class QtGuiTests(TestCase):
         QTest.qWait(50)
         self.assertEqual(bar.value(), 0)
 
+    def test_thumbnail_queue_publishes_ready_cells_before_slow_first_image(self):
+        from crustel.ui.image_grid import decode
+
+        model = self.viewer.grid.images
+        self.wait_for(lambda: len(model.icons) == 3)
+        first, release = Event(), Event()
+        notifications = []
+        model.dataChanged.connect(lambda a, b, roles: notifications.append((a.row(), b.row())))
+
+        def read(path, size):
+            if path == self.files[0]:
+                first.set()
+                release.wait(10)
+            return decode(path, size)
+
+        for _ in range(4):
+            self.win.tasks.pool.submit(release.wait, 10)
+        try:
+            with patch("crustel.ui.image_grid.decode", read):
+                model.icons.clear()
+                model.replace([(p.name, p) for p in self.files])
+                self.viewer.grid.grab()
+                self.wait_for(lambda: first.is_set() and bool(notifications))
+                self.assertIn(self.files[0], model.pending)
+                self.assertTrue(any(p in model.icons for p in self.files[1:]))
+                self.assertTrue(all(start > 0 for start, end in notifications))
+        finally:
+            release.set()
+        self.wait_for(lambda: self.files[0] in model.icons)
+        self.assertEqual(notifications[-1], (0, 0))
+
+    def test_bundled_gui_activates_translation_runtime_before_window(self):
+        from crustel.ui import launcher
+
+        with (patch.object(sys, "frozen", True, create=True),
+              patch.object(sys, "argv", ["Crustel.exe"]),
+              patch.object(launcher, "MANIFEST"),
+              patch.object(launcher, "QApplication"),
+              patch.object(launcher, "Runtimes") as runtimes,
+              patch.object(launcher, "SingleWindowLauncher") as window):
+            manager = runtimes.return_value
+            manager.selected.return_value = "cpu"
+
+            def create_window():
+                manager.activate.assert_called_once_with("cpu")
+                return window.return_value
+
+            window.side_effect = create_window
+            launcher.main()
+            window.assert_called_once()
+
+    def test_windowed_progress_reaches_log_and_releases_display_lock(self):
+        from threading import RLock
+        from tqdm import tqdm
+        from crustel.ui.launcher import WindowedStderr
+
+        log = self.win.classifier.log
+        stream = WindowedStderr()
+        stream.forward_to(log)
+
+        def load():
+            with tqdm(total=2, desc="Loading model", mininterval=0) as progress:
+                progress.update()
+                progress.update()
+
+        lock = RLock()
+        with patch.object(sys, "stderr", stream), patch.object(tqdm, "_lock", lock, create=True):
+            self.win.tasks.pool.submit(load).result(timeout=5)
+            self.assertTrue(lock.acquire(timeout=1))
+            lock.release()
+            self.assertTrue(stream.lines)
+        self.wait_for(lambda: "Loading model: 100%" in log.toPlainText())
+        self.assertEqual(log.toPlainText().count("Loading model:"), 1)
+
+    def test_fast_scroll_defers_intermediate_rows_and_fills_final_viewport(self):
+        from crustel.ui.image_grid import ImageGrid, decode
+
+        # A late resize of the main window can restart batched layout and
+        # clamp the scrollbar while the test is waiting for the last row.
+        grid = ImageGrid(self.win.tasks, size=96)
+        grid.setFixedSize(800, 600)
+        self.addCleanup(grid.close)
+        grid.show()
+        model = grid.images
+        paths = [self.root / f"jump-{i}.png" for i in range(500)]
+        image = decode(self.files[0], 128)
+        with patch("crustel.ui.image_grid.decode", return_value=image) as reader:
+            model.replace([(p.name, p) for p in paths])
+            self.wait_for_grid_layout(grid)
+            self.wait_for(lambda: paths[0] in model.icons and not model.pending)
+            reader.reset_mock()
+            bar = grid.verticalScrollBar()
+            bar.setValue(bar.maximum() // 2)
+            grid.grab()
+            self.assertTrue(model.scroll_idle.isActive())
+            self.assertFalse(model.pending)
+            # The final viewport must load even if no paint is delivered
+            # (unexposed/offscreen viewport); finish_scroll cannot rely on it.
+            # Batched layout may also be unsettled when finish_scroll probes
+            # the viewport (Windows runner): the first probe round finds no
+            # row at all, which must not leave placeholders forever.
+            from PySide6.QtCore import QModelIndex
+            real_index_at = grid.indexAt
+            probes = {"count": 0}
+            def unsettled(point):
+                probes["count"] += 1
+                return QModelIndex() if probes["count"] <= 9 else real_index_at(point)
+            grid.setUpdatesEnabled(False)
+            try:
+                with patch.object(grid, "indexAt", side_effect=unsettled):
+                    grid.scrollToBottom()
+                    self.assertEqual(bar.value(), bar.maximum())
+                    viewport = grid.viewport().rect()
+                    visible = {path for row, path in enumerate(paths)
+                               if viewport.intersects(grid.visualRect(model.index(row)))}
+                    self.assertIn(paths[-1], visible)
+                    self.assertIn(paths[490], visible)
+                    self.wait_for(lambda: visible.issubset(model.icons))
+            finally:
+                grid.setUpdatesEnabled(True)
+            self.assertFalse(model.scroll_idle.isActive())
+            decoded = {call.args[0] for call in reader.call_args_list}.intersection(paths)
+            self.assertTrue(visible <= decoded <= set(paths[401:]))
+            self.assertFalse(model.icons[paths[-1]].isNull())
+
     def test_scroll_skips_queued_thumbnails_and_reloads_on_return(self):
         grid = self.viewer.grid
         model = grid.images
@@ -774,9 +1187,9 @@ class QtGuiTests(TestCase):
         for path in paths:
             path.write_bytes(png)
         release = Event()
-        # Keep the shared workers busy while the first viewport queues its images.
-        for _ in range(4):
-            self.win.tasks.pool.submit(release.wait, 10)
+        # Keep the thumbnail workers busy while the first viewport queues its images.
+        for _ in range(self.win.tasks.thumbnail_workers):
+            self.win.tasks.thumbnails.submit(release.wait, 10)
         try:
             model.replace([(p.name, p) for p in paths])
             self.wait_for(lambda: paths[0] in model.pending)
@@ -794,6 +1207,101 @@ class QtGuiTests(TestCase):
         grid.scrollToTop()
         self.wait_for(lambda: paths[0] in model.icons)
         self.assertFalse(model.icons[paths[0]].isNull())
+
+    def test_photo_queue_prefetch_and_changed_file(self):
+        from crustel.ui.image_grid import decode
+
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        release = Event()
+        for _ in range(4):
+            self.win.tasks.pool.submit(release.wait, 10)
+        try:
+            with patch("crustel.ui.ui_panes.decode", wraps=decode) as reader:
+                view.open_at(1)
+                self.wait_for(lambda: len(view.photo_requests) == 3 and
+                              all(job.done() for _, job in view.photo_requests.values()))
+                view.move_image(1)
+                self.assertIsNone(view.photo.status)
+                view.move_image(-1)
+                self.assertIsNone(view.photo.status)
+                self.assertEqual(reader.call_count, 3)
+                Image.new("RGB", (111, 75)).save(self.files[2])
+                view.move_image(1)
+                self.wait_for(lambda: view.photo.status is None)
+                self.assertEqual(view.photo.sceneRect().width(), 111)
+                self.assertEqual(reader.call_count, 4)
+                view.switch_mode()
+                self.assertFalse(view.photo_requests)
+        finally:
+            release.set()
+
+    def test_slow_photo_never_replaces_newer_selection(self):
+        from crustel.ui.image_grid import decode
+
+        view = self.viewer
+        Image.new("RGB", (105, 60)).save(self.files[1])
+        started, release = Event(), Event()
+
+        def slow(path, **kwargs):
+            if path == self.files[0]:
+                started.set()
+                release.wait(10)
+            return decode(path, **kwargs)
+
+        with patch("crustel.ui.ui_panes.decode", slow):
+            view.open_at(0)
+            first = view.photo_job
+            try:
+                self.wait_for(started.is_set)
+                view.move_image(1)
+                self.wait_for(lambda: view.photo.status is None)
+            finally:
+                release.set()
+            self.wait_for(first.done)
+            self.app.processEvents()
+            self.assertEqual(view.photo.sceneRect().width(), 105)
+
+    def test_prefetch_limit_does_not_limit_requested_photo(self):
+        view = self.viewer
+        from dataclasses import replace
+        view.tasks.configure(replace(view.tasks.limits, radius=1, memory=1))
+        Image.new("RGB", (512, 512)).save(self.files[0])
+        Image.new("RGB", (512, 512)).save(self.files[1])
+        view.open_at(0)
+        self.wait_for(lambda: view.photo.status is None)
+        view.prefetch_photos()
+        self.wait_for(lambda: not view.photo_requests)
+        view.move_image(1)
+        self.wait_for(lambda: view.photo.status is None)
+        self.assertEqual(view.photo.sceneRect().width(), 512)
+
+    def test_photo_rotation_controls_and_shortcuts(self):
+        view = self.viewer
+        original = self.files[0].read_bytes()
+        self.assertFalse(view.rotation_controls.isVisible())
+        view.open_at(0)
+        self.assertFalse(view.rotate_right.isEnabled())
+        self.wait_for(view.rotate_right.isEnabled)
+        photo = view.photo
+        item = photo.scene().items()[0]
+        view.rotate_right.click()
+        self.assertEqual(item.rotation(), 90)
+        self.assertEqual((photo.sceneRect().width(), photo.sceneRect().height()), (120, 240))
+        view.rotate_left.click()
+        self.assertEqual(item.rotation(), 0)
+        photo.setFocus()
+        QTest.keyClick(photo, Qt.Key_R, Qt.ShiftModifier)
+        self.assertEqual(item.rotation(), 270)
+        QTest.keyClick(photo, Qt.Key_R)
+        self.assertEqual(item.rotation(), 0)
+        photo.zoom = 2
+        view.rotate_right.click()
+        self.assertEqual(photo.zoom, 2)
+        view.move_image(1)
+        self.wait_for(view.rotate_right.isEnabled)
+        self.assertEqual(photo.scene().items()[0].rotation(), 0)
+        self.assertEqual(self.files[0].read_bytes(), original)
 
     def test_single_image_loading_failure_and_recovery(self):
         view = self.viewer
@@ -993,6 +1501,562 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.mode, mode)
             self.assertEqual(view.image_files, self.files[1:])
 
+    def test_compact_analysis_controls(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        self.assertTrue(pane.progress.isHidden())
+        self.assertTrue(pane.filter_row.isHidden())
+        self.assertTrue(pane.log.isHidden())
+        self.assertIs(pane.rebuild_btn.parentWidget(), pane.run_menu)
+        self.assertIs(pane.face_check.parentWidget(), pane.analysis_options)
+        self.assertIs(pane.category_mode.parentWidget(), pane.category_options)
+        self.assertIs(pane.face_count.parentWidget(), pane.face_options)
+        pane.location.click()
+        self.assertTrue(pane.categories.isHidden())
+        pane.location.click()
+        self.assertFalse(pane.categories.isHidden())
+        pane.face_groups = {1: ("Mina", self.files[:1]), 2: ("", self.files[1:])}
+        pane.display_faces()
+        self.assertTrue(pane.face_query.isHidden())
+        pane.face_search.click()
+        self.assertFalse(pane.face_query.isHidden())
+        pane.face_query.setText("min")
+        self.assertEqual(pane.face_keys, [1])
+        pane.face_search.click()
+        self.assertTrue(pane.face_query.isHidden())
+        self.assertEqual(set(pane.face_keys), {1, 2})
+        pane.face_strip.select(0)
+        self.assertFalse(pane.filter_row.isHidden())
+        pane.clear_btn.click()
+        self.assertTrue(pane.filter_row.isHidden())
+
+    def test_face_scroll_stays_put_on_selection_and_rename(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        # Isolate list geometry from the launcher's asynchronous splitter sizing.
+        pane.setFixedHeight(550)
+        grid = pane.face_strip
+        groups = {i: ("", [self.files[i % 3]]) for i in range(600)}
+        with patch("crustel.analysis.face_groups.albums", return_value=groups):
+            pane.load_faces()
+            self.wait_for(lambda: len(pane.face_keys) == 600)
+        self.wait_for_grid_layout(grid)
+        bar = grid.horizontalScrollBar()
+        bar.setValue(bar.maximum() // 2 + 7)
+        self.app.processEvents()
+        position = bar.value(), bar.maximum(), grid.viewport().height()
+        self.assertGreater(position[0], 0)
+        index = grid.indexAt(grid.viewport().rect().center())
+        self.assertTrue(index.isValid())
+        grid.selectionModel().select(index, grid.selectionModel().SelectionFlag.Select)
+        self.app.processEvents()
+        self.assertEqual((bar.value(), bar.maximum(), grid.viewport().height()), position)
+        bar.setValue(position[0] + 400)
+        offset = bar.value()
+        group = pane.face_keys[index.row()]
+        with patch("crustel.analysis.face_groups.rename"):
+            grid.images.setData(index, "Long name " * 7)
+        self.app.processEvents()
+        self.assertEqual(bar.value(), offset)
+        self.assertEqual(bar.maximum(), position[1])
+        self.assertEqual(index.data(), pane.face_caption(group))
+        self.assertEqual(pane.face_groups[group][0], ("Long name " * 7).strip())
+
+        grid.expand(True)
+        self.app.processEvents()
+        grid.verticalScrollBar().setValue(grid.verticalScrollBar().maximum() // 2)
+        first = grid.indexAt(grid.viewport().rect().topLeft()).row()
+        self.assertGreater(first, 0)
+        for size in (96, 112):
+            grid.expand(False, size)
+            self.app.processEvents()
+            self.assertEqual(grid.indexAt(grid.viewport().rect().topLeft()).row(), first)
+
+    def test_face_strip_hover_rename(self):
+        from crustel.analysis import face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = fg.Albums()
+        pane.face_groups.update({1: ("One", self.files[:2]), 2: ("Two", self.files[2:])})
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        grid.select(0)
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        pos = grid.visualRect(grid.images.index(1)).center()
+        self.app.sendEvent(grid.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, grid.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.keyClick(self.win, Qt.Key_F2)
+        editor = grid.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        self.assertEqual(editor.text(), "Two")
+        QTest.keyClick(editor, Qt.Key_Escape)
+
+    def test_face_menu_rename_and_keyboard_assignment(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import FaceTargetDialog
+        from crustel.ui.ui_panes import FaceNameEdit
+        pane = self.win.classifier
+        view = self.viewer
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((10, 10, 80, 80), .9, np.array([1, 0, 0]))
+        b = av.Detection((150, 10, 220, 80), .9, np.array([0, 1, 0]))
+        c = av.Detection((10, 10, 80, 80), .9, np.array([0, 0, 1]))
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a, b], [a], [c]])):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        for group in (2, 3):
+            fg.rename(self.settings, group, "ミナ")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        view.open_at(0)
+        photo = view.photo
+        self.wait_for(lambda: len(photo.face_labels) == 2)
+        photo.turn(90)
+        point = photo.viewport().mapToGlobal(next(photo.face_rects())[0].center())
+        actions = view.face_actions(self.files[0], point)
+        self.assertEqual([title for title, _ in actions], [t("faces.rename"), t("faces.add"), t("faces.delete_one")])
+        def rename(menu, pos):
+            self.assertEqual(menu.actions()[0].text(), t("faces.rename"))
+            self.assertEqual(menu.actions()[1].text(), t("faces.add"))
+            menu.actions()[0].trigger()
+
+        from PySide6.QtWidgets import QMenu
+
+        class TestMenu(QMenu):
+            exec = rename
+
+        with patch("crustel.ui.qt_support.QMenu", TestMenu):
+            view.context(0, point)
+        editor = photo.viewport().findChild(FaceNameEdit)
+        editor.setText("カナ")
+        QTest.keyClick(editor, Qt.Key_Return)
+        self.assertEqual(fg.albums(self.settings)[1][0], "カナ")
+        self.assertIn("カナ", photo.face_labels[0][1])
+        self.app.processEvents()
+        self.app.setActiveWindow(self.win)
+        pos = list(photo.face_rects())[1][0].center()
+        self.app.sendEvent(photo.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, photo.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.keyClick(view, Qt.Key_F2)
+        hovered = next(e for e in photo.viewport().findChildren(FaceNameEdit) if e.isVisible())
+        self.assertEqual(hovered.text(), "ミナ")
+        hovered.setText("キャンセル")
+        QTest.keyClick(hovered, Qt.Key_Escape)
+        self.assertEqual(pane.face_groups[2][0], "ミナ")
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.No):
+            actions[2][1]()
+        self.assertEqual(len(photo.face_labels), 2)
+        before = list(pane.face_groups.faces[self.files[0]])
+
+        def choose(dialog):
+            dialog.query.setText("なし")
+            QTest.keyClick(dialog.query, Qt.Key_Return)
+            self.assertIsNone(dialog.target())
+            self.assertFalse(dialog.confirm.isEnabled())
+            dialog.query.setText("ミナ")
+            self.assertEqual(dialog.target(), 2)
+            QTest.keyClick(dialog.query, Qt.Key_Down)
+            self.assertEqual(dialog.target(), 3)
+            dialog.query.setText("#2")
+            QTest.keyClick(dialog.query, Qt.Key_Return)
+            return dialog.result()
+
+        with patch.object(FaceTargetDialog, "exec", choose):
+            actions[1][1]()
+        saved = fg.albums(self.settings)
+        self.assertEqual(saved.faces[self.files[0]], [before[0]._replace(group=2), before[1]])
+        self.assertEqual(saved[1], ("カナ", self.files[1:2]))
+        self.assertEqual(saved[2], ("ミナ", self.files[:1]))
+        self.assertEqual(pane.face_groups, saved)
+        self.assertEqual([label[2] for label in photo.face_labels], [2, 2])
+        self.assertEqual(view.mode, "single")
+        with self.assertRaises(ValueError):
+            fg.move_face(self.settings, before[0], 3)
+        point = photo.viewport().mapToGlobal(next(photo.face_rects())[0].center())
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.Yes):
+            view.face_actions(self.files[0], point)[2][1]()
+        self.assertEqual(fg.albums(self.settings).faces[self.files[0]], [before[1]])
+        self.assertEqual(len(photo.face_labels), 1)
+        with patch.object(FaceTargetDialog, "exec", choose):
+            pane.face_strip.addRequested.emit(pane.face_keys.index(1))
+        self.assertNotIn(1, fg.albums(self.settings))
+        self.assertCountEqual(pane.face_groups[2][1], self.files[:2])
+        with patch("crustel.ui.analysis_panes.YesNoDialog.ask", return_value=QMessageBox.Yes):
+            pane.face_strip.deleteGroupRequested.emit(pane.face_keys.index(2))
+            self.assertNotIn(2, pane.face_groups)
+            self.assertNotIn(2, fg.albums(self.settings))
+            with patch.object(QMessageBox, "information"):
+                self.win.actions_by_key["cache.faces"].trigger()
+        self.assertFalse(pane.face_groups)
+        self.assertFalse(fg.database(self.root).exists())
+        self.assertTrue(Path(self.settings.db_path()).exists())
+
+    def test_multiple_faces_count_filter_and_overlay(self):
+        from crustel.analysis import avatar_features, face_groups
+        from PySide6.QtCore import QItemSelectionModel
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = avatar_features.Detection((10, 10, 80, 80), .92, np.array([1, 0]))
+        b = avatar_features.Detection((150, 20, 220, 90), .84, np.array([0, 1]))
+        with patch.object(avatar_features, "make_encoder", return_value=(4, lambda *_: [[a, b], [a], []])):
+            face_groups.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 2)
+        grid = pane.face_strip
+        grid.select(0)
+        grid.selectionModel().select(grid.images.index(1), QItemSelectionModel.Select)
+        self.assertEqual(self.viewer.image_files, self.files[:1])
+        self.assertEqual(len(pane.chosen_faces()), 2)
+        self.viewer.open_at(0)
+        self.wait_for(lambda: len(getattr(self.viewer.photo, "face_labels", [])) == 2)
+        photo = self.viewer.photo
+        pos = next(photo.face_rects())[0].center()
+        normal = photo.viewport().grab().toImage()
+        self.app.sendEvent(photo.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, photo.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        self.assertNotEqual(normal, photo.viewport().grab().toImage())
+        self.app.sendEvent(photo, QEvent(QEvent.Leave))
+        self.assertEqual(normal, photo.viewport().grab().toImage())
+        self.viewer.photo.turn(90)
+        self.viewer.photo.grab()
+        grid.clearSelection()
+        pane.face_count.setValue(0)
+        self.assertEqual(self.viewer.image_files, self.files[2:])
+        pane.face_count.setValue(2)
+        self.assertEqual(self.viewer.image_files, self.files[:1])
+        self.viewer.open_at(0)
+        pane.faces.click()
+        photo = self.viewer.photo
+        self.wait_for(lambda: len(photo.face_labels) == 2)
+        photo.turn(90)
+        photo.scale(1.25, 1.25)
+        pos = next(photo.face_rects())[0].center()
+        self.viewer.face_toggle.click()
+        self.assertFalse(photo.face_labels)
+        QTest.mouseClick(photo.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(self.viewer.mode, "single")
+        self.viewer.face_toggle.click()
+        QTest.mousePress(photo.viewport(), Qt.LeftButton, pos=pos)
+        QTest.mouseMove(photo.viewport(), pos + QPoint(25, 0))
+        QTest.mouseRelease(photo.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(self.viewer.mode, "single")
+        pos = next(photo.face_rects())[0].center()
+        QTest.mouseClick(photo.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(self.viewer.mode, "grid")
+        self.assertEqual(self.viewer.image_files, self.files[:2])
+        self.assertEqual(pane.chosen_faces(), [1])
+        self.assertEqual(pane.face_count.value(), -1)
+        self.viewer.navigate_back()
+        self.assertEqual(self.viewer.mode, "single")
+
+    def test_small_face_warning_and_visibility(self):
+        from crustel.analysis.face_groups import Albums
+        from crustel.ui.analysis_panes import MergeFacesDialog
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_groups = Albums()
+        pane.face_groups.update({1: ("A", self.files), 2: ("B", self.files[:2]), 3: ("C", self.files[:1])})
+        pane.display_faces()
+        self.assertEqual(pane.face_minimum.value(), 3)
+        dialog = MergeFacesDialog(pane, [1, 2])
+        self.assertEqual(dialog.caution.text(), t("faces.sparse_warning", threshold=3, count=1))
+        self.assertNotIn("⚠", dialog.targets.item(0).text())
+        self.assertIn("⚠", dialog.targets.item(1).text())
+        pane.face_minimum.setValue(2)
+        self.assertFalse(hasattr(MergeFacesDialog(pane, [1, 2]), "caution"))
+        pane.face_strip.select(2)
+        pane.hide_sparse.click()
+        self.assertEqual(pane.face_keys, [1, 2])
+        self.assertFalse(pane.chosen_faces())
+        self.assertEqual(self.viewer.image_files, self.viewer.all_image_files)
+        pane.face_minimum.setValue(4)
+        self.assertFalse(pane.face_keys)
+        self.assertTrue(pane.face_options_btn.isVisible())
+        self.assertTrue(pane.empty_faces.isVisible())
+        pane.open_face(3)
+        self.assertEqual(self.viewer.image_files, self.files[:1])
+        pane.hide_sparse.click()
+        self.assertEqual(pane.face_keys, [1, 2, 3])
+
+    def test_face_grid_filter_pin_and_organize(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import MergeFacesDialog
+        from crustel.ui.image_grid import decode
+        from PySide6.QtWidgets import QDialog
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((0, 0, 30, 24), .9, np.array(v))] for v in ([1, 0], [1, 0], [0, 1])]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename(self.settings, 1, "Mina")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 2)
+        grid = pane.face_strip
+        grid.expand(True, 112)
+        self.assertEqual(grid.iconSize().width(), 112)
+        pane.face_query.setText("MIN")
+        self.assertEqual(pane.face_keys, [1])
+        pane.face_query.setText("#2")
+        self.assertEqual(pane.face_keys, [2])
+        pane.face_query.clear()
+        pane.face_filter.setCurrentIndex(2)
+        self.assertEqual(pane.face_keys, [2])
+        pane.face_filter.setCurrentIndex(0)
+        pane.face_order.setCurrentIndex(3)
+        self.assertEqual(pane.face_keys, [2, 1])
+        pane.face_order.setCurrentIndex(0)
+        with patch.object(QDialog, "exec", return_value=1):
+            pane.pick_cover(0)
+        cover = grid.images.items[0][1]
+        self.assertEqual(len(cover.candidates), 1)
+        self.assertEqual(fg.albums(self.settings).pins[1], cover.candidates[0][1].id)
+        self.assertEqual(decode(cover, 96).width(), 96)
+        with patch.object(QDialog, "exec", return_value=2):
+            pane.pick_cover(0)
+        self.assertFalse(fg.albums(self.settings).pins)
+        self.assertEqual(len(grid.images.items[0][1].candidates), 2)
+        grid.select(1)
+        pane.organize.click()
+        self.wait_for(lambda: grid.organizing)
+        self.assertEqual(pane.face_anchor, 2)
+        grid.toggle_candidate(grid.images.index(1))
+        self.assertEqual(pane.chosen_faces(), [2])
+        self.assertTrue(pane.combine_checked.isEnabled())
+        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted):
+            pane.combine_checked.click()
+        self.assertEqual(pane.face_keys, [2])
+        self.assertFalse(grid.organizing)
+
+    def test_similar_face_order_keeps_selection_and_ranks_again_after_merge(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import MergeFacesDialog
+        from PySide6.QtCore import QItemSelectionModel
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        def face(x, vector):
+            return av.Detection((x, 5, x+40, 45), .9, np.array(vector))
+        a = face(0, [1, 0])
+        b = face(50, [0, 1])
+        c = face(100, [.8, .6])
+        rows = [[a, b], [a], [c]]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 3)
+        grid = pane.face_strip
+        self.assertEqual(pane.face_keys, [1, 2, 3])
+        grid.select(1)
+        with patch.object(av, "make_encoder", side_effect=AssertionError("unexpected inference")), \
+                patch.object(fg, "group_vectors", wraps=fg.group_vectors) as read:
+            pane.similar_faces.click()
+            self.wait_for(lambda: pane.face_anchor == 2)
+            self.assertEqual(pane.face_keys, [2, 3, 1])
+            self.assertEqual(pane.chosen_faces(), [2])
+            self.assertIn("60%", grid.images.index(1).data())
+            self.assertEqual(self.viewer.image_files, self.files[:1])
+            grid.select(2)
+            self.wait_for(lambda: pane.face_anchor == 1)
+            self.assertEqual(pane.face_keys, [1, 3, 2])
+            grid.selectionModel().select(grid.images.index(1), QItemSelectionModel.Select)
+            self.app.processEvents()
+            self.assertEqual(pane.face_keys, [1, 3, 2])
+            self.assertCountEqual(pane.chosen_faces(), [1, 3])
+            with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Accepted):
+                pane.merge_btn.click()
+            self.assertEqual(pane.face_keys, [1, 2])
+            self.assertEqual(pane.face_anchor, 1)
+            self.assertAlmostEqual(pane.face_scores[2], .6 / np.hypot(2.8, .6), places=3)
+            self.assertEqual(pane.chosen_faces(), [1])
+            self.assertCountEqual(self.viewer.image_files, self.files)
+            pane.similar_faces.click()
+            self.assertFalse(pane.face_scores)
+            self.assertEqual(pane.chosen_faces(), [1])
+            read.assert_called_once()
+
+    def test_merge_face_groups_keeps_target_and_individual_faces(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import MergeFacesDialog
+        from PySide6.QtCore import QItemSelectionModel
+        from PySide6.QtWidgets import QMenu
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((5, 5, 80, 80), .92, np.array([1, 0]))
+        b = av.Detection((120, 10, 210, 100), .88, np.array([0, 1]))
+        model = self.settings.tag_model
+        roots = self.settings.image_roots
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a,b], [a], [b]])):
+            fg.classify(self.files, self.root, model, roots)
+        fg.rename(self.settings, 1, "A")
+        fg.rename(self.settings, 2, "B")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 2)
+        before = pane.face_groups.faces
+        original = {p: [f.id for f in faces] for p, faces in before.items()}
+        grid = pane.face_strip
+        grid.select(0)
+        self.assertTrue(pane.merge_btn.isHidden())
+        grid.selectionModel().select(grid.images.index(1), QItemSelectionModel.Select)
+        pane.face_count.setValue(2)
+        self.assertFalse(pane.merge_btn.isHidden())
+        with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Rejected):
+            pane.merge_btn.click()
+        self.assertEqual(len(fg.albums(self.settings)), 2)
+
+        def choose_target(dialog):
+            self.assertEqual(dialog.targets.count(), 2)
+            dialog.targets.setCurrentRow(1)
+            return dialog.DialogCode.Accepted
+
+        with patch.object(MergeFacesDialog, "exec", choose_target):
+            grid.context_menu(1, grid.mapToGlobal(grid.rect().center()))
+            menu = grid.findChild(QMenu)
+            self.assertEqual(menu.actions()[-1].text(), t("faces.merge"))
+            menu.hide()
+            menu.actions()[-1].trigger()
+        self.assertEqual(pane.chosen_faces(), [2])
+        self.assertEqual(self.viewer.image_files, self.files[:1])
+        self.assertEqual(pane.face_count.value(), 2)
+        self.assertFalse(pane.merge_btn.isVisible())
+        pane.face_count.setValue(-1)
+        self.assertCountEqual(self.viewer.image_files, self.files)
+        self.assertEqual(len(self.viewer.image_files), 3)
+        self.assertEqual(len(pane.face_labels(self.files[0])), 2)
+        self.assertEqual(len(pane.face_groups.covers[2]), 4)
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a,b], [a], [b]])):
+            fg.classify(self.files, self.root, model, roots, rebuild=True)
+        albums = fg.albums(self.settings)
+        self.assertEqual(albums, {2: ("B", self.files)})
+        self.assertEqual(original, {p: [f.id for f in faces] for p, faces in albums.faces.items()})
+
+    def test_face_and_category_conditions_can_be_removed(self):
+        from crustel.analysis.face_groups import Albums
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_groups = Albums()
+        pane.face_groups[1] = ("Mina", self.files[:2])
+        pane.display_faces()
+        pane.groups = {"nature": {"night": self.files[1:], "sky": self.files[:1]}}
+        pane.show_level(())
+        pane.face_strip.select(0)
+        pane.faces.click()
+        pane.choose(pane.categories.images.index(0))
+        pane.choose(pane.categories.images.index(0))
+        self.assertEqual(self.viewer.image_files, self.files[1:2])
+        self.assertEqual(self.viewer.folder, ("nature", "night", "Mina"))
+        pane.remove_filter(pane.filters.model().index(0, 0))
+        self.assertEqual(self.viewer.image_files, self.files[1:])
+        pane.remove_filter(pane.filters.model().index(1, 0))
+        self.assertCountEqual(self.viewer.image_files, self.files)
+        pane.clear_btn.click()
+        self.assertFalse(pane.conditions)
+        self.assertEqual(self.viewer.image_files, self.viewer.all_image_files)
+
+    def test_analysis_preferences_survive_restart(self):
+        pane = self.win.classifier
+        pane.category_check.click()
+        self.assertTrue(pane.face_check.isChecked())
+        pane.faces.click()
+        self.viewer.face_toggle.setChecked(False)
+        pane.face_minimum.setValue(7)
+        pane.hide_sparse.setChecked(True)
+        pane = self.restart_window().classifier
+        self.assertEqual(pane.face_minimum.value(), 7)
+        self.assertTrue(pane.hide_sparse.isChecked())
+        self.assertFalse(self.viewer.face_toggle.isChecked())
+        self.assertFalse(pane.faces.isChecked())
+        self.assertTrue(pane.face_check.isChecked())
+        self.assertFalse(pane.category_check.isChecked())
+
+    def test_combined_analysis_and_rebuild(self):
+        pane = self.win.classifier
+        pane.face_check.setChecked(True)
+        order = []
+        def categories(*args, **kwargs):
+            order.append(("categories", kwargs.get("no_cache", False)))
+            return 0, "", ""
+        def faces(settings, report, cancel, *, rebuild):
+            order.append(("faces", rebuild))
+            return True
+        with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=categories), \
+                patch("crustel.ui.analysis_panes.run_face_groups", side_effect=faces), \
+                patch.object(YesNoDialog, "ask", return_value=QMessageBox.Yes):
+            pane.run_btn.click()
+            self.wait_for(pane.run_btn.isEnabled)
+            pane.rebuild_btn.click()
+            self.wait_for(pane.run_btn.isEnabled)
+        self.assertEqual(order, [("categories", False), ("faces", False), ("categories", True), ("faces", True)])
+        self.assertEqual(pane.result_key, "common.done")
+
+    def test_face_group_worker_and_rename(self):
+        from crustel.analysis import avatar_features, face_groups
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        model = self.settings.tag_model
+        with patch.object(avatar_features, "make_encoder") as factory:
+            factory.return_value = (4, lambda images, pool: [
+                    [] if v is None else [avatar_features.Detection((0, 0, 12, 12), .9, v)] for v in vectors])
+            vectors = [np.array(v) for v in ([1, 0], [1, 0], [0, 1])]
+            avatar_features.load_avatars(self.files, self.root, model)
+        pane.category_check.setChecked(False)
+        pane.run_btn.click()
+        self.wait_for(lambda: len(pane.face_groups) == 2)
+        pane.face_strip.select(0)
+        self.assertEqual(self.viewer.image_files, self.files[:2])
+        grid = pane.face_strip
+        QTest.keyClick(grid, Qt.Key_F2)
+        editor = grid.viewport().findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        self.assertEqual(editor.text(), "")
+        editor.setText("  ミナ  ")
+        grid.images.dataChanged.emit(grid.currentIndex(), grid.currentIndex(), [Qt.DecorationRole])
+        self.assertEqual(editor.text(), "  ミナ  ")
+        QTest.keyClick(editor, Qt.Key_Return)
+        self.wait_for(lambda: self.viewer.folder[-1] == "ミナ")
+        self.assertEqual(self.viewer.folder[-1], "ミナ")
+        pane.faces.click()
+        self.assertFalse(pane.faces.isChecked())
+        self.assertEqual(pane.keys, ["nature"])
+        face_groups.classify(self.files[::-1], self.root, model, self.settings.image_roots)
+        pane.faces.click()
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 2)
+        self.assertEqual(pane.face_title(pane.face_keys[0]), "ミナ")
+        pane.face_strip.select(0)
+        from PySide6.QtWidgets import QMenu
+        grid._menu(grid.visualRect(grid.images.index(0)).center())
+        menu = grid.findChild(QMenu)
+        self.assertIn(t("faces.rename"), menu.actions()[0].text())
+        menu.hide()
+        menu.actions()[0].trigger()
+        editor = next(e for e in grid.viewport().findChildren(QLineEdit) if not e.isHidden())
+        self.assertEqual(editor.text(), "ミナ")
+        editor.setText("discard")
+        QTest.keyClick(editor, Qt.Key_Escape)
+        self.app.processEvents()
+        self.assertEqual(pane.face_title(pane.face_keys[0]), "ミナ")
+        # A face reload finishing while the name editor is open must not
+        # discard the edit or restore the old name afterwards.
+        pane.load_faces()
+        QTest.keyClick(grid, Qt.Key_F2)
+        editor = next(e for e in grid.viewport().findChildren(QLineEdit) if not e.isHidden())
+        self.assertEqual(editor.text(), "ミナ")
+        editor.selectAll()
+        QTest.keyClick(editor, Qt.Key_Backspace)
+        QTest.keyClick(editor, Qt.Key_Return)
+        self.wait_for(lambda: grid.images.names[0] == "")
+        self.wait_for(lambda: pane.face_load_job is None and not pane.face_reload_pending)
+        self.app.processEvents()
+        self.assertEqual(grid.images.names[0], "")
+        self.assertFalse(face_groups.albums(self.settings)[pane.face_keys[0]][0])
+
     def test_open_image_category_from_viewer_and_search(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[1] in pane.locations)
@@ -1053,6 +2117,193 @@ class QtGuiTests(TestCase):
         self.assertEqual(self.viewer.status.toolTip(), str(self.files[0]))
         self.assertIn(self.files[0].name, self.viewer.status.text())
 
+    def test_separate_cache_menus(self):
+        self.wait_for(lambda: self.viewer.collection.ready and not self.win.cache_busy("results"))
+        db = Path(self.settings.db_path())
+        model = self.root / "models" / ("models--" + self.settings.tag_model.replace("/", "--")) / "snapshots" / ("b" * 40) / "model.safetensors"
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b"weights")
+        with patch("crustel.ui.launcher.YesNoDialog.ask", return_value=QMessageBox.No) as ask, \
+                patch.object(QMessageBox, "information"), patch.object(self.win.classifier, "start") as start:
+            self.win.actions_by_key["cache.models"].trigger()
+            self.assertTrue(model.exists())
+            self.assertIn(str(self.root / "models"), ask.call_args.args[2])
+            ask.return_value = QMessageBox.Yes
+            self.win.actions_by_key["cache.models"].trigger()
+            self.assertFalse(model.exists())
+            self.assertTrue(db.exists())
+            self.assertTrue(self.viewer._tag_index)
+            model.touch()
+            self.viewer.semantic_stop = Event()
+            self.win.actions_by_key["cache.results"].trigger()
+            self.assertTrue(db.exists())
+            self.viewer.semantic_stop = None
+            self.settings.auto_analyze = True
+            self.win.actions_by_key["cache.results"].trigger()
+            self.assertTrue(model.exists())
+            self.assertFalse(db.exists())
+            self.assertFalse(self.viewer._tag_index)
+            self.assertFalse(self.win.classifier.locations)
+            start.assert_not_called()
+
+    def test_translation_cache_menu(self):
+        import sqlite3
+        from contextlib import closing
+        from crustel.analysis import category_names
+        self.wait_for(lambda: self.viewer.collection.ready
+                      and not self.win.cache_busy("translation_all"))
+        titles = self.root / category_names.DATABASE
+        with closing(sqlite3.connect(titles)) as db:
+            with db:
+                db.execute("CREATE TABLE titles (category TEXT PRIMARY KEY,"
+                           " version TEXT, profile TEXT, title TEXT)")
+                db.executemany("INSERT INTO titles VALUES (?,?,?,?)", [
+                    ('["nature"]', "ja-2:rev", "{}", "自然"),
+                    ('["tag", "model", "sky"]', "tag-1:rev", "{}", "空"),
+                ])
+        self.win.classifier.generated_titles = {("nature",): "自然"}
+        self.viewer.tag_names.translations["sky"] = "空"
+        self.assertEqual(self.win.translation_menu.title(), t("cache.translations"))
+        with patch("crustel.ui.launcher.YesNoDialog.ask", return_value=QMessageBox.No) as ask, \
+                patch.object(QMessageBox, "information"), \
+                patch.object(self.win.classifier, "schedule_naming") as schedule:
+            self.win.actions_by_key["cache.translation_categories"].trigger()
+            self.assertIn(str(titles), ask.call_args.args[2])
+            self.assertTrue(titles.exists())
+            schedule.assert_not_called()
+            ask.return_value = QMessageBox.Yes
+            self.win.actions_by_key["cache.translation_categories"].trigger()
+            self.assertEqual(self.win.classifier.generated_titles, {})
+            self.assertEqual(self.viewer.tag_names.translations, {"sky": "空"})
+            schedule.assert_called_once()
+            with closing(sqlite3.connect(titles)) as db:
+                self.assertEqual([v for v, in db.execute("SELECT version FROM titles")],
+                                 ["tag-1:rev"])
+            self.win.actions_by_key["cache.translation_tags"].trigger()
+            self.assertEqual(self.viewer.tag_names.translations, {})
+            self.assertTrue(Path(self.settings.db_path()).exists())
+            with closing(sqlite3.connect(titles)) as db:
+                with db:
+                    db.execute("INSERT INTO titles VALUES ('[\"nature\"]', 'ja-2:rev', '{}', '自然')")
+            self.win.actions_by_key["cache.translation_all"].trigger()
+            self.assertFalse(titles.exists())
+            self.assertTrue(Path(self.settings.db_path()).exists())
+
+    def test_model_choices_round_trip(self):
+        from crustel.core.config_manager import load_settings, save_settings
+        from crustel.core.app_logic import _build_child_env
+        dialog = SettingsDialog(self.win, self.settings)
+        self.assertEqual(dialog.values().face_encoder, self.settings.tag_model)
+        dialog.detector.setCurrentIndex(1)
+        dialog.face_model.setCurrentIndex(2)
+        dialog.semantic_model.setCurrentIndex(1)
+        self.assertEqual(dialog.translation_model.currentIndex(), 0)
+        dialog.translation_model.setCurrentIndex(1)
+        selected = dialog.values()
+        self.assertEqual(selected.tag_model, self.settings.tag_model)
+        self.assertEqual(selected.face_encoder, TAG_MODELS[1])
+        self.assertIn("1.4_n", selected.face_detector)
+        self.assertTrue(selected.semantic_model.endswith("384"))
+        self.assertEqual(selected.translation_model, "Qwen/Qwen3-0.6B")
+        path = self.root / "model-settings.json"
+        save_settings(selected, path)
+        self.assertEqual(load_settings(path), selected)
+        env = _build_child_env(selected)
+        self.assertEqual(env["CRUSTEL_FACE_MODEL"], selected.face_encoder)
+        self.assertEqual(env["CRUSTEL_FACE_DETECTOR"], selected.face_detector)
+
+    def test_face_sentence_search(self):
+        from crustel.analysis.face_groups import Albums
+        view, pane = self.viewer, self.win.classifier
+        self.wait_for(lambda: pane.face_load_job is None)
+        pane.face_groups = Albums()
+        pane.face_groups.update({1: ("ミナ", self.files[:2]), 2: ("ユイ", self.files[1:])})
+        pane.hide_sparse.setChecked(True)
+        pane.display_faces()
+        view.semantic_mode.click()
+
+        def submit(query):
+            view.tag_input.setText(query)
+            QTest.keyClick(view.tag_input, Qt.Key_Return)
+            self.wait_for(lambda: view.semantic_stop is None)
+
+        with patch("crustel.analysis.semantic.search", return_value=[("[1]", self.files[1])]) as search:
+            submit("ミナ")
+            self.assertEqual(view.image_files, self.files[:2])
+            submit("ミナとユイ")
+            self.assertEqual(view.image_files, self.files[1:2])
+            submit("#99")
+            self.assertTrue(view.tag_feedback.isVisible())
+            search.assert_not_called()
+            submit("ミナが海にいる")
+            search.assert_called_once()
+            self.assertEqual(search.call_args.args[:2], ("海にいる", self.files[:2]))
+            self.assertEqual(view.crumb.text(), "ミナ")
+            self.assertEqual(view.image_files, self.files[1:2])
+
+    def test_sentence_search(self):
+        view = self.viewer
+        view.semantic_mode.click()
+        self.assertIsNone(view.tag_input.completer())
+        query = "夕暮れの街で手を振っている二人"
+        view.tag_input.setText(query)
+        with patch("crustel.analysis.semantic.search", return_value=[("[1]", self.files[2])]) as search:
+            QTest.keyClick(view.tag_input, Qt.Key_Return)
+            self.wait_for(lambda: view.semantic_stop is None)
+            self.assertEqual(search.call_args.args[0], query)
+            self.assertEqual(search.call_args.kwargs["model"], self.settings.semantic_model)
+            self.assertEqual(view.image_files, self.files[2:])
+        view.semantic_mode.click()
+        self.assertIs(view.tag_input.completer(), view.tag_candidates)
+        self.assertIn(t("worker.elapsed"), view.log.toPlainText())
+        self.assertTrue(view.log_btn.isVisible())
+        self.assertTrue(view.semantic_status.isHidden())
+
+    def test_tag_translation_and_original_ids(self):
+        set_language("ja")
+        view = self.viewer
+        view.refresh_language()
+        self.namer.translate_tags.side_effect = lambda names: ["星の海"] * len(names)
+        view.set_tag_index({self.files[0].absolute(): {"custom_stars": .9, "sky": .8}})
+        view.translate_tags.click()
+        self.assertIn("空 (sky)", view.tags.toPlainText())
+        self.wait_for(lambda: "星の海 (custom_stars)" in view.tags.toPlainText())
+        view.search_tag("星の海")
+        self.assertEqual(view._result_tags, ("custom_stars",))
+        self.assertEqual(view.image_files, self.files[:1])
+        view.translate_tags.click()
+        self.assertNotIn("星の海", view.tags.toPlainText())
+        self.assertIn("custom_stars", view.tags.toPlainText())
+
+    def test_japanese_tag_search_and_live_completion(self):
+        view = self.viewer
+        view.tag_input.setText("月")
+        QTest.keyClick(view.tag_input, Qt.Key_Return)
+        self.assertEqual(view._result_tags, ("moon",))
+        self.assertEqual(view.image_files, self.files[::2])
+        view.add_tags({self.files[2]: {"night_sky": .97, "blue_hair": .86, "cat_ears": .81}})
+        view.tag_input.setText("空")
+        view.tag_button.click()
+        self.assertEqual(view._result_tags, ("sky",))
+        self.assertEqual(view.image_files, self.files[:2])
+        for query, expected in (("ねこみみ", "cat_ears"), ("ネコミミ", "cat_ears"),
+                                ("青髪", "blue_hair"), ("夜空", "night_sky")):
+            with self.subTest(query=query):
+                view.search_tag(query)
+                self.assertEqual(view._result_tags, (expected,))
+                self.assertEqual(view.image_files, self.files[2:])
+        view.tag_candidates.setCompletionPrefix("空")
+        model = view.tag_candidates.completionModel()
+        self.assertEqual(model.rowCount(), 2)
+        label = next(model.index(i, 0).data() for i in range(2) if "夜空" in model.index(i, 0).data())
+        view.tag_candidates.activated[str].emit(label)
+        self.assertEqual(view._result_tags, ("night_sky",))
+        view.set_tag_index({self.files[0]: {"custom_tag": .9}})
+        view.search_tag("custom_tag")
+        self.assertEqual(view._result_tags, ("custom_tag",))
+        view.search_tag("青髪")
+        self.assertTrue(view.tag_feedback.isVisible())
+
     def test_tag_keyword_search(self):
         view = self.viewer
         view.tag_input.setText("OO")
@@ -1065,6 +2316,35 @@ class QtGuiTests(TestCase):
         view.tag_input.setText("sky")
         view.tag_button.click()
         self.assertEqual(view.image_files, self.files[:2])
+
+    def test_toggle_tags_preserves_grid_and_tag_scroll(self):
+        view = self.viewer
+        paths = [self.root / f"scroll-{i}.png" for i in range(500)]
+        view._tag_index[paths[0]] = {f"long_tag_{i}": .8 for i in range(100)}
+        view.go("grid", paths)
+        self.wait_for_grid_layout(view.grid)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.wait_for_grid_layout(view.grid)
+        grid = view.grid.verticalScrollBar()
+        tags = view.tags.verticalScrollBar()
+        grid.setValue(4201)
+        tags.setValue(65)
+        self.assertEqual(tags.value(), 65)
+        for expanded in (False, True):
+            view.tag_more.click()
+            self.app.processEvents()
+            self.wait_for_grid_layout(view.grid)
+            self.assertEqual(grid.value(), 4201)
+            self.assertEqual(tags.value(), 65 if expanded else 0)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.wait_for_grid_layout(view.grid)
+        view._tag_index[paths[1]] = view._tag_index[paths[0]]
+        view.grid.select(1)
+        view.tag_more.click()
+        self.app.processEvents()
+        self.assertEqual(tags.value(), 0)
 
     def test_tags_expand_only_when_needed(self):
         view = self.viewer
@@ -1088,6 +2368,32 @@ class QtGuiTests(TestCase):
         view.refresh_tags()
         self.app.processEvents()
         self.assertTrue(view.tag_more.isHidden())
+
+    def test_compact_viewer_toolbar_and_metadata_popup(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.setFixedWidth(480)
+        self.app.processEvents()
+        controls = [view.back_btn, view.next_btn, view.combo, view.semantic_mode, view.tag_input,
+                    view.tag_button, view.date_btn, view.toggle]
+        for left, right in zip(controls, controls[1:]):
+            self.assertLess(left.geometry().right(), right.geometry().left())
+            self.assertEqual(left.geometry().center().y(), right.geometry().center().y())
+        self.assertGreater(view.tag_input.width(), 80)
+        self.assertEqual(view.tag_button.accessibleName(), t("viewer.tag_search"))
+        self.assertEqual(view.toggle.symbol, "view")
+        before = view.grid.geometry()
+        view.meta_btn.click()
+        self.wait_for(lambda: view.callbacks)
+        self.assertTrue(view.metadata_popup.isVisible())
+        self.assertEqual(view.metadata_popup.windowType(), Qt.Popup)
+        self.assertEqual(view.grid.geometry(), before)
+        view.metadata_popup.hide()
+        view.toggle.click()
+        self.assertEqual(view.toggle.symbol, "grid")
+        self.assertEqual(view.mode, "single")
+        view.toggle.click()
+        self.assertEqual(view.mode, "grid")
 
     def test_viewer_tags_history_metadata_and_single_image(self):
         view = self.viewer
@@ -1121,13 +2427,16 @@ class QtGuiTests(TestCase):
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         self.settings.img_dir = str(self.root / "missing")
         guide.show()
-        self.assertTrue(guide.settings.isVisible())
+        self.assertIn('href="folders"', guide.body.text())
         self.assertFalse(guide.confirm.isEnabled())
         self.assertFalse(guide.next.isVisible())
         guide.settings_saved()
         self.assertEqual(guide.index, 0)
         self.settings.img_dir = str(self.root)
         guide.settings_saved()
+        self.assertEqual(guide.index, 0)
+        self.assertTrue(guide.confirm.isEnabled())
+        guide.confirm.click()
         self.assertEqual(guide.index, 1)
         self.assertTrue(guide.next.isVisible())
         guide.previous.click()
@@ -1136,17 +2445,274 @@ class QtGuiTests(TestCase):
         self.assertEqual(guide.index, 1)
         guide.close()
 
-    def test_log_divider_spans_panel_and_toggles_at_both_edges(self):
-        for pane in (self.win.classifier, self.win.picker):
+    def test_log_controls_toggle_at_both_edges(self):
+        for pane in (self.viewer, self.win.classifier, self.win.picker):
             toggle = pane.log_btn
-            self.assertEqual(toggle.width(), pane.progress.width())
+            self.assertEqual(toggle.objectName(), "logDisclosure")
+            self.assertEqual(toggle.text(), "▶ " + t("common.log"))
+            self.assertEqual(toggle.accessibleName(), t("tutorial.analysis.show_log"))
             point = toggle.rect().center()
             point.setX(4)
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
             self.assertTrue(pane.log.isVisible())
+            self.assertEqual(toggle.width(), pane.log.width())
+            self.assertLess(toggle.geometry().bottom(), pane.log.geometry().top())
+            self.assertEqual(toggle.text(), "▼ " + t("common.log"))
+            self.assertEqual(toggle.accessibleName(), t("tutorial.analysis.hide_log"))
             point.setX(toggle.width() - 5)
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
             self.assertFalse(pane.log.isVisible())
+
+    def test_online_manual_language_and_pane_links(self):
+        actions = self.win.actions_by_key
+        self.assertEqual(actions["menu.manual"].shortcut().toString(), "F1")
+        self.assertEqual(actions["menu.tutorial"].shortcut().toString(), "Shift+F1")
+        base = "https://takayundev.github.io/Crustel/"
+        with patch("crustel.ui.qt_support.QDesktopServices.openUrl", return_value=True) as opened:
+            for lang, prefix in (("ja", ""), ("en", "en/"), ("fr", "en/")):
+                set_language(lang)
+                actions["menu.manual"].trigger()
+                self.assertEqual(opened.call_args.args[0].toString(), base + prefix)
+                for pane, topic in ((self.viewer, "viewer"), (self.win.picker, "similar"),
+                                    (self.win.classifier, "analysis")):
+                    pane.manual.click()
+                    self.assertEqual(opened.call_args.args[0].toString(), base + prefix + topic + "/")
+
+    def test_tutorial_inline_folder_controls(self):
+        guide = self.win.tutorial
+        guide.show()
+        self.assertTrue(guide.folder_panel.isVisible())
+        self.assertFalse(guide.preview.isVisible())
+        self.assertIs(guide.coach.target, guide.confirm)
+        self.assertTrue(guide.coach.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertFalse(guide.coach.isVisible())
+        guide.coach.advance()
+        self.assertEqual(guide.coach.stage, 1)
+        guide.coach.advance()
+        self.assertEqual(guide.coach.stage, 2)
+        guide.hint_button.click()
+        self.assertTrue(guide.coach.isVisible())
+        self.assertEqual(guide.coach.stage, 3)
+        self.assertEqual(guide.coach.geometry(), guide.rect())
+        guide.remove_btn.click()
+        self.assertIs(guide.coach.target, guide.save_btn)
+        self.assertIsNot(guide.coach.target, guide.confirm)
+        self.assertFalse(guide.confirm.isEnabled())
+        guide.cancel_btn.click()
+        self.assertEqual(guide.folders.count(), 1)
+        with patch("crustel.ui.launcher.save_settings") as save:
+            guide.remove_btn.click()
+            guide.save_btn.click()
+            self.assertFalse(self.win.settings.image_roots)
+            self.app.processEvents()
+            self.assertTrue(guide.empty_folder.isVisible())
+            self.assertIs(guide.coach.target, guide.add_btn)
+            self.assertIsNot(guide.coach.target, guide.save_btn)
+            self.assertFalse(guide.change_btn.isVisible())
+            self.assertFalse(guide.remove_btn.isVisible())
+            self.assertEqual(guide.empty_folder.y(), guide.add_btn.y())
+            self.assertEqual(guide.empty_folder.height(), guide.add_btn.height())
+            self.assertTrue(guide.add_btn.property("primary"))
+            self.assertTrue(guide.save_btn.property("primary"))
+            with patch("crustel.ui.folder_controls.QFileDialog.getExistingDirectory", return_value=str(self.root)):
+                guide.empty_folder.click()
+            self.assertIs(guide.coach.target, guide.save_btn)
+            self.assertIsNot(guide.coach.target, guide.add_btn)
+            guide.save_btn.click()
+            self.assertEqual(save.call_count, 2)
+            self.assertEqual(self.win.settings.image_roots, (self.root,))
+        self.wait_for(guide.sample_button.isEnabled)
+        guide.confirm.click()
+        self.assertEqual(STEPS[guide.index], "samples")
+        self.assertIs(guide.coach.target, guide.sample_button)
+        self.assertIsNot(guide.coach.target, guide.confirm)
+        self.assertTrue(guide.preview.isVisible())
+        self.assertFalse(guide.folder_panel.isVisible())
+        self.assertIn(t("tutorial.samples"), guide.body.text())
+        guide.next.click()
+        self.assertTrue(guide.skip_note.isVisible())
+        self.assertLess(guide.previous.x(), guide.next.x())
+        guide.skip_note.linkActivated.emit("samples")
+        self.assertEqual(STEPS[guide.index], "samples")
+        self.assertFalse(guide.skip_note.isVisible())
+        guide.close()
+
+    def test_tutorial_uses_library_samples_only_while_open(self):
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(lambda: len(guide.preview.samples) == len(self.files))
+        self.assertCountEqual([photo.path for photo in guide.preview.samples], self.files)
+        for index in range(len(STEPS)):
+            guide.go(index)
+            self.assertFalse(guide.preview.grab().isNull())
+        guide.close()
+        self.assertFalse(guide.preview.samples)
+        self.viewer.images_loaded.emit()
+        self.assertIsNone(guide.sample_job)
+
+    def test_tutorial_progress_uses_space_before_progress_bar(self):
+        set_language("ja")
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(lambda: bool(guide.preview.samples))
+        guide.go(STEPS.index("samples"))
+        guide.sample_pending = ["faces"]
+        guide.sample_cancel = Event()
+        guide.sample_count = 4
+        guide.refresh_sample_header()
+        self.app.processEvents()
+        status = guide.sample_status
+        self.assertIn("4枚を解析中", status.text())
+        self.assertGreaterEqual(status.width(), status.fontMetrics().horizontalAdvance(status.text()))
+        self.assertLess(status.geometry().right(), guide.sample_progress.x())
+        guide.close()
+
+    def test_tutorial_analyzes_only_missing_samples(self):
+        from crustel.analysis.face_groups import Albums
+        guide = self.win.tutorial
+        self.win.actions_by_key["menu.tutorial"].trigger()
+        self.wait_for(lambda: guide.preview.samples and self.win.classifier.face_load_job is None)
+        first, second, third = self.files
+        self.viewer._tag_index.pop(first)
+        albums = Albums()
+        albums.faces[second] = []  # Previously analyzed, zero detections
+        self.win.classifier.face_groups = albums
+        with patch("crustel.ui.tutorial.run_tutorial_samples",
+                   side_effect=lambda settings, kind, paths, cancel:
+                   {p: {"sky": .9} if kind == "tags" else [[10, 10, 50, 50]] for p in paths}) as run:
+            self.assertEqual(guide.index, 0)
+            self.assertFalse(guide.sample_button.isVisible())
+            self.assertFalse(guide.sample_pending)
+            run.assert_not_called()
+            guide.confirm.click()
+            self.assertEqual(guide.index, 1)
+            self.assertTrue(guide.sample_button.isVisible())
+            self.assertTrue(guide.privacy.isVisible())
+            self.assertLess(guide.sample_actions.geometry().bottom(), guide.preview.y())
+            self.assertGreater(guide.privacy.y(), guide.preview.geometry().bottom())
+            self.assertEqual(guide.sample_status.text(), t("tutorial.samples.count", count=3))
+            guide.sample_button.click()
+            self.assertTrue(guide.sample_progress.isVisible())
+            guide.go(STEPS.index("tags"))
+            self.wait_for(lambda: not guide.sample_pending)
+            self.assertFalse(guide.sample_button.isVisible())
+            self.assertFalse(guide.skip_note.isVisible())
+            self.assertIn(first, guide.preview.results["tags"])
+            self.assertFalse(guide.coach.isVisible())
+            guide.go(STEPS.index("samples"))
+            self.assertIsNone(guide.coach.target)
+            self.assertFalse(guide.sample_button.isVisible())
+            self.assertFalse(guide.sample_progress.isVisible())
+            self.assertIn(t("tutorial.samples.summary", tags=2, faces=2), guide.sample_status.text())
+            self.assertIn("%", guide.body.text())
+            self.assertEqual(run.call_args_list[0].args[1:3], ("tags", [first]))
+            self.assertNotIn(first, self.viewer._tag_index)
+            guide.go(STEPS.index("faces"))
+            self.wait_for(lambda: first in guide.preview.results["faces"])
+            self.assertCountEqual(run.call_args.args[2], [first, third])
+            self.assertFalse(guide.preview.grab().isNull())
+            self.assertEqual(albums.faces, {second: []})
+            guide.go(STEPS.index("tags"))
+            self.assertFalse(guide.sample_button.isEnabled())
+            self.assertIsNone(guide.sample_cancel)
+            self.assertEqual(run.call_count, 2)
+        guide.close()
+        self.assertEqual(guide.preview.results, {"tags": {}, "faces": {}})
+
+    def test_tutorial_photo_examples(self):
+        from crustel.analysis.face_groups import Albums, Face
+        set_language("ja")
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(lambda: guide.preview.samples and self.win.classifier.face_load_job is None)
+        photo = guide.preview.samples[0].path
+        albums = Albums()
+        albums[5] = ("ミナ", self.files)
+        albums.faces[photo] = [Face(1, 1, (10, 10, 45, 50), .9, 5)]
+        self.win.classifier.face_groups = albums
+        self.viewer._tag_index = {photo: {"sky": .92, "cloud": .85}}
+        guide.confirm.click()
+        self.assertIn(t("tutorial.samples"), guide.body.text())
+        with patch("crustel.ui.tutorial.run_tutorial_samples",
+                   side_effect=lambda settings, kind, paths, cancel: {p: {} for p in paths}):
+            guide.sample_button.click()
+            self.wait_for(lambda: guide.samples_done)
+        self.assertIsNone(guide.coach.target)
+        self.assertIn("sky 92%（空）", guide.body.text())
+        guide.go(STEPS.index("semantic"))
+        self.assertIn("ミナ 空と雲", guide.preview.example)
+        self.assertIn(guide.preview.example, guide.body.text())
+        guide.go(STEPS.index("face_click"))
+        guide.preview.grab()
+        rect, group = guide.preview.face_target
+        self.assertEqual(group, 5)
+        QTest.mouseClick(guide.preview, Qt.LeftButton, pos=rect.center().toPoint())
+        self.assertEqual(guide.preview.selected_face, 5)
+        self.viewer._tag_index.clear()
+        guide.go(STEPS.index("semantic"))
+        self.assertFalse(guide.preview.example)
+        self.assertEqual(guide.body.text(), t("tutorial.samples.empty"))
+        guide.close()
+
+    def test_hands_on_tutorial(self):
+        from datetime import date
+        guide = self.win.tutorial
+        guide.show()
+        self.wait_for(guide.sample_button.isEnabled)
+        practice = guide.preview.practice
+        a, b, c = guide.preview.samples
+        self.viewer._tag_index = {a.path: {"sky": .9}, b.path: {"moon": .8}, c.path: {"sky": .6}}
+        a.info = (date(2025, 1, 1), "one", "Beach")
+        b.info = (date(2025, 2, 2), "two", "Lake")
+        c.info = (date(2025, 1, 1), "one", "Beach")
+        guide.go(STEPS.index("tags"))
+        practice.tag_buttons["sky"].click()
+        self.assertEqual(practice.order, [0, 2])
+        practice.tag_buttons["moon"].click()
+        self.assertFalse(practice.order)
+        guide.go(STEPS.index("dates"))
+        practice.cards[0].click()
+        self.assertEqual(practice.order, [0, 2])
+        guide.go(STEPS.index("metadata"))
+        practice.rotate(90)
+        self.assertEqual(practice.cards[0].image.width(), a.image.height())
+        guide.go(STEPS.index("world"))
+        practice.cards[0].click()
+        self.assertEqual(practice.order, [0, 2])
+        guide.go(STEPS.index("similar"))
+        practice.cards[2].click()
+        self.assertEqual(practice.order[0], 2)
+        guide.preview.results["faces"][a.path] = [(20, 10, 60, 50)]
+        guide.go(STEPS.index("faces"))
+        practice.name.setText("ミナ")
+        QTest.keyClick(practice.name, Qt.Key_Return)
+        guide.go(STEPS.index("semantic"))
+        practice.query.setText("ミナ")
+        practice.submit.click()
+        self.assertEqual(practice.order, [0])
+        with patch("crustel.ui.tutorial_practice.rank_scene", return_value=[2, 0, 1]):
+            practice.query.setText("海")
+            practice.submit.click()
+            self.wait_for(lambda: practice.stop is None)
+            self.assertEqual(practice.order, [2, 0, 1])
+        guide.go(STEPS.index("cache"))
+        with patch("crustel.ui.tutorial_practice.cache_summary", return_value=(3, 1048576)):
+            practice.controls.itemAt(0).widget().click()
+            self.wait_for(lambda: practice.stop is None)
+            self.assertIn("1.0 MiB", practice.status.text())
+        guide.close()
+        self.assertFalse(guide.preview.names)
+        self.assertIn("tags", guide.completed)
+        self.assertEqual(guide.store.value("tutorial/page"), "cache")
+        guide.show()
+        guide.contents.click()
+        menu = self.app.activePopupWidget()
+        self.assertIn(t("tutorial.resume"), menu.actions()[0].text())
+        menu.actions()[0].trigger()
+        menu.close()
+        self.assertEqual(STEPS[guide.index], "cache")
+        self.assertFalse(guide.coach.delay.isActive())
+        guide.close()
 
     def test_tutorial_log_tracks_classification_across_steps(self):
         guide = self.win.tutorial
@@ -1154,26 +2720,29 @@ class QtGuiTests(TestCase):
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
         self.assertFalse(guide.log_toggle.isVisible())
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         pane.on_line("準備中", 1)
         guide.log_toggle.click()
         self.assertTrue(guide.log.isVisible())
         self.assertTrue(guide.log.isReadOnly())
         self.assertFalse(guide.preview.isVisible())
-        self.assertEqual(guide.log.toPlainText(), "準備中")
+        self.assertRegex(guide.log.toPlainText(), r"^\d{2}:\d{2}:\d{2}   準備中$")
         for n in range(60):
             pane.on_line(f"画像 {n}", 2)
         self.app.processEvents()
         bar = guide.log.verticalScrollBar()
         self.assertEqual(bar.value(), bar.maximum())
-        guide.next.click()
+        guide.previous.click()
         self.assertTrue(guide.preview.isVisible())
         self.assertFalse(guide.log.isVisible())
         pane.failed("分類エラー")
-        guide.previous.click()
+        guide.next.click()
         self.assertIn("分類エラー", guide.log.toPlainText())
         guide.log_toggle.click()
-        self.assertTrue(guide.preview.isVisible())
+        self.assertTrue(guide.options.isVisible())
+        self.assertIn(t("preset.avatar"), guide.face_check.accessibleDescription())
+        self.assertIn(t("picker.title"), guide.face_check.accessibleDescription())
+        self.assertFalse(guide.log.isVisible())
         self.assertTrue(pane.log.isVisible())
         pane.log.clear()
         self.assertEqual(guide.log.toPlainText(), "")
@@ -1191,25 +2760,59 @@ class QtGuiTests(TestCase):
             dialog.reject()
 
         QTimer.singleShot(0, close_settings)
-        guide.settings.click()
+        guide.body.linkActivated.emit("folders")
         self.assertIsInstance(opened[0], SettingsDialog)
         self.assertIs(opened[0].parent(), guide)
         self.assertIs(self.app.activeModalWidget(), guide)
         guide.close()
         self.assertIsNone(self.app.activeModalWidget())
 
+    def test_tutorial_analysis_defaults_and_skip(self):
+        guide = self.win.tutorial
+        pane = self.win.classifier
+        guide.show()
+        guide.go(STEPS.index("analysis"))
+        self.assertTrue(guide.options.isVisible())
+        self.assertTrue(guide.category_check.isChecked())
+        self.assertTrue(guide.face_check.isChecked())
+        self.wait_for(lambda: bool(guide.preview.samples))
+        photo = guide.preview.samples[0]
+        guide.preview.results["faces"][photo.path] = [[10, 10, 50, 50]]
+        guide.refresh_examples()
+        self.app.processEvents()
+        left, right = guide.category_check, guide.face_check
+        self.assertEqual(left.y(), right.y())
+        self.assertEqual(left.height(), right.height())
+        self.assertLessEqual(abs(left.width() - right.width()), 1)
+        self.assertEqual(left.title.y(), right.title.y())
+        self.assertEqual(left.strip.y(), right.strip.y())
+        self.assertEqual(left.description.y(), right.description.y())
+        for check in (guide.category_check, guide.face_check):
+            self.assertFalse(check.photos[0].pixmap().isNull())
+        QTest.mouseClick(guide.face_check, Qt.LeftButton, pos=guide.face_check.description.geometry().center())
+        self.assertFalse(pane.face_check.isChecked())
+        pane.face_check.click()
+        self.assertTrue(guide.face_check.isChecked())
+        guide.face_check.click()
+        guide.next.click()
+        pane = self.restart_window().classifier
+        self.assertTrue(pane.category_check.isChecked())
+        self.assertFalse(pane.face_check.isChecked())
+
     def test_optional_tutorial_classification(self):
         guide = self.win.tutorial
         pane = self.win.classifier
+        pane.face_check.setChecked(False)
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         self.assertTrue(guide.run.isVisible())
         with patch("crustel.ui.analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
-            guide.next.click()
-            self.assertEqual(guide.index, 2)
-            run.assert_not_called()
+            self.assertEqual(STEPS[-1], "analysis")
+            self.assertFalse(guide.sample_button.isVisible())
             guide.previous.click()
+            run.assert_not_called()
+            guide.next.click()
             guide.run.click()
             self.assertFalse(guide.run.isEnabled())
             self.assertFalse(pane.run_btn.isEnabled())
@@ -1217,15 +2820,14 @@ class QtGuiTests(TestCase):
             guide.refresh_language()
             self.assertFalse(guide.previous.isEnabled())
             self.assertFalse(guide.next.isEnabled())
-            self.assertFalse(guide.dismiss.isEnabled())
-            guide.dismiss.click()
+            self.assertTrue(guide.navigation_locked())
             QTest.keyClick(guide, Qt.Key_Escape)
             self.assertFalse(guide.close())
             self.assertTrue(guide.isVisible())
             guide.previous.click()
             guide.next.click()
             guide.go(2)
-            self.assertEqual(guide.index, 1)
+            self.assertEqual(guide.index, STEPS.index("analysis"))
             self.assertTrue(guide.log.isVisible())
             guide.log_toggle.click()
             self.assertFalse(guide.log.isVisible())
@@ -1237,17 +2839,18 @@ class QtGuiTests(TestCase):
             self.assertTrue(guide.analysis_status.isVisible())
             self.assertTrue(guide.run.isEnabled())
             self.assertTrue(guide.previous.isEnabled())
-            self.assertTrue(guide.dismiss.isEnabled())
+            self.assertFalse(guide.navigation_locked())
             guide.next.click()
-            self.assertEqual(guide.index, 2)
+            self.assertFalse(guide.isVisible())
         guide.close()
 
     def test_cancel_classification_from_tutorial_and_restart(self):
         guide = self.win.tutorial
         pane = self.win.classifier
+        pane.face_check.setChecked(False)
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         db = Path(self.settings.db_path())
         previous = db.read_bytes()
         worker = [sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(30)"]
@@ -1257,8 +2860,8 @@ class QtGuiTests(TestCase):
             self.assertTrue(guide.stop.isVisible())
             guide.stop.click()
             self.assertFalse(guide.stop.isEnabled())
-            self.assertFalse(guide.dismiss.isEnabled())
-            self.wait_for(guide.dismiss.isEnabled)
+            self.assertTrue(guide.navigation_locked())
+            self.wait_for(guide.next.isEnabled)
         self.assertEqual(db.read_bytes(), previous)
         self.assertEqual(pane.result_key, "classifier.stopped")
         self.assertTrue(guide.next.isEnabled())
@@ -1295,7 +2898,10 @@ class QtGuiTests(TestCase):
         pane = self.win.classifier
         pane.run_btn.setEnabled(False)
         pane.state_changed.emit()
+        pane.on_line("タグ抽出: 5%|  | 1/20 [03:20<1:03:22, 200.1s/枚]", 3)
         pane.on_line("タグ抽出: 10%|█ | 2/20 [06:40<1:00:02, 200.1s/枚]", 3)
+        self.assertEqual(pane.log.toPlainText().count("タグ抽出"), 1)
+        self.assertIn("2/20", pane.log.toPlainText())
         expected = t("worker.remaining") + " 1:00:02"
         self.assertEqual(pane.remaining.text(), expected)
         self.assertEqual(self.viewer.analysis_remaining.text(), expected)
@@ -1335,6 +2941,42 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.cards[0].value, 3)
             self.wait_for(lambda: "cloud" not in view.tag_names.stringList())
 
+    def test_initial_search_resumes_only_if_still_pending(self):
+        from crustel.core.live_tags import READY, publish
+        pane, picker = self.win.classifier, self.win.picker
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        for manual in (True, False):
+            self.settings.db_name = f"first-{manual}.npz"
+            release = Event()
+            files = self.files[:2]
+            rows = np.array([[.9], [.75]], dtype=np.float16)
+
+            def analyze(root, db, dry, report, model, *, cancel_event, settings, live):
+                publish(live.folder, 0, files, rows, ["cloud"])
+                report(READY + "0", 1)
+                if not release.wait(8):
+                    raise TimeoutError()
+                np.savez(db, files=list(map(str, files)), X=rows, tag_names=["cloud"],
+                         top_labels=["nature"]*2, sub_labels=["sky"]*2)
+                return 0, "", ""
+
+            with self.subTest(manual=manual), patch("crustel.ui.analysis_panes.YesNoDialog.ask",
+                    return_value=QMessageBox.Yes), patch("crustel.ui.analysis_panes.run_classify_process",
+                    side_effect=analyze) as classify, patch("crustel.ui.analysis_panes.run_similar_search_process",
+                    return_value=([("[95%]", files[1])], 0, "")) as search:
+                try:
+                    picker.search(files[0])
+                    self.wait_for(lambda: pane.live and pane.live.index)
+                    if manual:
+                        picker.search(files[0])
+                        self.wait_for(picker.run_btn.isEnabled)
+                        search.assert_called_once()
+                finally:
+                    release.set()
+                self.wait_for(lambda: pane.run_btn.isEnabled() and picker.run_btn.isEnabled())
+                classify.assert_called_once()
+                search.assert_called_once()
+
     def test_search_during_first_analysis(self):
         from crustel.core.live_tags import READY, publish
 
@@ -1346,7 +2988,7 @@ class QtGuiTests(TestCase):
         guide = self.win.tutorial
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
 
         def analyze(root, db, dry, report, model, *, cancel_event, settings, live):
             publish(live.folder, 0, self.files[:2], np.array([[.9], [.75]], dtype=np.float16), ["cloud"])
@@ -1359,7 +3001,10 @@ class QtGuiTests(TestCase):
             try:
                 self.assertTrue(guide.background.isVisible())
                 guide.background.click()
-                self.assertFalse(guide.isVisible())
+                self.assertTrue(guide.isVisible())
+                self.assertIn(t("tutorial.similar.title"), guide.heading.text())
+                self.assertTrue(guide.next.isEnabled())
+                self.assertFalse(guide.background.isVisible())
                 self.wait_for(lambda: "cloud" in self.viewer.tag_names.stringList())
                 self.wait_for(lambda: self.viewer.cards[0].value == 2)
                 count = t("memory.analyzed", n=2, total=3)
@@ -1401,15 +3046,15 @@ class QtGuiTests(TestCase):
         guide = self.win.tutorial
         guide.setAttribute(Qt.WA_DontShowOnScreen)
         guide.show()
-        guide.confirm.click()
+        guide.go(STEPS.index("analysis"))
         with patch("crustel.ui.analysis_panes.run_classify_process", side_effect=OSError("failed")):
             guide.run.click()
             self.assertFalse(guide.next.isEnabled())
             self.wait_for(guide.next.isEnabled)
-            self.assertTrue(guide.dismiss.isEnabled())
+            self.assertFalse(guide.navigation_locked())
             self.assertTrue(guide.run.isEnabled())
             guide.previous.click()
-            self.assertEqual(guide.index, 0)
+            self.assertEqual(guide.index, len(STEPS) - 2)
         guide.close()
 
     def test_model_redownload_uses_selected_model_and_cache(self):
@@ -1477,6 +3122,7 @@ class QtGuiTests(TestCase):
         pane.up.click()
         self.assertEqual(pane.level, ())
         self.assertFalse(pane.up.isEnabled())
+        pane.face_check.setChecked(False)
         with patch("crustel.ui.analysis_panes.run_classify_process", return_value=(0, "", "")) as run:
             pane.run_btn.click()
             self.wait_for(pane.run_btn.isEnabled)
@@ -1509,14 +3155,50 @@ class QtGuiTests(TestCase):
         picker = self.win.picker
         for index, mode in enumerate(MODES):
             picker.mode_box.setCurrentIndex(index)
-            tip = picker.mode_help.toolTip()
+            tip = picker.mode_box.toolTip()
             self.assertEqual(tip, picker.mode_box.itemData(index, Qt.ToolTipRole))
             self.assertIn(t("match.flow." + mode), tip)
             self.assertIn("↓", tip)
         picker.mode_box.setCurrentIndex(MODES.index("random"))
         picker.limit.setValue(100)
-        self.assertIn(t("match.flow.pool", n=300), picker.mode_help.toolTip())
-        self.assertIn(t("match.flow.results", n=100), picker.mode_help.toolTip())
+        self.assertIn(t("match.flow.pool", n=300), picker.mode_box.toolTip())
+        self.assertIn(t("match.flow.results", n=100), picker.mode_box.toolTip())
+
+    def test_one_click_search_preset_and_history_strip(self):
+        picker = self.win.picker
+
+        def click_lens(grid):
+            rect = grid.visualRect(grid.images.index(0))
+            pos = grid.search_rect(rect).center()
+            viewport = grid.viewport()
+            self.app.sendEvent(viewport, QMouseEvent(
+                QEvent.MouseMove, pos, viewport.mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=pos)
+            self.wait_for(lambda: picker.matches.reference is not None)
+
+        results = [([("[90%]", p)], 0, "") for p in self.files[1:] + self.files[:1]]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", side_effect=results) as run:
+            click_lens(self.viewer.grid)
+            self.assertEqual(picker.current.source, self.files[0])
+            click_lens(picker.grid)
+            self.assertEqual(picker.current.trail, tuple(self.files[:2]))
+            self.assertFalse(self.viewer.collection.favorites)
+            self.assertFalse(self.viewer.collection.explored)
+            self.assertTrue(picker.history_strip.isVisible())
+            picker.preset_box.setCurrentIndex(1)
+            picker.preset_box.activated.emit(1)
+            self.wait_for(lambda: len(picker.history) == 3)
+            self.assertEqual(run.call_args.kwargs["preset"], "color")
+            self.assertEqual(picker.current.weight, 10)
+            strip = picker.history_strip
+            rect = strip.visualRect(strip.model().index(0, 0))
+            QTest.mouseClick(strip.viewport(), Qt.LeftButton, pos=rect.center())
+            self.assertIs(picker.current, picker.history[0])
+            self.assertEqual(picker.weight.value(), 65)
+            picker.forward_btn.click()
+            picker.forward_btn.click()
+            self.assertEqual(picker.preset_box.currentIndex(), 1)
+            self.assertEqual(run.call_count, 3)
 
     def test_similarity_chain_preview_and_favorites(self):
         picker = self.win.picker
@@ -1526,7 +3208,7 @@ class QtGuiTests(TestCase):
         with patch("crustel.ui.analysis_panes.run_similar_search_process", side_effect=[(one, 0, ""), (two, 0, "")]) as run:
             picker.search(self.files[0])
             self.wait_for(lambda: picker.matches.reference is not None)
-            self.assertIn("99.20%", picker.history_box.currentText())
+            self.assertIn("99.20%", picker.history_strip.currentItem().text())
             viewport = picker.grid.viewport()
             rect = picker.grid.visualRect(picker.grid.images.index(0))
             pos = rect.center()
@@ -1549,8 +3231,10 @@ class QtGuiTests(TestCase):
             self.assertEqual(len(self.viewer.collection.state["hunt"]["pairs"]), 1)
             self.viewer.show_shelf("favorites")
             self.assertEqual(self.viewer.cards[0].paths, self.files[1:2])
-            picker.chain_btn.click()
+            QTest.mouseClick(viewport, Qt.LeftButton, pos=picker.grid.search_rect(rect).center())
             self.wait_for(lambda: len(picker.history) == 2)
+            self.assertEqual(picker.chain_count.text(), t("match.chain", n=1))
+            self.assertTrue(picker.chain_count.isVisible())
             self.assertEqual(picker.current.trail, tuple(self.files[:2]))
             picker.back_btn.click()
             self.assertEqual(picker.items, one)
@@ -1738,6 +3422,11 @@ class QtGuiTests(TestCase):
                               (count == 23 or (level == 1 and count == 6)))
                 columns = grid.viewport().width() // grid.gridSize().width()
                 last = grid.visualRect(grid.images.index(columns - 1))
+                heart = picker.matches.heart(last)
+                lens = grid.search_rect(last)
+                self.assertEqual(heart.center().x(), lens.center().x())
+                self.assertGreater(lens.top(), heart.bottom())
+                self.assertTrue(last.contains(lens))
                 self.assertEqual(last.top(), grid.visualRect(grid.images.index(0)).top())
                 gap = grid.viewport().width() - last.right() - 1
                 self.assertLessEqual(gap, columns)
@@ -1772,6 +3461,53 @@ class QtGuiTests(TestCase):
         view.toggle_cover(self.files[2])
         view.show_folders()
         self.assertEqual(view.cards[0].paths[0], self.files[0])
+
+    def test_picker_stack_history_keeps_selection(self):
+        picker = self.win.picker
+        strip = picker.history_strip
+        with patch("crustel.ui.analysis_panes.run_similar_search_process",
+                   return_value=([("[90%]", self.files[2])], 0, "")) as run:
+            for i in range(12):
+                picker.search(self.files[i % 2])
+                self.wait_for(picker.run_btn.isEnabled)
+            original = picker.current
+            picker.stack_btn.click()
+            self.wait_for(lambda: strip.visualItemRect(strip.item(11)).top() >
+                          strip.visualItemRect(strip.item(0)).top())
+            self.assertTrue(strip.isWrapping())
+            self.assertEqual(strip.currentRow(), 11)
+            picker.stack_btn.click()
+            self.assertFalse(strip.isWrapping())
+            self.assertIs(picker.current, original)
+            self.assertEqual(run.call_count, 12)
+
+    def test_picker_floating_settings_and_return_after_cancel(self):
+        picker = self.win.picker
+        self.assertTrue(picker.history_row.isHidden())
+        self.assertFalse(picker.weight.isVisible())
+        before = picker.grid.geometry()
+        picker.settings_btn.click()
+        self.assertEqual(picker.settings_popup.windowType(), Qt.Popup)
+        self.assertTrue(picker.weight.isVisible())
+        self.assertEqual(picker.grid.geometry(), before)
+        picker.weight.setValue(32)
+        picker.limit.setValue(8)
+        picker.settings_popup.hide()
+        items = [("[95%]", self.files[1])]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process",
+                   side_effect=[(items, 0, ""), None]) as run:
+            picker.query.setText(str(self.files[0]))
+            picker.run_btn.click()
+            self.wait_for(lambda: picker.items)
+            self.assertEqual(run.call_args.args[2:4], ("0.32", "8"))
+            picker.settings_btn.click()
+            picker.search(self.files[1])
+            self.assertFalse(picker.settings_popup.isVisible())
+            self.wait_for(picker.run_btn.isEnabled)
+            self.assertTrue(picker.history_row.isVisible())
+            picker.back_btn.click()
+            self.assertEqual(picker.items, items)
+            self.assertEqual(run.call_count, 2)
 
     def test_picker_cancel_and_restart(self):
         picker = self.win.picker

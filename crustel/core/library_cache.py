@@ -3,6 +3,10 @@
 
 """Reconcile cached image rows with a completed library scan."""
 
+import re
+import sqlite3
+import stat
+from contextlib import closing
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -13,6 +17,25 @@ import numpy as np
 
 _cleanup_lock = Lock()
 _rows = {"files", "X", "V", "top_labels", "sub_labels", "tier_paths"}
+
+# WinNT.h: OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS.
+# UNPINNED alone can still describe a fully downloaded file.
+_REQUIRES_DOWNLOAD = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000
+
+
+def is_local_file(path: Path) -> bool:
+    """Check availability without opening the image."""
+    return local_stat(path) is not None
+
+
+def local_stat(path: Path):
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if stat.S_ISREG(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & _REQUIRES_DOWNLOAD):
+        return info
+    return None
 
 
 def confirmed_missing(path: Path, roots: tuple[Path, ...]) -> bool:
@@ -77,3 +100,24 @@ def prune_library(db, roots, files):
     with _cleanup_lock:
         prune_archive(db, roots, present, "X")
         prune_archive(db.with_name("visual_features.npz"), roots, present, "V")
+        cache = db.with_name("semantic.sqlite3")
+        if cache.is_file() and not cache.is_symlink():
+            with closing(sqlite3.connect(cache)) as conn:
+                removed = []
+                for key, in conn.execute("SELECT DISTINCT path FROM vectors"):
+                    prefix, _, relative = key.partition("/")
+                    if not re.fullmatch(r"@[0-9]+", prefix) or int(prefix[1:]) >= len(roots):
+                        continue
+                    path = roots[int(prefix[1:])] / relative
+                    if path not in present and confirmed_missing(path, roots):
+                        removed.append((key,))
+                with conn:
+                    conn.executemany("DELETE FROM vectors WHERE path=?", removed)
+        cache = db.with_name("avatar_features.sqlite3")
+        if cache.is_file() and not cache.is_symlink():
+            with closing(sqlite3.connect(cache)) as conn:
+                paths = conn.execute("SELECT DISTINCT path FROM avatar_features")
+                removed = [(p,) for p, in paths if Path(p) not in present and confirmed_missing(Path(p), roots)]
+                if removed:
+                    with conn:
+                        conn.executemany("DELETE FROM avatar_features WHERE path=?", removed)

@@ -10,6 +10,9 @@ path = [
     "build/app_version.json",
     "assets/crustel.ico",
     "assets/crustel_icon.png",
+    "docs/viewer-*.png",
+    "docs/images/*.png",
+    "docs/images/samples/*.svg",
     "config/crustel_launcher_config.json",
     "config/crustel_launcher_settings.json",
     "locales/*.json",
@@ -18,6 +21,11 @@ path = [
 ]
 SPDX-FileCopyrightText = "2026 Crustel contributors"
 SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "docs/material-license.txt"
+SPDX-FileCopyrightText = "2016-2025 Martin Donath <martin.donath@squidfunk.com>"
+SPDX-License-Identifier = "MIT"
 
 # The license documents themselves permit verbatim copies only.
 [[annotations]]

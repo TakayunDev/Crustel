@@ -21,10 +21,11 @@ from torchvision import transforms
 from torchvision import io as vision_io
 from tqdm import tqdm
 
-from crustel.core.library_cache import confirmed_missing, prune_library
+from crustel.core.library_cache import confirmed_missing, is_local_file, prune_library
 from crustel.core.config_manager import CPU_LITE_MODEL, DEFAULT_TAG_MODEL, LEGACY_TAG_MODEL, TAG_MODELS, model_repository
 from crustel.analysis import resource_limits as limits
 from crustel.core.live_tags import publish
+from crustel.core.category_views import COUNTS, PLACES
 from crustel.core.i18n_manager import t
 
 # ==========================================
@@ -341,7 +342,7 @@ COMPOSITE_CLOTHING_RULES = [
     },
     {
         "name": "swimsuit",
-        "primary": ["school_swimsuit", "bikini", "one-piece_swimsuit"],
+        "primary": ["swimsuit", "school_swimsuit", "bikini", "one-piece_swimsuit"],
         "secondary": [
             "swimsuit",
             "midriff",
@@ -373,7 +374,7 @@ COMPOSITE_CLOTHING_RULES = [
     },
     {
         "name": "dress_lolita",
-        "primary": ["gothic_lolita", "wedding_dress", "china_dress"],
+        "primary": ["gothic_lolita", "wedding_dress", "dress"],
         "secondary": [
             "dress",
             "frills",
@@ -964,28 +965,17 @@ def extract_wd_features(files: list[Path], device: torch.device, model_cache: Pa
     return all_valid_files, probs_matrix, general_tag_names
 
 
+PERSON_TAGS = (*COUNTS, "solo", "multiple_girls", "multiple_boys", "multiple_others", "crowd")
+
+
 def classify_subject(probs_row: np.ndarray, tag_to_idx: dict[str, int]) -> str:
-    """Describe the purpose of this function."""
-    def score(name: str) -> float:
-        """Describe the purpose of this function."""
-        idx = tag_to_idx.get(name)
-        return float(probs_row[idx]) if idx is not None else 0.0
+    """Use explicit headcount evidence, including mixed groups and larger crowds."""
+    def score(name):
+        return float(probs_row[tag_to_idx[name]]) if name in tag_to_idx else 0.0
 
-    character_score = max(
-        score("1girl"),
-        score("1boy"),
-        score("solo"),
-        score("multiple_girls"),
-        score("multiple_boys"),
-        score("2girls"),
-        score("3girls"),
-        score("6+girls"),
-    )
-    no_human_score = max(score("no_humans"), score("scenery"))
-
-    if character_score < 0.25 and no_human_score >= 0.35:
-        return "01_scenery_or_other"
-    if character_score < 0.20:
+    character = max(map(score, PERSON_TAGS))
+    threshold = .25 if score("scenery") >= .35 else .20
+    if character < threshold or (score("no_humans") >= .35 and score("no_humans") > character):
         return "01_scenery_or_other"
     return "00_character"
 
@@ -1000,85 +990,72 @@ def evaluate_rule_list(
     tag_to_idx: dict[str, int],
     rules: list[dict],
 ) -> str | None:
-    """Describe the purpose of this function."""
-    def val(t: str) -> float:
-        """Describe the purpose of this function."""
-        idx = tag_to_idx.get(t)
-        return float(probs_row[idx]) if idx is not None else 0.0
+    """Match by defining features. Context can support a match but cannot create one."""
+    def val(tag):
+        return float(probs_row[tag_to_idx[tag]]) if tag in tag_to_idx else 0.0
 
     best_name = None
-    best_margin = 0.0
-
+    best_score = 0.0
     for rule in rules:
-        and_tags = rule.get("and_tags", [])
-        and_thresh = rule.get("and_thresh", 0.15)
-        and_scores = [val(t) for t in and_tags]
-        and_hit = bool(and_tags) and all(s >= and_thresh for s in and_scores)
+        required = rule.get("and_tags", ())
+        if required:
+            evidence = min(map(val, required))
+            if evidence < rule.get("and_thresh", .15):
+                continue
+        else:
+            evidence = max(map(val, rule.get("primary", ())), default=0.0)
+            if evidence < rule.get("primary_thresh", 1.0):
+                continue
 
-        p_scores = [val(t) for t in rule.get("primary", [])]
-        s_scores = [val(t) for t in rule.get("secondary", [])]
-        sec_thresh = rule.get("sec_thresh", 0.12)
-
-        max_p = max(p_scores) if p_scores else 0.0
-        sum_s = sum(s_scores)
-        active_s = sum(1 for s in s_scores if s >= sec_thresh)
-        min_active = rule.get("min_active_secondary", 1)
-
-        primary_hit = bool(p_scores) and (max_p >= rule.get("primary_thresh", 1.0))
-        combo_hit = (
-            bool(s_scores)
-            and (sum_s >= rule.get("combo_thresh", 1.0))
-            and (active_s >= min_active)
-        )
-
-        if and_hit or primary_hit or combo_hit:
-            ratio_and = (
-                (min(and_scores) / and_thresh)
-                if (and_hit and and_thresh > 0)
-                else 0.0
-            )
-            ratio_p = (
-                (max_p / rule["primary_thresh"])
-                if (primary_hit and rule.get("primary_thresh", 0) > 0)
-                else 0.0
-            )
-            ratio_c = (
-                (sum_s / rule["combo_thresh"])
-                if (combo_hit and rule.get("combo_thresh", 0) > 0)
-                else 0.0
-            )
-            and_bonus = 0.25 if and_hit else 0.0
-            margin = max(ratio_and, ratio_p, ratio_c) + and_bonus
-            if margin > best_margin:
-                best_margin = margin
-                best_name = rule["name"]
-
+        active = [v for tag in rule.get("secondary", ())
+                  if (v := val(tag)) >= rule.get("sec_thresh", .12)]
+        supported = (len(active) >= rule.get("min_active_secondary", 1)
+                     and sum(active) >= rule.get("combo_thresh", 1.0))
+        # Compare probabilities directly so a low threshold or long list of
+        # background tags cannot systematically outweigh a stronger match.
+        score = evidence + (.08 if required else 0) + (.05 if supported else 0)
+        if score > best_score:
+            best_score = score
+            best_name = rule["name"]
     return sanitize_name(best_name) if best_name is not None else None
 
 
+COMBINED_RULES = SEASONAL_EVENT_RULES + COMPOSITE_CLOTHING_RULES
+
+
 def classify_event_or_clothing(
-    probs_row: np.ndarray, tag_to_idx: dict[str, int]
+    probs_row: np.ndarray, tag_to_idx: dict[str, int], subject=None
 ) -> str:
-    """Describe the purpose of this function."""
-    event_label = evaluate_rule_list(probs_row, tag_to_idx, SEASONAL_EVENT_RULES)
-    if event_label is not None:
-        return event_label
+    if subject == "01_scenery_or_other":
+        event = evaluate_rule_list(probs_row, tag_to_idx, SEASONAL_EVENT_RULES)
+        if event:
+            return event
+        def place_score(place):
+            return max((float(probs_row[tag_to_idx[tag]]) for tag in PLACES[place]
+                        if tag in tag_to_idx), default=0.0)
+        place = max(PLACES, key=place_score)
+        if place_score(place) >= .35:
+            return "scenery_" + place
+        for tag in ("indoors", "outdoors"):
+            if tag in tag_to_idx and probs_row[tag_to_idx[tag]] >= .35:
+                return "scenery_" + tag
+        return "other_scenery"
+    return evaluate_rule_list(probs_row, tag_to_idx, COMBINED_RULES) or "other_outfit"
 
-    clothing_label = evaluate_rule_list(
-        probs_row, tag_to_idx, COMPOSITE_CLOTHING_RULES
-    )
-    return clothing_label if clothing_label is not None else "other_outfit"
 
-
-def scan_image_files(folder: Path) -> list[Path]:
-    """Describe the purpose of this function."""
+def scan_image_files(folder: Path) -> tuple[list[Path], bool]:
+    """Return local images and whether a rebuild must preserve unavailable rows."""
     if not folder.exists():
         raise FileNotFoundError(t("common.folder_not_found", path=folder))
-    return [
-        p
-        for p in sorted(folder.rglob("*"))
-        if p.is_file() and p.suffix.lower() in EXTENSIONS
-    ]
+    files = []
+    skipped = False
+    for path in folder.rglob("*"):
+        if path.suffix.lower() in EXTENSIONS:
+            if is_local_file(path):
+                files.append(path)
+            elif not path.is_dir():
+                skipped = True
+    return files, skipped
 
 
 def save_cache(
@@ -1154,7 +1131,13 @@ def main(
             print(t("common.folder_not_found", path=root), flush=True)
     if not available:
         return
-    current_files = sorted({p for root in available for p in scan_image_files(root)})
+    offline = len(available) != len(roots)
+    local_files = set()
+    for root in available:
+        images, skipped = scan_image_files(root)
+        local_files.update(images)
+        offline |= skipped
+    current_files = sorted(local_files)
     if not current_files:
         if not dry_run:
             prune_library(cache_file, roots, current_files)
@@ -1164,7 +1147,6 @@ def main(
     device = get_device(tag_model)
     recomputed_features = False
     cached = None
-    offline = len(available) != len(roots)
     if (use_cache or offline) and cache_file.exists():
         print(f"{t('worker.load')}: {cache_file}", flush=True)
         try:
@@ -1265,7 +1247,7 @@ def main(
         for idx, src_path in enumerate(files):
             row = probs_f32[idx]
             top_label = classify_subject(row, tag_to_idx)
-            sub_label = classify_event_or_clothing(row, tag_to_idx)
+            sub_label = classify_event_or_clothing(row, tag_to_idx, top_label)
             tier_path = f"{top_label}/{sub_label}/{src_path.name}"
 
             top_labels.append(top_label)

@@ -2,22 +2,30 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 from queue import Queue
+from tempfile import NamedTemporaryFile
 import shutil
 import threading
 import time
+from typing import TYPE_CHECKING
+
 import numpy as np
 from PIL import Image
-import torch
 from crustel.analysis import resource_limits as limits
+from crustel.core.config_manager import DEFAULT_DB_PATH
 from crustel.core.live_tags import snapshot
+from crustel.core.library_cache import is_local_file
 from crustel.core.i18n_manager import t
 
-CACHE_FILE = Path(r"D:\Pictures\vrchat_wd_vit_v3_features.npz")
-VISUAL_CACHE_FILE = Path(r"D:\Pictures\vrchat_visual_features.npz")
+if TYPE_CHECKING:
+    import torch
+
+VISUAL_CACHE_FILE = DEFAULT_DB_PATH.with_name("visual_features.npz")
 IO_WORKERS = min(32, (os.cpu_count() or 4) * 2)
 VISUAL_DIM = 536  # 24 (color) + 256 (layout) + 256 (edge)
 
@@ -96,11 +104,12 @@ def _read_resized_rgb(args: tuple[int, str]) -> tuple[int, np.ndarray | None]:
         return idx, None
 
 
-@torch.inference_mode()
 def _extract_batch_gpu(
     batch_imgs: list[np.ndarray], device: torch.device
 ) -> torch.Tensor:
     """Describe the purpose of this function."""
+    import torch
+
     x = torch.from_numpy(np.stack(batch_imgs, axis=0)).to(
         device=device, dtype=torch.float32
     )  # (B, 64, 64, 3)
@@ -151,7 +160,7 @@ def _extract_batch_gpu(
 def load_or_build_visual_db(
     files: list[Path],
     visual_cache_path: Path,
-    device: torch.device,
+    device: torch.device | None,
     batch_size: int = 512,
     rebuild: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -159,11 +168,16 @@ def load_or_build_visual_db(
     n = len(files)
     cached_map: dict[str, np.ndarray] = {}
 
-    if not rebuild and visual_cache_path.exists():
+    if visual_cache_path.exists():
         try:
             with np.load(visual_cache_path, allow_pickle=False) as vdata:
                 c_files = vdata["files"].tolist()
                 c_feats = vdata["V"].astype(np.float32)
+            if not rebuild and c_feats.shape == (n, VISUAL_DIM) and c_files == list(map(str, files)):
+                norms = np.linalg.norm(c_feats, axis=1, keepdims=True)
+                if np.all(norms > 0):
+                    c_feats /= norms
+                    return c_feats, np.ones(n, dtype=bool)
             for s, vec in zip(c_files, c_feats):
                 cached_map[str(s)] = vec
         except Exception:
@@ -175,13 +189,20 @@ def load_or_build_visual_db(
 
     for i, p in enumerate(files):
         vec = cached_map.get(str(p))
-        if vec is not None and vec.shape[0] == VISUAL_DIM and np.linalg.norm(vec) > 0:
+        valid = vec is not None and vec.shape[0] == VISUAL_DIM and np.linalg.norm(vec) > 0
+        if (rebuild or not valid) and is_local_file(p):
+            missing_tasks.append((i, str(p)))
+        elif valid:
             vis_matrix[i] = vec
             valid_mask[i] = True
-        elif p.is_file():
-            missing_tasks.append((i, str(p)))
 
     if missing_tasks:
+        import torch
+
+        if device is None:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            batch_size = limits.batch_size(batch_size, device)
+        print(f"{t('worker.device')}: {device}")
         total_missing = len(missing_tasks)
         start_time = time.perf_counter()
         print_progress(0, total_missing, start_time)
@@ -225,7 +246,7 @@ def load_or_build_visual_db(
                 break
             b_indices, b_imgs, consumed_count = item
             if b_imgs:
-                with limits.gpu_budget(device):
+                with torch.inference_mode(), limits.gpu_budget(device):
                     feats_gpu = _extract_batch_gpu(b_imgs, device).cpu().numpy()
                 for b_i, f_vec in zip(b_indices, feats_gpu):
                     vis_matrix[b_i] = f_vec
@@ -237,11 +258,14 @@ def load_or_build_visual_db(
         prod_thread.join()
 
         visual_cache_path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(
-            visual_cache_path,
-            files=np.array([str(p) for p in files]),
-            V=vis_matrix.astype(np.float16),
-        )
+        # A cancelled search must not leave a partially overwritten archive.
+        tmp = NamedTemporaryFile(dir=visual_cache_path.parent, delete=False)
+        try:
+            with tmp:
+                np.savez(tmp, files=np.array([str(p) for p in files]), V=vis_matrix.astype(np.float16))
+            Path(tmp.name).replace(visual_cache_path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
         print(f"{t('worker.saved')}: {visual_cache_path}")
 
     norm_vis = l2_normalize_np(vis_matrix)
@@ -278,66 +302,72 @@ def find_query_indices(query: str, files: list[Path]) -> list[int]:
     ]
 
 
-def _similarities(features, query_idx, device):
-    if not limits.limited_gpu(device):
-        matrix = torch.from_numpy(features).to(device=device, dtype=torch.float32)
-        return matrix @ matrix[query_idx]
-    scores = torch.empty(len(features), dtype=torch.float32)
-    step = limits.batch_size(4096, device)
-    query = torch.from_numpy(features[query_idx]).to(device=device, dtype=torch.float32)
-    for start in range(0, len(features), step):
-        with limits.gpu_budget(device):
-            chunk = torch.from_numpy(features[start:start + step]).to(device=device, dtype=torch.float32)
-            scores[start:start + step] = (chunk @ query).cpu()
-    return scores
+FOCUS_TAGS = {
+    "avatar": set("hair eyes ears horns glasses bangs hairclip twintails ponytail".split()),
+    "outfit": set("dress uniform shirt skirt jacket coat swimsuit bikini kimono yukata hoodie "
+                  "pants shorts gloves boots shoes socks hat ribbon tie armor stockings outfit "
+                  "costume sweater bow apron sleeves pantsu thighhighs bodysuit".split()),
+    "mood": set("sky night sunset sunrise dawn dusk light lighting sunlight moon dark shadow "
+                "clouds rain snow fog fireworks beach ocean water forest flowers winter summer "
+                "spring autumn indoors outdoors neon gradient monochrome stars city".split()),
+}
 
 
-@torch.inference_mode()
+def focused_scores(matrix, query, base, columns):
+    """Boost selected dimensions in both unit vectors without copying the entire index."""
+    subset = matrix[:, columns]
+    focus = subset[query]
+    if not focus.any():
+        return base
+    norms = np.sqrt(1 + 12 * np.einsum("ij,ij->i", subset, subset))
+    return (base + 12 * (subset @ focus)) / (norms * norms[query])
+
+
 def search_hybrid(
     query_idx: int,
     norm_tag_feats: np.ndarray,
     norm_vis_feats: np.ndarray | None,
     vis_valid_mask: np.ndarray | None,
     files: list[Path],
-    device: torch.device,
     alpha: float = 0.65,
     top_k: int = 20,
     min_sim: float = 0.0,
+    check_files: bool = False,
+    preset="balanced",
+    tag_columns=(),
 ) -> list[tuple[float, float, float, Path]]:
     """Describe the purpose of this function."""
-    tag_sims_t = _similarities(norm_tag_feats, query_idx, device)
-
-    use_vis = (
-        norm_vis_feats is not None
-        and vis_valid_mask is not None
-        and vis_valid_mask[query_idx]
-        and alpha < 1.0
-    )
-
-    if use_vis:
-        vis_sims_t = _similarities(norm_vis_feats, query_idx, device)
-        valid_t = torch.from_numpy(vis_valid_mask).to(device=tag_sims_t.device)
-        combined_t = torch.where(
-            valid_t,
-            alpha * tag_sims_t + (1.0 - alpha) * vis_sims_t,
-            tag_sims_t,
-        )
+    # The normalized matrices already reside in host memory. A single query
+    # only needs matrix-vector products, not a model or a GPU transfer.
+    tag_sims = norm_tag_feats @ norm_tag_feats[query_idx]
+    if tag_columns:
+        tag_sims = focused_scores(norm_tag_feats, query_idx, tag_sims, tag_columns)
+    if (norm_vis_feats is not None and vis_valid_mask is not None
+            and vis_valid_mask[query_idx] and alpha < 1.0):
+        if preset == "avatar":
+            vis_sims = norm_vis_feats.similarities(query_idx)
+        else:
+            vis_sims = norm_vis_feats @ norm_vis_feats[query_idx]
+        if preset in ("color", "composition"):
+            # The visual archive stores RGB histograms, luminance layout, then edges.
+            columns = slice(0, 24) if preset == "color" else slice(24, VISUAL_DIM)
+            vis_sims = focused_scores(norm_vis_feats, query_idx, vis_sims, columns)
+        combined = np.where(vis_valid_mask, alpha * tag_sims + (1.0 - alpha) * vis_sims, tag_sims)
+        if preset == "avatar":
+            combined[~vis_valid_mask] = -1.0
     else:
-        vis_sims_t = torch.zeros_like(tag_sims_t)
-        combined_t = tag_sims_t
+        vis_sims = np.zeros_like(tag_sims)
+        combined = tag_sims
 
-    combined_t[query_idx] = -1.0
-
-    tag_sims = tag_sims_t.cpu().numpy()
-    vis_sims = vis_sims_t.cpu().numpy()
-    combined = combined_t.cpu().numpy()
-
+    combined[query_idx] = -1.0
     order = np.argsort(-combined)
     results: list[tuple[float, float, float, Path]] = []
     for idx in order:
         total_s = float(combined[idx])
         if total_s < min_sim:
             break
+        if check_files and not files[idx].is_file():
+            continue
         results.append(
             (total_s, float(tag_sims[idx]), float(vis_sims[idx]), files[idx])
         )
@@ -372,14 +402,20 @@ def run_once(
     norm_tag_feats: np.ndarray,
     norm_vis_feats: np.ndarray | None,
     vis_valid_mask: np.ndarray | None,
-    device: torch.device,
     alpha: float,
     top_k: int,
     min_sim: float,
     out_dir: Path | None,
+    check_files: bool = False,
+    preset="balanced",
+    tag_columns=(),
+    matched=None,
 ) -> None:
-    """Describe the purpose of this function."""
-    matched = find_query_indices(query, files)
+    """Use pre-resolved matches when the worker has already checked the query."""
+    if matched is None:
+        matched = find_query_indices(query, files)
+    if check_files:
+        matched = [i for i in matched if files[i].is_file()]
     if not matched:
         print(f"{t('common.no_result')} {query}")
         return
@@ -391,6 +427,8 @@ def run_once(
 
     q_idx = matched[0]
     q_path = files[q_idx]
+    if preset == "avatar" and alpha < 1 and not vis_valid_mask[q_idx]:
+        print(t("worker.avatar_fallback"))
     print(f"\n{t('picker.query_label')} {q_path}")
     print(f"{t('worker.weights')}: {t('viewer.tags')} {alpha:.2f} / {t('worker.visual')} {1.0 - alpha:.2f} | {t('picker.top_label')} {top_k}")
 
@@ -400,10 +438,12 @@ def run_once(
         norm_vis_feats,
         vis_valid_mask,
         files,
-        device=device,
         alpha=alpha,
         top_k=top_k,
         min_sim=min_sim,
+        check_files=check_files,
+        preset=preset,
+        tag_columns=tag_columns,
     )
     if not results:
         print(t("common.no_result"))
@@ -416,6 +456,82 @@ def run_once(
 
     if out_dir is not None:
         export_results(results, out_dir, q_path)
+
+
+def _stamp(path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+class SearchIndex:
+    """Keep normalized features for one database and invalidate changed inputs."""
+
+    def __init__(self, db, visual_db):
+        self.db = db
+        self.visual_db = visual_db
+        self.version = None
+        self.visual_version = None
+        self.tags = self.visual = self.mask = None
+
+    def search(self, query, alpha, top, preset="balanced"):
+        live = os.environ.get("CRUSTEL_LIVE_TAGS")
+        batches = tuple(sorted(Path(live).glob("*.npz"))) if live else ()
+        version = (_stamp(self.db), batches)
+        if version != self.version:
+            self.tags = self.visual = self.mask = None
+            self.files, self.tags = load_tag_db(self.db)
+            self.focus = {}
+            self.avatar = self.avatar_mask = None
+            self.version = version
+            print(f"{t('worker.cached')}: {len(self.files)} ({self.db})")
+        # Avoid computing the whole library's visual features for an unindexed query.
+        source = Path(query)
+        if source.is_absolute() and source.is_file():
+            # Never substitute a namesake from another folder for a new photo.
+            matched = [i for i, path in enumerate(self.files) if path == source]
+        else:
+            matched = [i for i in find_query_indices(query, self.files) if self.files[i].is_file()]
+        if not matched:
+            print(f"{t('common.no_result')} {query}")
+            return
+        if preset == "avatar" and alpha < 1:
+            from crustel.analysis.avatar_features import load_avatars
+            from crustel.core.config_manager import DEFAULT_TAG_MODEL, TAG_MODELS
+
+            model = os.environ.get("CRUSTEL_FACE_MODEL") or os.environ.get("CRUSTEL_TAG_MODEL", DEFAULT_TAG_MODEL)
+            cache = self.db.with_name("avatar_features.sqlite3")
+            if self.avatar is None or self.avatar_version != _stamp(cache):
+                self.avatar, self.avatar_mask = load_avatars(
+                    self.files, cache.parent, model if model in TAG_MODELS else DEFAULT_TAG_MODEL)
+                self.avatar_version = _stamp(cache)
+        elif alpha < 1 and (self.visual is None or self.visual_version != _stamp(self.visual_db)):
+            self.visual = self.mask = None
+            self.visual, self.mask = load_or_build_visual_db(self.files, self.visual_db, device=None)
+            self.visual_version = _stamp(self.visual_db)
+        if preset in FOCUS_TAGS and preset not in self.focus:
+            with np.load(batches[0] if batches else self.db, allow_pickle=False) as data:
+                names = data["tag_names"].tolist() if "tag_names" in data else []
+            self.focus[preset] = [i for i, name in enumerate(names)
+                                  if not FOCUS_TAGS[preset].isdisjoint(name.split("_"))]
+        visual, mask = (self.avatar, self.avatar_mask) if preset == "avatar" else (self.visual, self.mask)
+        run_once(query, self.files, self.tags, visual, mask, alpha, top, 0.0, None,
+                 check_files=True, preset=preset, tag_columns=self.focus.get(preset, ()), matched=matched)
+
+
+def serve(db, visual_db):
+    index = SearchIndex(db, visual_db)
+    for request in sys.stdin:
+        args = json.loads(request)
+        if isinstance(args, dict) and "faces" in args:
+            # A launcher already running from source may still use the old command.
+            from crustel.analysis.face_groups import classify_request
+            classify_request(db.parent, args)
+        else:
+            index.search(*args)
+        print("CRUSTEL_SEARCH_DONE", flush=True)
 
 
 def main() -> None:
@@ -432,8 +548,8 @@ def main() -> None:
     parser.add_argument(
         "--db",
         type=Path,
-        default=CACHE_FILE,
-        help=f"タグ特徴量 .npz ファイルのパス（既定: {CACHE_FILE}）",
+        default=DEFAULT_DB_PATH,
+        help=f"タグ特徴量 .npz ファイルのパス（既定: {DEFAULT_DB_PATH}）",
     )
     parser.add_argument(
         "--vis-db",
@@ -481,26 +597,26 @@ def main() -> None:
         default=None,
         help="類似画像を書き出すフォルダパス（指定時のみハードリンク/コピー）",
     )
+    parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"{t('worker.device')}: {device}")
+    if args.serve:
+        serve(args.db, args.vis_db)
+        return
 
     alpha = max(0.0, min(1.0, args.alpha))
-    batch_size = limits.batch_size(max(1, args.batch_size), device)
 
     files, norm_tag_feats = load_tag_db(args.db)
     print(f"{t('worker.cached')}: {len(files)} ({args.db})")
 
-    if args.no_visual:
+    if args.no_visual or (alpha == 1.0 and not args.rebuild_visual):
         norm_vis_feats, vis_valid_mask = None, None
         alpha = 1.0
     else:
         norm_vis_feats, vis_valid_mask = load_or_build_visual_db(
             files,
             args.vis_db,
-            device=device,
-            batch_size=batch_size,
+            device=None,
+            batch_size=max(1, args.batch_size),
             rebuild=args.rebuild_visual,
         )
 
@@ -523,7 +639,6 @@ def main() -> None:
             norm_tag_feats,
             norm_vis_feats,
             vis_valid_mask,
-            device=device,
             alpha=alpha,
             top_k=args.top,
             min_sim=args.min_sim,
@@ -549,7 +664,6 @@ def main() -> None:
             norm_tag_feats,
             norm_vis_feats,
             vis_valid_mask,
-            device=device,
             alpha=alpha,
             top_k=args.top,
             min_sim=args.min_sim,

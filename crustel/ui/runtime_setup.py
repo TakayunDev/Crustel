@@ -5,10 +5,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtGui import QIcon
-from PySide6.QtCore import QLockFile, QThread, Qt, Signal
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
-                               QMessageBox, QPushButton, QRadioButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtCore import QLockFile, QThread, QTimer, Qt, Signal
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QMenu,
+                               QMessageBox, QProgressBar, QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
 from crustel.core.i18n_manager import t
 from crustel.core.runtime import Runtimes, recommended
@@ -16,6 +16,7 @@ from crustel.core.runtime import Runtimes, recommended
 
 class Installer(QThread):
     progress = Signal(int)
+    stage = Signal(str)
 
     def __init__(self, manager, variant, repair):
         super().__init__()
@@ -27,10 +28,13 @@ class Installer(QThread):
     def run(self):
         last = -1
 
-        def report(fraction):
-            nonlocal last
+        def checkpoint():
             if self.isInterruptionRequested():
                 raise InterruptedError()
+
+        def report(fraction):
+            nonlocal last
+            checkpoint()
             percent = int(fraction * 100)
             if percent != last:
                 last = percent
@@ -38,14 +42,91 @@ class Installer(QThread):
 
         try:
             if self.repair or not self.manager.ready(self.variant):
-                self.manager.install(self.variant, report)
-            report(1)
+                self.stage.emit("download")
+                self.manager.install(self.variant, report, on_extract=lambda: self.stage.emit("extract"))
+            checkpoint()
+            self.stage.emit("check")
             subprocess.run([sys.executable, "--check-runtime", self.variant],
                            check=True, timeout=120, capture_output=True)
-            report(1)
+            checkpoint()
             self.manager.select(self.variant)
         except Exception as exc:
             self.error = exc
+
+
+class SetupProgress(QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.steps = {}
+        self.captions = {}
+        self.row = row
+        self.active_steps = []
+        self.current = 0
+        for key in ("download", "extract", "check"):
+            column = QVBoxLayout()
+            column.setSpacing(4)
+            marker = QLabel()
+            marker.setAlignment(Qt.AlignCenter)
+            marker.setFixedSize(30, 30)
+            caption = QLabel(t("runtime." + key))
+            self.steps[key] = marker
+            self.captions[key] = caption
+            column.addWidget(marker, 0, Qt.AlignHCenter)
+            column.addWidget(caption, 0, Qt.AlignHCenter)
+            row.addLayout(column, 1)
+        layout.addLayout(row)
+        self.bar = QProgressBar()
+        self.bar.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.bar)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        for index, (left, right) in enumerate(zip(self.active_steps, self.active_steps[1:])):
+            color = QColor("#168458") if index < self.current else self.palette().mid().color()
+            painter.setPen(QPen(color, 3))
+            painter.drawLine(self.steps[left].geometry().center(), self.steps[right].geometry().center())
+
+    def show_stage(self, stage, *, failed=False):
+        if stage == "download" or (stage == "check" and self.isHidden()):
+            self.active_steps = list(self.steps) if stage == "download" else ["check"]
+            for index, (key, marker) in enumerate(self.steps.items()):
+                self.row.setStretch(index, int(key in self.active_steps))
+                marker.setVisible(key in self.active_steps)
+                self.captions[key].setVisible(key in self.active_steps)
+        self.stage = stage
+        self.current = self.active_steps.index(stage) if stage else len(self.active_steps)
+        for index, key in enumerate(self.active_steps):
+            marker = self.steps[key]
+            caption = self.captions[key]
+            symbol = str(index + 1)
+            color = "palette(mid)"
+            text = "palette(window-text)"
+            if index < self.current:
+                symbol, color, text = "✓", "#168458", "white"
+            elif index == self.current:
+                symbol, color, text = ("×", "#c63737", "white") if failed else (symbol, "#245ac8", "white")
+            marker.setText(symbol)
+            marker.setStyleSheet(f"background: {color}; color: {text}; border-radius: 15px;"
+                                 "font: bold 16px 'Segoe UI Symbol';")
+            caption.setEnabled(index <= self.current)
+            font = caption.font()
+            font.setBold(index == self.current)
+            caption.setFont(font)
+        self.update()
+        self.bar.setAccessibleName(t("runtime." + (stage or self.active_steps[-1])))
+        if failed:
+            self.bar.setRange(0, 100)
+            self.bar.reset()
+        elif stage in ("extract", "check"):
+            self.bar.setRange(0, 0)
+        else:
+            self.bar.setRange(0, 100)
+            self.bar.setValue(0 if stage else 100)
+        self.show()
 
 
 class RuntimeCard(QRadioButton):
@@ -119,13 +200,24 @@ def configure(parent=None):
     layout.addWidget(choices)
     status = QLabel()
     layout.addWidget(status)
+    progress = SetupProgress()
+    progress.hide()
+    layout.addWidget(progress)
     buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-    repair = QPushButton(t("runtime.repair"))
-    remove = QPushButton(t("runtime.remove"))
-    buttons.addButton(repair, QDialogButtonBox.ActionRole)
-    buttons.addButton(remove, QDialogButtonBox.ActionRole)
-    layout.addWidget(buttons)
-    buttons.button(QDialogButtonBox.Cancel).setText(t("common.cancel"))
+    primary = buttons.button(QDialogButtonBox.Ok)
+    cancel_button = buttons.button(QDialogButtonBox.Cancel)
+    cancel_button.setText(t("common.cancel"))
+    manage = QPushButton(t("runtime.manage"))
+    manage.setAutoDefault(False)
+    menu = QMenu(manage)
+    repair = menu.addAction(t("runtime.repair"))
+    remove = menu.addAction(t("runtime.remove"))
+    manage.setMenu(menu)
+    footer = QHBoxLayout()
+    footer.addWidget(manage)
+    footer.addStretch()
+    footer.addWidget(buttons)
+    layout.addLayout(footer)
 
     def current_variant():
         return next(v for v, card in cards.items() if card.isChecked())
@@ -133,9 +225,11 @@ def configure(parent=None):
     def update_buttons():
         variant = current_variant()
         ready = manager.ready(variant)
-        buttons.button(QDialogButtonBox.Ok).setText(t("runtime.use" if ready else "runtime.install"))
-        repair.setEnabled(ready)
-        remove.setEnabled(variant != manager.selected())
+        primary.setText(t("runtime.use" if ready else "runtime.install"))
+        removable = variant != manager.selected() and manager.has_files(variant)
+        repair.setVisible(ready)
+        remove.setVisible(removable)
+        manage.setVisible(ready or removable)
 
     def refresh(current):
         for variant, card in cards.items():
@@ -174,39 +268,49 @@ def configure(parent=None):
         job = Installer(manager, variant, action == "repair")
         dialog.job = job
         choices.setEnabled(False)
-        buttons.button(QDialogButtonBox.Ok).setEnabled(False)
-        remove.setEnabled(False)
-        repair.setEnabled(False)
-        status.setText("…")
+        primary.hide()
+        manage.hide()
+        cancel_button.setText(t("classifier.stop"))
+        status.hide()
 
         def finished():
             lock.unlock()
             if job.error is None:
-                dialog.accept()
+                progress.show_stage(None)
+                buttons.hide()
+                QTimer.singleShot(450, dialog, dialog.accept)
                 return
             choices.setEnabled(True)
-            buttons.button(QDialogButtonBox.Ok).setEnabled(True)
+            primary.show()
+            cancel_button.setEnabled(True)
+            cancel_button.setText(t("common.cancel"))
             refresh("cpu" if variant == "gpu" and isinstance(job.error, subprocess.SubprocessError)
                     else variant)
             status.clear()
+            status.show()
             if not isinstance(job.error, InterruptedError):
+                progress.show_stage(progress.stage, failed=True)
                 QMessageBox.warning(dialog, dialog.windowTitle(),
                                     t("runtime.failed") + "\n" + str(job.error))
+            progress.hide()
 
-        job.progress.connect(lambda n: status.setText(f"{n}%" if n < 100 else t("runtime.check")))
+        job.stage.connect(progress.show_stage)
+        job.progress.connect(progress.bar.setValue)
         job.finished.connect(finished)
         job.start()
 
     def cancel():
         if hasattr(dialog, "job") and dialog.job.isRunning():
+            cancel_button.setEnabled(False)
+            cancel_button.setText(t("classifier.stopping"))
             dialog.job.requestInterruption()
         else:
             dialog.reject()
 
     buttons.accepted.connect(lambda: start("select"))
     buttons.rejected.connect(cancel)
-    repair.clicked.connect(lambda: start("repair"))
-    remove.clicked.connect(lambda: start("remove"))
+    repair.triggered.connect(lambda: start("repair"))
+    remove.triggered.connect(lambda: start("remove"))
     result = dialog.exec()
     if hasattr(dialog, "job"):
         dialog.job.requestInterruption()
