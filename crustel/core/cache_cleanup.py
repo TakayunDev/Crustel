@@ -215,6 +215,10 @@ def cache_files(settings: LauncherSettings, kind: str):
         return
     if kind == "faces" and _face_database(root / "face_groups.sqlite3"):
         yield root / "face_groups.sqlite3"
+    if kind in ("faces", "results", "all"):
+        thumbnails = root / "face_thumbnails.sqlite3"
+        if _recognized_sqlite(thumbnails, "thumbnails", ["key", "pixels"]):
+            yield thumbnails
     if kind in ("models", "all"):
         repos = {model_repository(model) for model in TAG_MODELS}
         repos.update(SEMANTIC_MODELS)

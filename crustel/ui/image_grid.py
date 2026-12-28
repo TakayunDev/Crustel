@@ -11,7 +11,7 @@ from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import (QAbstractListModel, QEvent, QItemSelection, QItemSelectionModel,
                             QModelIndex, QPersistentModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QLineEdit, QMenu, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
@@ -812,9 +812,44 @@ class FaceList(ImageList):
         self.trim_timer = QTimer(self)
         self.trim_timer.setSingleShot(True)
         self.trim_timer.timeout.connect(lambda: self.cancel_outside(self.parent()))
+        self.neighbor_timer = QTimer(self)
+        self.neighbor_timer.setSingleShot(True)
+        self.neighbor_timer.timeout.connect(self.load_neighbors)
+        self.neighbors = set()
+        self.last_offset = 0
+
+    def load_neighbors(self):
+        view = self.parent()
+        if self.dragging or self.tasks.closed or not view.isVisible() or self.scroll_retry.isActive():
+            return
+        if self.pending:
+            self.neighbor_timer.start(120)
+            return
+        viewport = view.viewport().rect()
+        first = view.indexAt(QPoint(1, 1))
+        if not first.isValid():
+            return
+        bar = view.verticalScrollBar() if view.isWrapping() else view.horizontalScrollBar()
+        reverse = bar.value() < self.last_offset
+        self.last_offset = bar.value()
+        cell = view.visualRect(first)
+        columns = max(1, viewport.width() // max(1, cell.width()))
+        count = min(columns, 4, self.tasks.limits.thumbnails)
+        row = first.row()
+        if reverse:
+            row = max(0, row - count)
+        else:
+            while row < self.rowCount() and viewport.intersects(view.visualRect(self.index(row))):
+                row += 1
+        self.neighbors = set(range(row, min(row + count, self.rowCount())))
+        for number in self.neighbors:
+            if isinstance(self.items[number][1], FaceCover):
+                self.request(self.index(number))
 
     def begin_drag(self):
         self.dragging = True
+        self.neighbor_timer.stop()
+        self.neighbors.clear()
         self.trim_timer.stop()
         self.scroll_retry.stop()
         self.repaint_timer.stop()
@@ -826,6 +861,7 @@ class FaceList(ImageList):
 
     def end_drag(self):
         self.dragging = False
+        self.neighbor_timer.start(160)
         self.scroll_retries = 0
         self.scroll_retry.start(0)
         self.repaint_timer.start(0)
@@ -839,6 +875,8 @@ class FaceList(ImageList):
     def scrolling(self, view, distance):
         if self.dragging:
             return
+        self.neighbors.clear()
+        self.neighbor_timer.start(160)
         # Paint requests newly exposed cells immediately. Only do a full
         # viewport scan once wheel movement settles.
         self.scroll_retries = 0
@@ -863,6 +901,9 @@ class FaceList(ImageList):
             self.referenceReady.emit()
 
     def cancel_pending(self):
+        self.neighbor_timer.stop()
+        self.neighbors.clear()
+        self.last_offset = 0
         self.trim_timer.stop()
         super().cancel_pending()
         self.previews.clear()
@@ -873,12 +914,15 @@ class FaceList(ImageList):
             del self.previews[path]
 
     def submit_thumbnail(self, path, done):
-        if not isinstance(path, FaceCover) or len(path.candidates) < 2:
+        if not isinstance(path, FaceCover):
             return super().submit_thumbnail(path, done)
         items, size = self.items, self.size
 
         def refine(preview):
             if self.tasks.closed or self.items is not items or self.size != size:
+                return
+            if isinstance(preview, QImage) or len(path.candidates) == 1:
+                done(preview)
                 return
             row, _ = self.pending[path]
             if self.dragging:
@@ -886,14 +930,14 @@ class FaceList(ImageList):
                 return
             view = self.parent()
             rect = view.visualRect(self.index(row))
-            if (rect.isValid() and not view.viewport().rect().intersects(rect)
+            if (row not in self.neighbors and rect.isValid() and not view.viewport().rect().intersects(rect)
                     and not (row == 0 and view.organizing)):
                 self.pending.pop(path, None)
                 return
             if preview is not None:
                 self.previews[path] = QIcon(QPixmap.fromImage(preview[0]))
             # Queue the remaining comparisons behind the other visible first crops.
-            job = self.tasks.run(partial(path.thumbnail, size, preview=preview), done,
+            job = self.tasks.run(partial(path.finish_image, size, preview), done,
                                  lambda error: done(preview[0] if preview else None),
                                  executor=self.tasks.thumbnails)
             self.pending[path] = (row, job)
@@ -901,12 +945,14 @@ class FaceList(ImageList):
             if not self.repaint_timer.isActive():
                 self.repaint_timer.start(16)
 
-        return self.tasks.run(partial(path.preview, size), refine, lambda error: refine(None),
+        return self.tasks.run(partial(path.first_image, size), refine, lambda error: refine(None),
                               executor=self.tasks.thumbnails)
 
     def _loaded(self, items, size, number, path, image):
         if items is self.items and size == self.size:
             self.previews.pop(path, None)
+            if not self.dragging and number not in self.neighbors and isinstance(path, FaceCover):
+                self.neighbor_timer.start(160)
         super()._loaded(items, size, number, path, image)
 
     def flags(self, index):

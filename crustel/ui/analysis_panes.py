@@ -1577,6 +1577,7 @@ class ClassifierPane(WorkerPane):
 
     def clear_face_data(self):
         self.last_merge = None
+        self.face_strip.images.icons.clear()
         filtered = bool(self.chosen_faces()) or self.face_count.value() >= 0
         self.face_generation += 1
         self.face_load_job = None

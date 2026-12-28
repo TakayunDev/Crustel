@@ -1806,6 +1806,57 @@ class QtGuiTests(TestCase):
         self.assertEqual(index.data(Qt.DecorationRole).pixmap(model.size).toImage().pixelColor(8, 8),
                          expected.pixelColor(8, 8))
 
+    def test_face_thumbnail_disk_cache_and_cleanup(self):
+        from crustel.analysis.face_groups import Face
+        from crustel.core.cache_cleanup import clear_cache
+        from crustel.ui.face_covers import FaceCover
+        cache = self.root / "avatar_features.sqlite3"
+        cache.touch()
+        candidates = tuple((p, Face(i, i, (0, 0, 40, 40), .9, 1),
+                            (p.stat().st_mtime_ns, p.stat().st_size)) for i, p in enumerate(self.files))
+        model = self.win.classifier.face_strip.images
+        for count in (1, 3):
+            cover = FaceCover(cache, "test", candidates[:count])
+            model.replace([("One\n1", cover)])
+            model.request(model.index(0))
+            self.wait_for(lambda: cover in model.icons)
+            expected = model.icons.pop(cover).pixmap(96).toImage()
+            self.assertFalse(expected.isNull())
+            with patch.object(FaceCover, "read_crop", side_effect=AssertionError("redecoded")) as read:
+                model.request(model.index(0))
+                self.wait_for(lambda: cover in model.icons)
+                read.assert_not_called()
+            self.assertEqual(model.icons[cover].pixmap(96).toImage(), expected)
+        self.assertIsNone(FaceCover(cache, "changed", candidates).cached(model.size))
+        Image.new("RGB", (42, 42), "red").save(self.files[0])
+        self.assertIsNone(cover.cached(model.size))
+        self.assertTrue(clear_cache(self.settings, kind="faces"))
+        self.assertFalse((self.root / "face_thumbnails.sqlite3").exists())
+
+    def test_face_prefetch_waits_for_scrollbar_release(self):
+        from crustel.analysis.face_groups import Face
+        from crustel.ui.face_covers import FaceCover
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {i: ("", self.files[:1]) for i in range(60)}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        model = grid.images
+        covers = [FaceCover(self.root / "missing.sqlite3", "test",
+                            ((self.files[0], Face(i, i, (0, 0, 40, 40), .9, i), None),)) for i in range(60)]
+        model.replace([("One\n1", cover) for cover in covers])
+        self.wait_for_grid_layout(grid)
+        grid.verticalScrollBar().setSliderDown(True)
+        model.load_neighbors()
+        self.assertFalse(model.neighbors)
+        grid.verticalScrollBar().setSliderDown(False)
+        self.wait_for(lambda: model.neighbors and all(covers[i] in model.icons for i in model.neighbors))
+        self.assertLessEqual(len(model.neighbors), 4)
+        self.assertTrue(all(not grid.viewport().rect().intersects(grid.visualRect(model.index(i)))
+                            for i in model.neighbors))
+
     def test_face_shift_click_range(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[0] in pane.locations)

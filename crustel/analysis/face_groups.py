@@ -4,6 +4,7 @@
 """Stable per-image and per-face IDs, with incremental grouping across images."""
 
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 from typing import NamedTuple
@@ -20,12 +21,23 @@ def database(directory):
     return path
 
 
-def image_keys(files, roots):
+def image_keys(files, roots, *, batch_stat=False):
     roots = sorted(enumerate(Path(p).absolute() for p in roots),
                    key=lambda pair: len(pair[1].parts), reverse=True)
+    directory = None
+    entries = {}
     for i, path in enumerate(files):
         path = path.absolute()
-        stat = local_stat(path)
+        # On Windows scandir carries size, timestamps and cloud attributes.
+        # Album paths are sorted, so one listing replaces thousands of opens.
+        if batch_stat and os.name == "nt" and directory != path.parent:
+            directory = path.parent
+            try:
+                with os.scandir(directory) as listing:
+                    entries = {entry.name: entry for entry in listing}
+            except OSError:
+                entries = {}
+        stat = local_stat(entries.get(path.name, path))
         if stat is None:
             continue
         for n, root in roots:
@@ -385,7 +397,7 @@ def albums(settings):
         if not relative or ":" in relative or "\\" in relative or ".." in relative.split("/") or relative.startswith("/"):
             continue
         files.append(roots[int(prefix[1:])] / relative)
-    for i, key in image_keys(files, roots):
+    for i, key in image_keys(files, roots, batch_stat=len(files) >= 128):
         photo = files[i]
         if key in images:
             result.added[photo] = images[key]
