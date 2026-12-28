@@ -628,6 +628,27 @@ class QtGuiTests(TestCase):
         saved.gpu_limit = 0
         self.assertEqual(_build_child_env(saved)["CUDA_VISIBLE_DEVICES"], "-1")
 
+    def test_auto_analysis_during_session(self):
+        self.wait_for(lambda: self.viewer.collection.ready)
+        folder = self.root / "incoming"
+        folder.mkdir()
+        path = folder / "new.png"
+        Image.new("RGB", (30, 30)).save(path)
+        with patch.object(self.win.classifier, "start") as start:
+            self.win.poll_images()
+            self.assertFalse(self.win.polling_images)
+            self.settings.auto_analyze = True
+            self.win.classifier.run_btn.setEnabled(False)
+            self.win.poll_images()
+            self.assertFalse(self.win.polling_images)
+            self.win.classifier.run_btn.setEnabled(True)
+            self.win.image_timer.start(50)
+            self.wait_for(lambda: start.called)
+            self.assertIn(path, self.viewer.all_image_files)
+            self.assertIn(path, self.viewer.collection.info)
+            self.wait_for(lambda: not self.win.image_stamps)
+            start.assert_called_once_with()
+
     def test_new_images_prompt_and_auto_analysis(self):
         from crustel.core.config_manager import load_settings, save_settings
         config = self.root / "settings.json"

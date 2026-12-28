@@ -596,6 +596,8 @@ class ViewerPane(QGroupBox):
 
                 progress = partial(self.indexing.emit, scan_id)
                 self.tasks.run(partial(scan_library, files, cache, stop, progress, self.tasks.limits.headers), indexed, failed)
+            else:
+                self.collection.ready = True
             missing = [str(path) for path in roots if not path.is_dir()]
             if missing:
                 self.status.setText(t("common.folder_not_found", path=", ".join(missing)))
@@ -603,6 +605,27 @@ class ViewerPane(QGroupBox):
             self.images_loaded.emit()
 
         self.tasks.run(partial(scan_images_and_groups, roots), loaded)
+
+    def add_images(self, labels, info):
+        current = self.image_files[self.current_idx] if self.current_idx >= 0 else None
+        scroll = self.grid.verticalScrollBar().value()
+        self.all_image_files = sorted([*self.all_image_files, *info])
+        self.groups = {name: paths.copy() for name, paths in self.groups.items()}
+        for path in info:
+            self.groups.setdefault(labels[path], []).append(path)
+        for name in {labels[path] for path in info}:
+            self.groups[name].sort()
+        self.collection.worlds.clear()
+        if not self.collection.populate(self.collection.info | info, self.groups):
+            self.notice.announce(t("memory.failed"))
+        self.date_btn.setEnabled(True)
+        self.refresh_folders()
+        if (self.mode in ("grid", "single") and not self._search_result_badges
+                and (self.folder is None or self.folder in self.groups)):
+            self.image_files = self.groups.get(self.folder, self.all_image_files)
+            self.current_idx = self.image_files.index(current) if current in self.image_files else 0
+        self.render()
+        self.grid.keep_scroll(scroll)
 
     def show_index_progress(self, scan_id, count):
         if scan_id != self.scan_id or self.collection.ready:

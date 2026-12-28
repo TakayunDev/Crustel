@@ -26,7 +26,8 @@ from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
 from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
-from crustel.core.app_logic import redownload_tag_model, stop_child_processes
+from crustel.core.app_logic import redownload_tag_model, scan_images_and_groups, stop_child_processes
+from crustel.collection.memory_collection import scan_library
 from crustel.core.config_manager import FACE_DETECTORS, SEMANTIC_MODELS, TRANSLATION_MODELS
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
@@ -289,6 +290,10 @@ class SingleWindowLauncher(QMainWindow):
         self.viewer.imageTrashed.connect(self.clean_library)
         self.classifier.classified.connect(self.clean_library)
         self.viewer.images_loaded.connect(self.check_new_images)
+        self.polling_images = False
+        self.image_timer = QTimer(self)
+        self.image_timer.timeout.connect(self.poll_images)
+        self.image_timer.start(5000)
         self.tutorial.finished.connect(self.check_new_images)
         self.viewer.similar.connect(self.picker.search)
         self.picker.openResults.connect(
@@ -795,6 +800,7 @@ class SingleWindowLauncher(QMainWindow):
         self.tutorial.settings_saved()
 
     def reload(self):
+        self.image_stamps = {}
         if self.analysis_prompt is not None:
             self.analysis_prompt.reject()
         self.update_info()
@@ -815,6 +821,64 @@ class SingleWindowLauncher(QMainWindow):
         self.cleanup_job = self.tasks.run(
             lambda: prune_library(db, roots, files), lambda _: None,
             lambda error: self.classifier.log.appendPlainText(str(error)))
+
+    def can_poll_images(self):
+        return (self.settings.auto_analyze and self.settings.image_roots
+                and self.viewer.collection.ready and not self.tags_loading
+                and self.classifier.run_btn.isEnabled() and not self.tutorial.isVisible()
+                and self.analysis_prompt is None and not self.tasks.closed)
+
+    def poll_images(self):
+        if self.polling_images or not self.can_poll_images():
+            return
+        self.polling_images = True
+        viewer = self.viewer
+        generation = viewer.scan_id
+        files = viewer.all_image_files
+        roots, cache = self.settings.image_roots, self.settings.cache_path()
+        previous = self.image_stamps
+
+        def stopped():
+            return self.tasks.closed or generation != viewer.scan_id
+
+        def scan():
+            known = set(files)
+            stamps = {}
+            _, labels, _ = scan_images_and_groups(roots)
+            for path in labels.keys() - known:
+                if stopped():
+                    return {}, {}, {}
+                try:
+                    if is_local_file(path):
+                        stat = path.stat()
+                        if stat.st_size:
+                            stamps[path] = (stat.st_size, stat.st_mtime_ns)
+                except OSError:
+                    continue
+            # Wait for copies to settle before handing the directory to the classifier.
+            stable = sorted(path for path, stamp in stamps.items() if previous.get(path) == stamp)
+            if not stable:
+                return stamps, {}, {}
+            info = scan_library(stable, cache, stopped, lambda _: None,
+                                self.tasks.limits.headers)
+            return stamps, labels, info
+
+        def loaded(result):
+            self.polling_images = False
+            if stopped() or files is not viewer.all_image_files or not self.can_poll_images():
+                return
+            self.image_stamps, labels, info = result
+            if info:
+                viewer.add_images(labels, info)
+                if any(path.absolute() not in viewer._tag_index for path in info):
+                    self.classifier.start()
+
+        def failed(error):
+            self.polling_images = False
+            if not stopped():
+                viewer.log.appendPlainText(str(error))
+
+        self.tasks.run(scan, loaded, failed)
 
     def check_new_images(self):
         if (self.pending_index is None
@@ -919,6 +983,7 @@ class SingleWindowLauncher(QMainWindow):
             super().mousePressEvent(event)
 
     def closeEvent(self, event):
+        self.image_timer.stop()
         self.save_layout()
         for pane in self.panels:
             if pane.isWindow():
