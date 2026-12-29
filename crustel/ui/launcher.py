@@ -384,6 +384,8 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.update_location()
         self.viewer.translate_tags.setChecked(store.value("viewer/translateTags", False, type=bool))
         self.viewer.face_toggle.setChecked(store.value("viewer/face_boxes", True, type=bool))
+        self.viewer.photo_order = store.value("viewer/photoOrder", "", type=str)
+        self.viewer.folder_order = store.value("viewer/folderOrder", "", type=str)
         geometry = store.value("main")
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
@@ -403,6 +405,8 @@ class SingleWindowLauncher(QMainWindow):
         store.setValue("analysis/faces", self.classifier.face_check.isChecked())
         store.setValue("analysis/faceGrid", self.classifier.expand_faces.isChecked())
         store.setValue("analysis/faceOrder", self.classifier.face_order.currentData())
+        store.setValue("viewer/photoOrder", self.viewer.photo_order)
+        store.setValue("viewer/folderOrder", self.viewer.folder_order)
         store.setValue("analysis/faceHeight", self.classifier.face_strip.grid_height)
         store.setValue("analysis/faceSize", self.classifier.face_strip.iconSize().width())
         store.setValue("analysis/categoriesExpanded", self.classifier.location.isChecked())
@@ -863,6 +867,7 @@ class SingleWindowLauncher(QMainWindow):
         files = viewer.all_image_files
         roots, cache = self.settings.image_roots, self.settings.cache_path()
         previous = self.image_stamps
+        sort_data = {}
 
         def stopped():
             return self.tasks.closed or generation != viewer.scan_id
@@ -886,7 +891,7 @@ class SingleWindowLauncher(QMainWindow):
             if not stable:
                 return stamps, {}, {}
             info = scan_library(stable, cache, stopped, lambda _: None,
-                                self.tasks.limits.headers)
+                                self.tasks.limits.headers, sort_data=sort_data)
             return stamps, labels, info
 
         def loaded(result):
@@ -895,6 +900,7 @@ class SingleWindowLauncher(QMainWindow):
                 return
             self.image_stamps, labels, info = result
             if info:
+                viewer.sort_data.update(sort_data)
                 viewer.add_images(labels, info)
                 if any(path.absolute() not in viewer._tag_index for path in info):
                     self.classifier.start()

@@ -62,6 +62,28 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_viewer_sort_preserves_selection_and_search_ranking(self):
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        view.grid.select(2)
+        view.set_order("-filename")
+        self.assertEqual(view.image_files, self.files[::-1])
+        self.assertEqual(view.current_idx, 0)
+        self.assertEqual(view.all_image_files, self.files)
+        view.sort_data = {p: (i, 3-i, i) for i, p in enumerate(self.files)}
+        for field in ("taken", "-modified", "size"):
+            view.set_order(field)
+            self.assertEqual(view.image_files, self.files)
+            self.assertEqual(view.current_idx, 2)
+        view.show_search_results([("80%", self.files[1]), ("70%", self.files[0])])
+        self.assertEqual(view.image_files, self.files[1::-1])
+        view.navigate_back()
+        self.assertEqual(view.current_idx, 2)
+        view.set_order("-filename")
+        view = self.restart_window().viewer
+        self.wait_for(lambda: view.collection.ready)
+        self.assertEqual(view.image_files, self.files[::-1])
+
     def test_calendar_range_and_today(self):
         from PySide6.QtCore import QDate
 
@@ -469,6 +491,10 @@ class QtGuiTests(TestCase):
         self.viewer.reload(roots, self.root)
         self.wait_for(lambda: self.viewer.collection.ready and len(self.viewer.groups) == 2)
         self.assertEqual(self.viewer.all_image_files, [p / "same.png" for p in roots])
+        self.viewer.set_order("-folder")
+        self.assertEqual(self.viewer.current_idx, 1)
+        self.viewer.open_at(0)
+        self.assertEqual(self.viewer.image_files, [roots[1] / "same.png"])
         dialog.folders.setCurrentRow(0)
         dialog.remove_btn.click()
         self.assertEqual(dialog.values().image_roots, roots[1:])

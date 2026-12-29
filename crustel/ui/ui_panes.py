@@ -222,6 +222,9 @@ class ViewerPane(QGroupBox):
         self.combo.currentTextChanged.connect(self.combo.setToolTip)
         self.combo.activated.connect(self._on_folder_filter_changed)
         self.toggle = IconButton("view", self.switch_mode)
+        self.sort_btn = IconButton("sort", self.show_sort_menu)
+        self.photo_order = self.folder_order = ""
+        self.sort_data = {}
         self.semantic_stop = None
         self.semantic_mode = QCheckBox()
         self.semantic_mode.toggled.connect(self.search_mode_changed)
@@ -439,7 +442,7 @@ class ViewerPane(QGroupBox):
         body.addLayout(sidebar)
         content = QVBoxLayout()
         content.addWidget(row(self.crumb, self.world_input, self.analysis_count,
-                              self.analysis_remaining, self.crumb_count))
+                              self.analysis_remaining, self.crumb_count, self.sort_btn))
         content.addWidget(self.notice)
         content.addWidget(self.details)
         content.addWidget(self.stack, 1)
@@ -484,6 +487,7 @@ class ViewerPane(QGroupBox):
         self.zoom_controls.refresh_language()
         self.setTitle(t("viewer.title"))
         self.back_btn.describe("common.back")
+        self.sort_btn.describe("viewer.sort")
         self.next_btn.describe("common.forward")
         for key, btn in self.navigation.items():
             title = t("viewer.bc_folders" if key == "folders" else "memory."+key)
@@ -522,6 +526,69 @@ class ViewerPane(QGroupBox):
         self.refresh_folders()
         self.render()
 
+    def show_sort_menu(self):
+        folders = self.mode == "folders"
+        keys = ("folder", "count", "taken") if folders else ("filename", "taken", "modified", "size")
+        current = self.folder_order if folders else self.photo_order
+        menu = QMenu(self)
+        for key in keys:
+            if menu.actions():
+                menu.addSeparator()
+            for prefix, arrow in (("", "↑"), ("-", "↓")):
+                value = prefix + key
+                action = menu.addAction(f"{arrow}  {t('viewer.sort_' + key)}")
+                action.setCheckable(True)
+                action.setChecked(current == value)
+                action.triggered.connect(lambda checked=False, v=value: self.set_order(v))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.sort_btn.mapToGlobal(self.sort_btn.rect().bottomLeft()))
+
+    def set_order(self, order):
+        if self.mode == "folders":
+            name = list(self.groups)[self.current_idx] if self.current_idx >= 0 else None
+            self.folder_order = order
+            self.order_groups()
+            self.refresh_folders()
+            if name is not None:
+                self.current_idx = list(self.groups).index(name)
+        else:
+            self.photo_order = order
+            self.order_photos()
+            self.single_scroll = None
+        self.render()
+
+    def order_groups(self):
+        if not self.folder_order:
+            return
+        field = self.folder_order.lstrip("-")
+
+        def rank(item):
+            name, paths = item
+            if field == "count":
+                return len(paths)
+            if field == "taken":
+                return max(self.sort_data.get(p, (0,))[0] for p in paths)
+            return name.casefold()
+
+        self.groups = dict(sorted(self.groups.items(), key=rank, reverse=self.folder_order.startswith("-")))
+
+    def order_photos(self, *, keep=True):
+        if (not self.photo_order or not self.image_files or self.mode in CARD_MODES
+                or self._search_result_badges):
+            return
+        current = self.image_files[self.current_idx] if keep and self.current_idx >= 0 else None
+        field = self.photo_order.lstrip("-")
+        column = {"taken": 0, "modified": 1, "size": 2}.get(field)
+
+        def rank(path):
+            if column is None:
+                return path.name.casefold()
+            return self.sort_data.get(path, (0, 0, 0))[column]
+
+        self.image_files = sorted(self.image_files, key=rank, reverse=self.photo_order.startswith("-"))
+        if current is not None:
+            self.current_idx = self.image_files.index(current)
+
     def refresh_folders(self):
         self.combo.clear()
         self.combo.addItem(t("common.all"))
@@ -529,6 +596,7 @@ class ViewerPane(QGroupBox):
             self.combo.addItem(f"{folder_title(name)} ({len(files):,})", name)
 
     def reload(self, root, cache):
+        self.sort_data = {}
         self.cancel_semantic()
         self.date_popup.hide()
         self.date_btn.setEnabled(False)
@@ -564,16 +632,20 @@ class ViewerPane(QGroupBox):
             files, _, groups = result
             self.log.appendPlainText(t("viewer.count_suffix", count=len(files)), "scan")
             self.groups = dict(groups)
+            self.order_groups()
             self.all_image_files = files
             folders = len(groups) > 1 or (groups and files[0].parent != self.root)
             self.mode = "folders" if folders else "grid"
-            self.image_files = [paths[0] for _, paths in groups] if folders else files
+            self.image_files = [paths[0] for paths in self.groups.values()] if folders else files
             self.current_idx = 0 if files else -1
+            self.order_photos(keep=False)
             self.refresh_language()
+            sort_data = {}
 
             def indexed(info):
                 if scan_id != self.scan_id:
                     return
+                self.sort_data = sort_data
                 if files is not self.all_image_files:
                     info = {p: info[p] for p in self.all_image_files if p in info}
                 self.log.appendPlainText(f"{t('common.done')}  ·  {t('viewer.count_suffix', count=len(info))}", "index")
@@ -581,6 +653,12 @@ class ViewerPane(QGroupBox):
                     self.log.appendPlainText(t("memory.failed"))
                     self.notice.announce(t("memory.failed"))
                 self.date_btn.setEnabled(bool(info))
+                if self.folder_order:
+                    self.order_groups()
+                    self.refresh_folders()
+                if self.photo_order and self.mode not in CARD_MODES and not self._search_result_badges:
+                    self.order_photos(keep=self.current_idx > 0 or self.mode == "single")
+                    self.render()
                 self.refresh_collection()
 
             def failed(error):
@@ -595,7 +673,8 @@ class ViewerPane(QGroupBox):
                     return self.tasks.closed or self.scan_id != scan_id
 
                 progress = partial(self.indexing.emit, scan_id)
-                self.tasks.run(partial(scan_library, files, cache, stop, progress, self.tasks.limits.headers), indexed, failed)
+                self.tasks.run(partial(scan_library, files, cache, stop, progress, self.tasks.limits.headers,
+                                       sort_data=sort_data), indexed, failed)
             else:
                 self.collection.ready = True
             missing = [str(path) for path in roots if not path.is_dir()]
@@ -615,6 +694,7 @@ class ViewerPane(QGroupBox):
             self.groups.setdefault(labels[path], []).append(path)
         for name in {labels[path] for path in info}:
             self.groups[name].sort()
+        self.order_groups()
         self.collection.worlds.clear()
         if not self.collection.populate(self.collection.info | info, self.groups):
             self.notice.announce(t("memory.failed"))
@@ -624,6 +704,7 @@ class ViewerPane(QGroupBox):
                 and (self.folder is None or self.folder in self.groups)):
             self.image_files = self.groups.get(self.folder, self.all_image_files)
             self.current_idx = self.image_files.index(current) if current in self.image_files else 0
+            self.order_photos()
         self.render()
         self.grid.keep_scroll(scroll)
 
@@ -640,7 +721,7 @@ class ViewerPane(QGroupBox):
         return (self.mode, self.folder, self.image_files, self.current_idx,
                 self._search_result_badges, self._result_tags)
 
-    def apply(self, state):
+    def apply(self, state, *, keep_photo=True):
         self.cancel_reveal()
         returning = self.mode == "single" and state[0] == "grid"
         if state[0] == "single" and self.mode != "single":
@@ -652,6 +733,8 @@ class ViewerPane(QGroupBox):
         previous_files, previous_idx = self.image_files, self.current_idx
         (self.mode, self.folder, self.image_files, self.current_idx,
          self._search_result_badges, self._result_tags) = state
+        if self.image_files is not previous_files:
+            self.order_photos(keep=keep_photo)
         same_grid = returning and self.image_files == previous_files
         if same_grid:
             self.current_idx = previous_idx
@@ -688,7 +771,8 @@ class ViewerPane(QGroupBox):
             self.history.append(self.snapshot())
             self.history = self.history[-40:]
         self.forward.clear()
-        self.apply((mode, folder, files, number if files else -1, badges or {}, tags))
+        self.apply((mode, folder, files, number if files else -1, badges or {}, tags),
+                   keep_photo=mode == "single" or number != 0)
 
     def navigate_back(self):
         if self.history:
@@ -870,6 +954,8 @@ class ViewerPane(QGroupBox):
 
     def render(self, *, filter_only=False):
         folders = self.mode in CARD_MODES
+        self.sort_btn.setEnabled(bool(self.image_files) and self.mode not in SHELVES
+                                 and not self._search_result_badges)
         self.world_input.setVisible(self.mode == "worlds")
         if folders:
             if self.mode == "worlds":

@@ -121,7 +121,7 @@ def photo_info(path, modified):
     return day, world, name
 
 
-def scan_library(files, cache, stopped, progress, workers=4):
+def scan_library(files, cache, stopped, progress, workers=4, *, sort_data=None):
     """Reuse unchanged headers. Commit in batches so closing the UI cancels promptly."""
     db = None
     result = {}
@@ -162,6 +162,14 @@ def scan_library(files, cache, stopped, progress, workers=4):
                         stat = path.stat()
                     except OSError:
                         continue
+                    if sort_data is not None:
+                        taken = stat.st_mtime
+                        if path.name.lower().startswith("vrchat_"):
+                            try:
+                                taken = datetime.strptime(path.name[7:26], "%Y-%m-%d_%H-%M-%S").timestamp()
+                            except (ValueError, OSError, OverflowError):
+                                pass
+                        sort_data[path] = (taken, stat.st_mtime_ns, stat.st_size)
                     stamp = f"{stat.st_mtime_ns}:{stat.st_size}"
                     row = cached.get(str(path))
                     if row and row[0] == stamp:
