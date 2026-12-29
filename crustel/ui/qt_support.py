@@ -94,6 +94,11 @@ class IconButton(QPushButton):
                     p.scale(-1, 1)
                 p.drawArc(-7, -7, 14, 14, 145 * 16, -285 * 16)
                 p.drawPolyline([QPoint(-7, -9), QPoint(-7, -3), QPoint(-1, -3)])
+            elif self.symbol == "sort":
+                for y, end in ((-6, 3), (0, 0), (6, -3)):
+                    p.drawLine(-9, y, end, y)
+                p.drawLine(6, -7, 6, 7)
+                p.drawPolyline([QPoint(3, 4), QPoint(6, 7), QPoint(9, 4)])
             elif self.symbol == "calendar":
                 p.drawRoundedRect(-8, -7, 16, 15, 2, 2)
                 p.drawLine(-8, -2, 8, -2)

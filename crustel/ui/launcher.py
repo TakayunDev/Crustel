@@ -371,6 +371,8 @@ class SingleWindowLauncher(QMainWindow):
         mode = self.classifier.category_mode
         mode.setCurrentIndex(max(0, mode.findData(store.value("analysis/categoryView", "standard"))))
         expanded = store.value("analysis/faceGrid", True, type=bool)
+        order = self.classifier.face_order
+        order.setCurrentIndex(max(0, order.findData(store.value("analysis/faceOrder", "photos"))))
         self.classifier.expand_faces.setChecked(expanded)
         self.classifier.face_strip.grid_height = store.value("analysis/faceHeight", 0, type=int)
         self.classifier.toggle_face_grid(store.value("analysis/faceSize", 96, type=int))
@@ -400,6 +402,7 @@ class SingleWindowLauncher(QMainWindow):
         store.setValue("analysis/categoryView", self.classifier.category_mode.currentData())
         store.setValue("analysis/faces", self.classifier.face_check.isChecked())
         store.setValue("analysis/faceGrid", self.classifier.expand_faces.isChecked())
+        store.setValue("analysis/faceOrder", self.classifier.face_order.currentData())
         store.setValue("analysis/faceHeight", self.classifier.face_strip.grid_height)
         store.setValue("analysis/faceSize", self.classifier.face_strip.iconSize().width())
         store.setValue("analysis/categoriesExpanded", self.classifier.location.isChecked())

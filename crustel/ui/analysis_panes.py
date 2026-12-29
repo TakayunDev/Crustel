@@ -18,7 +18,7 @@ from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QSignalBl
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
-    QLineEdit, QListView, QMessageBox, QProgressBar, QSizePolicy,
+    QLineEdit, QListView, QMenu, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView, QVBoxLayout, QWidget,
 )
 
@@ -764,10 +764,12 @@ class ClassifierPane(WorkerPane):
         self.face_filter = ThemedComboBox()
         self.face_order = ThemedComboBox()
         for control, keys in ((self.face_filter, ("all", "named", "unnamed", "sparse")),
-                              (self.face_order, ("photos", "name", "taken", "added"))):
+                              (self.face_order, ("photos", "name", "taken", "added", "id",
+                                                 "fewest", "name_desc", "taken_asc", "added_asc", "id_desc"))):
             for key in keys:
                 control.addItem("", key)
             control.currentIndexChanged.connect(self.change_face_view)
+        self.face_sort_btn = IconButton("sort", self.show_face_sort)
         self.face_search = IconButton("search", self.toggle_face_search)
         self.face_search.setCheckable(True)
         self.organize = button("", self.toggle_organize)
@@ -844,7 +846,7 @@ class ClassifierPane(WorkerPane):
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(self.filter_row)
         self.layout_box.addWidget(row(self.faces, self.undo_merge_btn, self.similar_faces, self.face_search,
-                                      self.expand_faces, self.organize, self.face_options_btn))
+                                      self.face_sort_btn, self.expand_faces, self.organize, self.face_options_btn))
         self.layout_box.addWidget(self.face_query)
         self.layout_box.addWidget(self.reference_row)
         self.layout_box.addWidget(self.empty_faces)
@@ -908,7 +910,11 @@ class ClassifierPane(WorkerPane):
         for control in (self.face_filter, self.face_order):
             for i in range(control.count()):
                 key = control.itemData(i)
-                control.setItemText(i, t("common.all" if key == "all" else "faces." + key))
+                text = t("common.all" if key == "all" else "faces." + key)
+                if control is self.face_order:
+                    text = ("↑ " if key in ("name", "id", "fewest", "taken_asc", "added_asc") else "↓ ") + text
+                control.setItemText(i, text)
+        self.update_sort_label()
         self.face_options_btn.describe("faces.options")
         self.suggest_btn.setText(t("faces.suggest"))
         self.minimum_label.setText(t("faces.minimum"))
@@ -1106,6 +1112,7 @@ class ClassifierPane(WorkerPane):
         self.organize.setEnabled(not self.loading_vectors and (shown > 1 or self.organize.isChecked()))
         self.reference_row.setVisible(opened and self.face_strip.organizing)
         self.face_options_btn.setVisible(opened)
+        self.face_sort_btn.setVisible(opened and bool(count))
         self.suggest_btn.setVisible(bool(count))
         self.undo_merge_btn.setVisible(opened and self.last_merge is not None)
         self.face_strip.setVisible(opened and bool(shown))
@@ -1224,9 +1231,37 @@ class ClassifierPane(WorkerPane):
             model.items[n] = self.face_caption(group), representative(self.settings, albums, group)
             model.dataChanged.emit(model.index(n), model.index(n), [Qt.DecorationRole])
 
+    def update_sort_label(self):
+        self.face_sort_btn.describe("faces.sort")
+        self.face_sort_btn.setToolTip(f"{t('faces.sort')} · {self.face_order.currentText()}")
+
+    def show_face_sort(self):
+        menu = QMenu(self)
+        order = self.face_order
+        for key, reverse in (("photos", "fewest"), ("name", "name_desc"), ("taken", "taken_asc"),
+                             ("added", "added_asc"), ("id", "id_desc")):
+            if menu.actions():
+                menu.addSeparator()
+            for value in (key, reverse):
+                index = order.findData(value)
+                action = menu.addAction(order.itemText(index))
+                action.setCheckable(True)
+                action.setChecked(index == order.currentIndex() and not self.similar_faces.isChecked())
+                action.triggered.connect(lambda checked=False, i=index: self.set_face_order(i))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.face_sort_btn.mapToGlobal(self.face_sort_btn.rect().bottomLeft()))
+
+    def set_face_order(self, index):
+        if index == self.face_order.currentIndex():
+            self.similar_faces.setChecked(False)
+            self.refresh_face_visibility()
+        else:
+            self.face_order.setCurrentIndex(index)
+
     def change_face_view(self):
         if self.sender() is self.face_order:
             self.similar_faces.setChecked(False)
+            self.update_sort_label()
         self.refresh_face_visibility()
 
     def visible_face_keys(self):
@@ -1258,14 +1293,22 @@ class ClassifierPane(WorkerPane):
 
         def rank(group):
             name, paths = albums[group]
-            if order == "name":
+            if order in ("name", "name_desc"):
                 return not name, name.casefold(), group
-            if order == "taken":
-                return -max(map(taken, paths)), group
-            if order == "added":
-                return -max(getattr(albums, "added", {}).get(p, 0) for p in paths), group
-            return -len(paths), group
+            if order in ("taken", "taken_asc"):
+                latest = max(map(taken, paths))
+                return (-latest if order == "taken" else latest), group
+            if order in ("added", "added_asc"):
+                latest = max(getattr(albums, "added", {}).get(p, 0) for p in paths)
+                return (-latest if order == "added" else latest), group
+            if order in ("id", "id_desc"):
+                return group if order == "id" else -group
+            return (-len(paths) if order == "photos" else len(paths)), group
 
+        if order == "name_desc":
+            # Keep unnamed groups at the end in both directions.
+            named = [g for g in keys if albums[g][0]]
+            return sorted(named, key=rank, reverse=True) + sorted(g for g in keys if not albums[g][0])
         return sorted(keys, key=rank)
 
     def set_organizing(self, active):
@@ -1274,7 +1317,8 @@ class ClassifierPane(WorkerPane):
         grid.organizing = active
         grid.checked = {0} if active else set()
         grid.setSelectionMode(QListView.NoSelection if active else QListView.ExtendedSelection)
-        for control in (self.face_order, self.face_filter, self.face_query, self.face_search, self.face_options_btn):
+        for control in (self.face_order, self.face_filter, self.face_query, self.face_search,
+                        self.face_sort_btn, self.face_options_btn):
             control.setEnabled(not active)
         self.similar_faces.setEnabled(not active and not self.loading_vectors)
         self.reference_row.setVisible(active and self.faces.isChecked())
@@ -1759,7 +1803,7 @@ class ClassifierPane(WorkerPane):
             else:
                 QTimer.singleShot(0, partial(self.load_faces, preserve_scroll=True))
         if not self.face_strip.organizing and (self.face_query.text() or self.face_filter.currentIndex()
-                                               or self.face_order.currentData() == "name"):
+                                               or self.face_order.currentData() in ("name", "name_desc")):
             QTimer.singleShot(0, partial(self.keep_face_scroll, self.refresh_face_visibility))
         if group not in self.face_keys:
             self.faces_changed.emit()

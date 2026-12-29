@@ -2192,6 +2192,33 @@ class QtGuiTests(TestCase):
         pane.hide_sparse.click()
         self.assertEqual(pane.face_keys, [1, 2, 3])
 
+    def test_face_sort_menu_and_directions(self):
+        from crustel.analysis.face_groups import Albums
+        from PySide6.QtWidgets import QMenu
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = albums = Albums()
+        albums.update({10: ("Zoe", self.files[:1]), 2: ("Anna", self.files[:2]), 3: ("", self.files)})
+        albums.stamps = {p: (i * 10**9, 1) for i, p in enumerate(self.files)}
+        albums.added = {p: i for i, p in enumerate(self.files)}
+        pane.display_faces()
+        pane.face_strip.select(pane.face_keys.index(2))
+        pane.face_sort_btn.click()
+        menu = next(m for m in pane.findChildren(QMenu) if m.isVisible())
+        actions = [a for a in menu.actions() if not a.isSeparator()]
+        self.assertEqual(len(actions), 10)
+        menu.hide()
+        actions[-1].trigger()
+        self.assertEqual(pane.face_keys, [10, 3, 2])
+        for key, expected in (("id", [2, 3, 10]), ("name", [2, 10, 3]), ("name_desc", [10, 2, 3]),
+                              ("fewest", [10, 2, 3]), ("photos", [3, 2, 10]),
+                              ("taken_asc", [10, 2, 3]), ("taken", [3, 2, 10]),
+                              ("added_asc", [10, 2, 3]), ("added", [3, 2, 10])):
+            pane.face_order.setCurrentIndex(pane.face_order.findData(key))
+            self.assertEqual(pane.face_keys, expected, key)
+            self.assertEqual(pane.chosen_faces(), [2])
+
     def test_face_grid_filter_pin_and_organize(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.analysis_panes import MergeFacesDialog
@@ -2533,6 +2560,7 @@ class QtGuiTests(TestCase):
 
     def test_analysis_preferences_survive_restart(self):
         pane = self.win.classifier
+        pane.face_order.setCurrentIndex(pane.face_order.findData("name_desc"))
         self.assertTrue(pane.expand_faces.isChecked())
         self.assertTrue(pane.face_strip.isWrapping())
         pane.expand_faces.click()
@@ -2543,6 +2571,7 @@ class QtGuiTests(TestCase):
         pane.face_minimum.setValue(7)
         pane.hide_sparse.setChecked(True)
         pane = self.restart_window().classifier
+        self.assertEqual(pane.face_order.currentData(), "name_desc")
         self.assertFalse(pane.expand_faces.isChecked())
         self.assertFalse(pane.face_strip.isWrapping())
         self.assertEqual(pane.face_minimum.value(), 7)
