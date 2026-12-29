@@ -84,6 +84,26 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: view.collection.ready)
         self.assertEqual(view.image_files, self.files[::-1])
 
+    def test_viewer_scroll_date_tracks_first_visible_picture(self):
+        from datetime import date
+        view = self.viewer
+        self.wait_for(lambda: view.collection.ready)
+        for i, path in enumerate(self.files):
+            view.collection.info[path] = (date(2025, 6, i+1), "", "")
+        view.go("grid", [p for p in self.files for _ in range(300)])
+        grid = view.grid
+        self.wait_for_grid_layout(grid)
+        bar = grid.verticalScrollBar()
+        bar.setSliderDown(True)
+        bar.setValue(bar.maximum())
+        self.app.processEvents()
+        self.assertTrue(view.scroll_date.isVisible())
+        self.assertEqual(view.scroll_date.text(), "2025年6月3日")
+        bar.setValue(0)
+        self.assertEqual(view.scroll_date.text(), "2025年6月1日")
+        bar.setSliderDown(False)
+        self.assertTrue(view.date_hide.isActive())
+
     def test_calendar_range_and_today(self):
         from PySide6.QtCore import QDate
 

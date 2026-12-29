@@ -15,7 +15,7 @@ from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QString
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
-    QLineEdit, QMenu, QMessageBox, QSizePolicy,
+    QLabel, QLineEdit, QMenu, QMessageBox, QSizePolicy, QStyle,
     QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -354,6 +354,18 @@ class ViewerPane(QGroupBox):
         self.details.hide()
         self.stack = QStackedWidget()
         self.grid = ImageGrid(tasks, size=136, icon_height=77)
+        self.scroll_date = QLabel(self.grid.viewport())
+        self.scroll_date.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.scroll_date.setStyleSheet("background: rgba(20, 26, 36, 225); color: white;"
+                                       "padding: 5px 9px; border-radius: 6px; font-weight: bold;")
+        self.scroll_date.hide()
+        self.date_hide = QTimer(self)
+        self.date_hide.setSingleShot(True)
+        self.date_hide.timeout.connect(self.scroll_date.hide)
+        bar = self.grid.verticalScrollBar()
+        bar.valueChanged.connect(self.show_scroll_date)
+        bar.sliderPressed.connect(self.show_scroll_date)
+        bar.sliderReleased.connect(lambda: self.date_hide.start(800))
         self.grid.quick_search = True
         self.grid.searchRequested.connect(self.similar.emit)
         self.returning_to_photo = False
@@ -525,6 +537,34 @@ class ViewerPane(QGroupBox):
         self.find_btn.setText(t("viewer.to_similar"))
         self.refresh_folders()
         self.render()
+
+    def show_scroll_date(self):
+        bar = self.grid.verticalScrollBar()
+        if self.mode not in ("grid", "folders") or not bar.isVisible() or not self.collection:
+            return
+        viewport = self.grid.viewport()
+        cell = self.grid.gridSize()
+        index = self.grid.indexAt(QPoint(max(1, cell.width() // 2), 1))
+        if not index.isValid() or index.row() >= len(self.image_files):
+            return
+        path = self.image_files[index.row()]
+        record = self.collection.info.get(path)
+        if not record:
+            self.scroll_date.hide()
+            return
+        day = record[0]
+        text = self.calendar.locale().toString(QDate(day.year, day.month, day.day), t("viewer.scroll_date"))
+        self.scroll_date.setText(text)
+        self.scroll_date.adjustSize()
+        height = self.scroll_date.height()
+        y = QStyle.sliderPositionFromValue(bar.minimum(), bar.maximum(), bar.value(),
+                                           max(0, viewport.height() - height))
+        self.scroll_date.move(max(0, viewport.width() - self.scroll_date.width() - 6), y)
+        self.scroll_date.raise_()
+        self.scroll_date.show()
+        self.date_hide.stop()
+        if not bar.isSliderDown():
+            self.date_hide.start(800)
 
     def show_sort_menu(self):
         folders = self.mode == "folders"
@@ -954,6 +994,7 @@ class ViewerPane(QGroupBox):
 
     def render(self, *, filter_only=False):
         folders = self.mode in CARD_MODES
+        self.scroll_date.hide()
         self.sort_btn.setEnabled(bool(self.image_files) and self.mode not in SHELVES
                                  and not self._search_result_badges)
         self.world_input.setVisible(self.mode == "worlds")

@@ -314,6 +314,7 @@
   "viewer.sort_size": "Dateigröße",
   "viewer.sort_folder": "Ordnername",
   "viewer.sort_count": "Fotoanzahl",
+  "viewer.scroll_date": "dd.MM.yyyy",
   "viewer.dates": "Kalender",
   "viewer.date_hint": "Datum aus dem VRChat-Dateinamen, sonst Änderungsdatum der Datei.",
   "viewer.tag_search": "Tags suchen",

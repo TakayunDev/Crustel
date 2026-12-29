@@ -314,6 +314,7 @@
   "viewer.sort_size": "文件大小",
   "viewer.sort_folder": "文件夹名称",
   "viewer.sort_count": "照片数量",
+  "viewer.scroll_date": "yyyy年M月d日",
   "viewer.dates": "日历",
   "viewer.date_hint": "使用 VRChat 文件名中的拍摄日期，如果没有则使用文件修改日期。",
   "viewer.tag_search": "搜索标签",

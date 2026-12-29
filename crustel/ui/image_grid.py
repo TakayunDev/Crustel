@@ -1271,7 +1271,7 @@ class FaceStrip(ImageGrid):
             index = self.indexAt(self.hover_point)
             if index.isValid():
                 self.setFocus()
-                # Changing selection would re-sort similar faces and close the editor.
+                self.setCurrentIndex(index)
                 self.edit(index)
 
     def add_hovered(self):
@@ -1291,6 +1291,7 @@ class FaceStrip(ImageGrid):
         items = self.images.items
         def begin_edit():
             if items is self.images.items and self.images.editable:
+                self.setCurrentIndex(index)
                 self.edit(index)
 
         rename.triggered.connect(begin_edit)
