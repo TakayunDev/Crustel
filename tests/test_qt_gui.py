@@ -2046,6 +2046,44 @@ class QtGuiTests(TestCase):
         self.assertEqual(editor.text(), "Two")
         QTest.keyClick(editor, Qt.Key_Escape)
 
+    def test_f2_rename_keeps_similarity_anchor_and_selection(self):
+        from crustel.analysis import face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_load_job = None
+        pane.face_groups = fg.Albums()
+        pane.face_groups.update({1: ("One", self.files[:2]), 2: ("Two", self.files[2:])})
+        pane.face_groups.vectors = {1: np.array([1., 0.]), 2: np.array([0., 1.])}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        grid.select(0)
+        pane.similar_faces.click()
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        with patch.object(fg, "rename") as rename:
+            for key in (Qt.Key_Escape, Qt.Key_Return):
+                pos = grid.visualRect(grid.images.index(1)).center()
+                self.app.sendEvent(grid.viewport(), QMouseEvent(
+                    QEvent.MouseMove, pos, grid.viewport().mapToGlobal(pos),
+                    Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+                QTest.keyClick(self.win, Qt.Key_F2)
+                # Allow the queued similarity sort to run if editing triggered one.
+                self.app.processEvents()
+                self.assertEqual(pane.face_anchor, 1)
+                self.assertEqual(pane.chosen_faces(), [1])
+                editor = next(e for e in grid.viewport().findChildren(QLineEdit) if e.isVisible())
+                self.assertEqual(editor.text(), "Two")
+                editor.setText("Mina")
+                QTest.keyClick(editor, key)
+                self.app.processEvents()
+                if key == Qt.Key_Escape:
+                    rename.assert_not_called()
+            rename.assert_called_once_with(self.settings, 2, "Mina")
+        self.assertEqual(pane.face_title(2), "Mina")
+        self.assertEqual(pane.face_keys, [1, 2])
+
     def test_face_menu_rename_and_keyboard_assignment(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.analysis_panes import FaceTargetDialog
