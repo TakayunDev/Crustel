@@ -111,8 +111,10 @@ class FaceCover:
             return self.remember(size, self.thumbnail(size))
         return self.preview(size)
 
-    def finish_image(self, size, preview):
-        return self.remember(size, self.thumbnail(size, preview=preview))
+    def finish_image(self, size, preview, stop=None):
+        if stop is not None and stop.is_set():
+            return None
+        return self.remember(size, self.thumbnail(size, preview=preview, stop=stop))
 
     def similarities(self):
         if len(self.candidates) == 1 or not self.cache.is_file() or self.cache.is_symlink():
@@ -160,7 +162,7 @@ class FaceCover:
         if crop is not None:
             return self.render(crop, size), base_score(face) + .2*quality(crop)
 
-    def thumbnail(self, size, *, preview=None):
+    def thumbnail(self, size, *, preview=None, stop=None):
         if len(self.candidates) == 1:
             path, face, _ = self.candidates[0]
             crop = self.read_crop(path, face)
@@ -172,6 +174,8 @@ class FaceCover:
             best = preview[1] + .15*similarities.get(candidates[0][1].id, 0.)
             candidates = candidates[1:]
         for path, face, _ in candidates:
+            if stop is not None and stop.is_set():
+                return None
             crop = self.read_crop(path, face)
             if crop is None:
                 continue

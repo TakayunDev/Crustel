@@ -5,6 +5,7 @@
 from collections import OrderedDict
 from functools import partial
 from random import shuffle
+from threading import Event
 from time import monotonic
 
 from PIL import Image, ImageOps
@@ -808,7 +809,10 @@ class FaceList(ImageList):
         self.names = []
         self.editable = True
         self.previews = {}
+        self.deferred = {}
         self.dragging = False
+        self.fast_scroll = False
+        self.stop_comparison = Event()
         self.trim_timer = QTimer(self)
         self.trim_timer.setSingleShot(True)
         self.trim_timer.timeout.connect(lambda: self.cancel_outside(self.parent()))
@@ -848,6 +852,7 @@ class FaceList(ImageList):
 
     def begin_drag(self):
         self.dragging = True
+        self.stop_comparison.set()
         self.neighbor_timer.stop()
         self.neighbors.clear()
         self.trim_timer.stop()
@@ -869,12 +874,34 @@ class FaceList(ImageList):
             self.referenceReady.emit()
 
     def request(self, index):
-        if not self.dragging:
-            super().request(index)
+        if self.dragging:
+            return
+        if self.stop_comparison.is_set() and isinstance(self.items[index.row()][1], FaceCover):
+            if self.fast_scroll or len(self.pending) >= 3 or self.items[index.row()][1] in self.deferred:
+                return
+        super().request(index)
+
+    def finish_scroll(self):
+        if self.dragging:
+            return
+        self.fast_scroll = False
+        self.scroll_distance = 0
+        if self.stop_comparison.is_set():
+            self.stop_comparison = Event()
+        super().finish_scroll()
 
     def scrolling(self, view, distance):
         if self.dragging:
             return
+        self.stop_comparison.set()
+        now = monotonic()
+        if now - self.scroll_start > .05:
+            self.scroll_start = now
+            self.scroll_distance = 0
+        self.scroll_distance += distance
+        if not self.fast_scroll and self.scroll_distance >= view.row_height():
+            self.fast_scroll = True
+            self.cancel_outside(view)
         self.neighbors.clear()
         self.neighbor_timer.start(160)
         # Paint requests newly exposed cells immediately. Only do a full
@@ -901,16 +928,23 @@ class FaceList(ImageList):
             self.referenceReady.emit()
 
     def cancel_pending(self):
+        self.stop_comparison.set()
+        self.stop_comparison = Event()
+        self.fast_scroll = False
         self.neighbor_timer.stop()
         self.neighbors.clear()
         self.last_offset = 0
         self.trim_timer.stop()
         super().cancel_pending()
         self.previews.clear()
+        self.deferred.clear()
 
     def cancel_outside(self, view):
         super().cancel_outside(view)
-        for path in self.previews.keys() - self.pending.keys():
+        for path, (row, _) in list(self.deferred.items()):
+            if not view.viewport().rect().intersects(view.visualRect(self.index(row))):
+                del self.deferred[path]
+        for path in self.previews.keys() - self.pending.keys() - self.deferred.keys():
             del self.previews[path]
 
     def submit_thumbnail(self, path, done):
@@ -936,8 +970,25 @@ class FaceList(ImageList):
                 return
             if preview is not None:
                 self.previews[path] = QIcon(QPixmap.fromImage(preview[0]))
+            stop = self.stop_comparison
+            if stop.is_set():
+                self.pending.pop(path, None)
+                self.deferred[path] = (row, preview)
+                view.viewport().update(rect)
+                return
+
+            def finished(image):
+                if image is None and stop.is_set():
+                    if items is self.items and size == self.size:
+                        self.pending.pop(path, None)
+                        self.previews.pop(path, None)
+                        if not self.dragging and not self.stop_comparison.is_set():
+                            view.viewport().update(view.visualRect(self.index(row)))
+                    return
+                done(image)
+
             # Queue the remaining comparisons behind the other visible first crops.
-            job = self.tasks.run(partial(path.finish_image, size, preview), done,
+            job = self.tasks.run(partial(path.finish_image, size, preview, stop), finished,
                                  lambda error: done(preview[0] if preview else None),
                                  executor=self.tasks.thumbnails)
             self.pending[path] = (row, job)
@@ -945,7 +996,9 @@ class FaceList(ImageList):
             if not self.repaint_timer.isActive():
                 self.repaint_timer.start(16)
 
-        return self.tasks.run(partial(path.first_image, size), refine, lambda error: refine(None),
+        saved = self.deferred.pop(path, None)
+        work = (lambda: saved[1]) if saved else partial(path.first_image, size)
+        return self.tasks.run(work, refine, lambda error: refine(None),
                               executor=self.tasks.thumbnails)
 
     def _loaded(self, items, size, number, path, image):
@@ -981,6 +1034,10 @@ class FaceList(ImageList):
 
 
 class FaceDelegate(PreviewDelegate):
+    @property
+    def preview_enabled(self):
+        return not self.view.images.stop_comparison.is_set() and super().preview_enabled
+
     def setEditorData(self, editor, index):
         # Qt also calls this when a background thumbnail finishes loading.
         if not editor.property("nameInitialized"):
@@ -1064,7 +1121,7 @@ class FaceDelegate(PreviewDelegate):
 
     def paint(self, painter, option, index):
         model = index.model()
-        if model.dragging:
+        if model.dragging or model.fast_scroll:
             # Use the supplied cell geometry; avoid layout queries and decoding.
             text, path = model.items[index.row()]
             size = self.view.iconSize()
@@ -1152,6 +1209,10 @@ class FaceStrip(ImageGrid):
 
     def __init__(self, tasks):
         super().__init__(tasks, size=160, multiple=True)
+        self.scroll_frame = QTimer(self)
+        self.scroll_frame.setSingleShot(True)
+        self.scroll_frame.setTimerType(Qt.PreciseTimer)
+        self.scroll_frame.timeout.connect(self.viewport().update)
         self.setViewMode(QListView.ListMode)
         self.setFlow(QListView.LeftToRight)
         self.setGridSize(QSize())
@@ -1184,6 +1245,19 @@ class FaceStrip(ImageGrid):
         self.add_hover.activated.connect(self.add_hovered)
         self.hover_point = None
         self.setMouseTracking(True)
+
+    def scrollContentsBy(self, dx, dy):
+        if not hasattr(self, "scroll_frame") or self.state() == QAbstractItemView.EditingState:
+            super().scrollContentsBy(dx, dy)
+            return
+        # Per-pixel QListView geometry follows the scrollbar value directly.
+        # Avoid copying old viewport pixels for every intermediate position.
+        self.images.scrolling(self, abs(dx) + abs(dy))
+        if self.images.dragging or self.images.fast_scroll:
+            if not self.scroll_frame.isActive():
+                self.scroll_frame.start(16)
+        else:
+            QListView.scrollContentsBy(self, dx, dy)
 
     def viewportEvent(self, event):
         if hasattr(self, "add_hover") and event.type() in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide):

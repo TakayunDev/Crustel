@@ -1739,6 +1739,43 @@ class QtGuiTests(TestCase):
                 self.wait_for(lambda: model.items[-1][1] in model.icons)
                 self.assertTrue(submit.called)
 
+    def test_fast_face_scroll_skips_intermediate_covers_and_fills_destination(self):
+        from crustel.analysis.face_groups import Face
+        from crustel.ui.face_covers import FaceCover
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {i: ("", self.files[:1]) for i in range(300)}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        model = grid.images
+        covers = [FaceCover(self.root / "missing.sqlite3", "test",
+                            ((self.files[0], Face(i, i, (0, 0, 40, 40), .9, i), None),)) for i in range(300)]
+        model.replace([("One\n1", cover) for cover in covers])
+        self.wait_for_grid_layout(grid)
+        self.wait_for(lambda: not model.pending)
+        for wrapped in (True, False):
+            grid.expand(wrapped)
+            self.app.processEvents()
+            bar = grid.verticalScrollBar() if wrapped else grid.horizontalScrollBar()
+            bar.setValue(0)
+            self.wait_for(lambda: not model.scroll_retry.isActive() and not model.pending)
+            model.icons.clear()
+            with patch.object(model, "submit_thumbnail", wraps=model.submit_thumbnail) as submit:
+                for step in range(1, 6):
+                    bar.setValue(bar.maximum() * step // 5)
+                    grid.viewport().repaint()
+                self.assertTrue(model.fast_scroll)
+                self.assertTrue(grid.scroll_frame.isActive())
+                self.assertFalse(grid.itemDelegate().preview_enabled)
+                submit.assert_not_called()
+                last = grid.visualRect(model.index(299))
+                self.assertTrue(grid.viewport().rect().intersects(last))
+                self.wait_for(lambda: covers[-1] in model.icons)
+                self.assertFalse(model.fast_scroll)
+                self.assertFalse(model.icons[covers[-1]].isNull())
+
     def test_face_scroll_loads_without_waiting_for_idle(self):
         pane = self.win.classifier
         self.wait_for(lambda: self.files[0] in pane.locations)
@@ -1768,6 +1805,31 @@ class QtGuiTests(TestCase):
                 self.wait_for(lambda: model.items[index.row()][1] in model.icons)
             finally:
                 grid.viewport().setUpdatesEnabled(True)
+
+    def test_slow_face_scroll_defers_comparison_and_reuses_first_crop(self):
+        from crustel.analysis.face_groups import Face
+        from crustel.ui.face_covers import FaceCover
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        pane.face_groups = {1: ("One", self.files)}
+        pane.faces.setChecked(True)
+        pane.display_faces()
+        grid = pane.face_strip
+        model = grid.images
+        cover = FaceCover(self.root / "missing.sqlite3", "test", tuple(
+            (path, Face(i, i, (0, 0, 40, 40), .9, 1), None) for i, path in enumerate(self.files)))
+        model.replace([("One\n3", cover)])
+        with patch.object(FaceCover, "read_crop", wraps=FaceCover.read_crop) as read:
+            model.scrolling(grid, 5)
+            model.scroll_retry.stop()
+            model.request(model.index(0))
+            self.wait_for(lambda: cover in model.deferred)
+            self.assertEqual(read.call_count, 1)
+            model.finish_scroll()
+            self.wait_for(lambda: cover in model.icons)
+            self.assertEqual(read.call_count, 3)
+            self.assertFalse(model.deferred)
 
     def test_face_preview_before_remaining_candidates(self):
         from crustel.analysis.face_groups import Face
