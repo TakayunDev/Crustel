@@ -2546,6 +2546,12 @@ class QtGuiTests(TestCase):
         dialog = FaceReviewDialog(pane, candidates, lambda: True)
         dialog.show()
         self.wait_for(dialog.isActiveWindow)
+        QTest.keyClick(dialog, Qt.Key_F1)
+        self.assertTrue(dialog.manual.popup.isVisible())
+        QTest.keyClick(dialog.manual.close_button, Qt.Key_Escape)
+        self.assertFalse(dialog.manual.popup.isVisible())
+        self.app.processEvents()
+        self.wait_for(dialog.isActiveWindow)
         grid = dialog.grids[0]
         self.assertTrue(dialog.wide.isChecked())
         from PySide6.QtWidgets import QDialog, QListWidget, QPushButton
@@ -3327,7 +3333,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(view.tags.toPlainText().count("✓"), 2)
         self.assertEqual(view.tag_label.text(), t("viewer.tags"))
         self.assertTrue(view.tag_help.isVisible())
-        self.assertEqual(view.tag_help.toolTip(), t("viewer.tag_and"))
+        self.assertEqual(view.tag_help.body.text(), t("viewer.tag_and"))
         self.assertEqual(view.crumb_count.text(), "1")
         self.assertEqual(view.category_label.x(), view.tags.x())
         view.navigate_back()
@@ -3384,19 +3390,47 @@ class QtGuiTests(TestCase):
             QTest.mouseClick(toggle, Qt.LeftButton, pos=point)
             self.assertFalse(pane.log.isVisible())
 
+    def test_context_help_keyboard_and_detached_panel(self):
+        pane = self.win.classifier
+        self.app.setActiveWindow(self.win)
+        for control, help_button in ((self.viewer.tag_input, self.viewer.tag_help),
+                                     (self.viewer.grid, self.viewer.manual),
+                                     (self.win.picker.settings_btn, self.win.picker.manual),
+                                     (pane.analysis_settings, pane.manual)):
+            control.setFocus()
+            QTest.keyClick(control, Qt.Key_F1)
+            self.assertTrue(help_button.popup.isVisible(), help_button.topic)
+            QTest.keyClick(help_button.close_button, Qt.Key_Escape)
+            self.assertFalse(help_button.popup.isVisible())
+        pane.window_btn.click()
+        self.app.setActiveWindow(pane)
+        pane.analysis_settings.setFocus()
+        QTest.keyClick(pane.analysis_settings, Qt.Key_F1)
+        self.assertTrue(pane.manual.popup.isVisible())
+        pane.manual.close_button.click()
+        pane.window_btn.click()
+
     def test_online_manual_language_and_pane_links(self):
         actions = self.win.actions_by_key
-        self.assertEqual(actions["menu.manual"].shortcut().toString(), "F1")
+        self.assertEqual(actions["menu.quick_help"].shortcut().toString(), "F1")
         self.assertEqual(actions["menu.tutorial"].shortcut().toString(), "Shift+F1")
         base = "https://takayundev.github.io/Crustel/"
         with patch("crustel.ui.qt_support.QDesktopServices.openUrl", return_value=True) as opened:
             for lang, prefix in (("ja", ""), ("en", "en/"), ("fr", "en/")):
                 set_language(lang)
+                self.viewer.tag_help.click()
+                self.viewer.tag_help.link.click()
+                self.assertEqual(opened.call_args.args[0].fragment(), "タグを組み合わせる" if lang == "ja" else "combine-tags")
                 actions["menu.manual"].trigger()
                 self.assertEqual(opened.call_args.args[0].toString(), base + prefix)
                 for pane, topic in ((self.viewer, "viewer"), (self.win.picker, "similar"),
                                     (self.win.classifier, "analysis")):
+                    calls = opened.call_count
                     pane.manual.click()
+                    self.assertTrue(pane.manual.popup.isVisible())
+                    self.assertEqual(opened.call_count, calls)
+                    pane.manual.link.click()
+                    self.assertFalse(pane.manual.popup.isVisible())
                     self.assertEqual(opened.call_args.args[0].toString(), base + prefix + topic + "/")
 
     def test_tutorial_inline_folder_controls(self):

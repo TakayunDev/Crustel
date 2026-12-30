@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Signal, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter, QPen, QTextCursor
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QMessageBox, QSizePolicy,
+from PySide6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
 from crustel.core.i18n_manager import get_language, t
@@ -238,25 +238,89 @@ def button(text, callback, primary=False):
     return widget
 
 
-def open_manual(page=""):
+def open_manual(page="", fragment=""):
     language = "" if get_language() == "ja" else "en/"
     url = QUrl(f"https://takayundev.github.io/Crustel/{language}" + (f"{page}/" if page else ""))
+    if fragment:
+        url.setFragment(fragment)
     if not QDesktopServices.openUrl(url):
         QMessageBox.information(None, t("menu.manual"), url.toString())
 
 
+class HelpPopup(QFrame):
+    def dismiss(self):
+        self.hide()
+        self.parentWidget().window().activateWindow()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.dismiss()
+            return
+        super().keyPressEvent(event)
+
+
 class ManualButton(QPushButton):
-    def __init__(self, page):
-        super().__init__("?")
+    topics = {
+        "viewer": ("viewer.title", "help.viewer", "viewer"),
+        "analysis": ("classifier.title", "help.analysis", "analysis"),
+        "similar": ("picker.title", "help.similar", "similar"),
+        "faces": ("faces.tab", "help.faces", "faces"),
+        "review": ("faces.review", "faces.review_hint", "faces"),
+        "tags": ("viewer.tag_search", "viewer.tag_and", "search"),
+    }
+
+    def __init__(self, topic, parent=None):
+        super().__init__("?", parent)
+        self.topic = topic
+        self.setObjectName("helpIcon")
         self.setAutoDefault(False)
-        self.setFixedSize(26, 26)
+        self.setFixedSize(24, 24)
         self.setCursor(Qt.PointingHandCursor)
-        self.clicked.connect(lambda: open_manual(page))
+        self.popup = HelpPopup(self, Qt.Popup)
+        self.popup.setFrameShape(QFrame.StyledPanel)
+        self.popup.setFixedWidth(350)
+        layout = QVBoxLayout(self.popup)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(12)
+        self.heading = label()
+        self.heading.setStyleSheet("font-weight: bold; font-size: 15px")
+        close = button("×", self.popup.dismiss)
+        close.setFixedSize(26, 26)
+        close.setStyleSheet("padding: 0")
+        self.close_button = close
+        layout.addWidget(row(self.heading, None, close))
+        self.body = label()
+        self.body.setWordWrap(True)
+        layout.addWidget(self.body)
+        self.link = button("", self.open_details)
+        layout.addWidget(self.link)
+        self.clicked.connect(self.show_help)
         self.refresh_language()
 
     def refresh_language(self):
-        self.setToolTip(t("menu.manual"))
-        self.setAccessibleName(t("menu.manual"))
+        title, description, _ = self.topics[self.topic]
+        self.heading.setText(t(title))
+        self.setToolTip(f"{t('menu.help')} · {t(title)}  (F1)")
+        self.setAccessibleName(self.toolTip())
+        self.close_button.setToolTip(t("tutorial.close"))
+        self.link.setText(t("menu.manual") + "  ↗")
+        text = t(description)
+        if self.topic == "review":
+            text += (f"\n\n←  {t('faces.different')}     ↓  {t('faces.hold')}     →  {t('faces.merge')}"
+                     f"\nCtrl+Z   {t('faces.review_undo')}\n{t('faces.review_open')}")
+        self.body.setText(text)
+
+    def show_help(self):
+        self.refresh_language()
+        show_popup(self.popup, self)
+        self.close_button.setFocus()
+
+    def open_details(self):
+        self.popup.hide()
+        sections = {"tags": ("タグを組み合わせる", "combine-tags"),
+                    "review": ("連続仕分け", "review-faces-in-sequence")}
+        section = sections.get(self.topic, ("", ""))[0 if get_language() == "ja" else 1]
+        open_manual(self.topics[self.topic][2], section)
 
 
 class ThumbnailZoom(QWidget):

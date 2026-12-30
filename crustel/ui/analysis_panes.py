@@ -17,7 +17,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QSize, QSignalBlocker, QSortFilterProxyModel, QStringListModel, QTimer, QVariantAnimation, Signal, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
+    QApplication, QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
     QLineEdit, QListView, QMenu, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -181,6 +181,9 @@ class WorkerPane(QGroupBox):
         self.native_corners = False
         self.caption_bg, self.caption_fg = QColor(), QColor()
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.refresh_caption)
+        self.help_shortcut = QShortcut(QKeySequence("F1"), self)
+        self.help_shortcut.setEnabled(False)
+        self.help_shortcut.activated.connect(self.show_help)
         self.window_btn = WindowButton(self)
         self.window_btn.clicked.connect(self.toggle_window.emit)
         self.setMouseTracking(True)
@@ -238,7 +241,7 @@ class WorkerPane(QGroupBox):
             font = self.font()
             font.setBold(False)
             painter.setFont(font)
-            width = max(0, self.window_btn.x() - 40)
+            width = max(0, self.manual.x() - 40)
             title = painter.fontMetrics().elidedText(self.windowTitle(), Qt.ElideRight, width)
             painter.drawText(34, 0, width, CAPTION_HEIGHT, Qt.AlignLeft | Qt.AlignVCenter, title)
 
@@ -298,7 +301,11 @@ class WorkerPane(QGroupBox):
             return
         super().mouseDoubleClickEvent(event)
 
+    def show_help(self):
+        self.manual.show_help()
+
     def update_window_button(self):
+        self.help_shortcut.setEnabled(self.isWindow())
         self.refresh_caption()
         self.unsetCursor()
         margins = self.docked_margins
@@ -331,6 +338,8 @@ class WorkerPane(QGroupBox):
                 control.move(right, 1)
             right -= 6
         self.window_btn.move(right - self.window_btn.width(), 5)
+        if hasattr(self, "manual"):
+            self.manual.move(self.window_btn.x() - self.manual.width() - 6, 6)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -579,7 +588,9 @@ class FaceReviewDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         self.progress = label()
         self.progress.setWordWrap(True)
-        layout.addWidget(self.progress)
+        self.manual = ManualButton("review")
+        self.bind("F1", self.manual)
+        layout.addWidget(row(self.progress, self.manual))
         layout.addWidget(label(t("faces.review_hint"), muted=True))
         self.reference_title = label()
         self.reference_title.setAlignment(Qt.AlignCenter)
@@ -1106,12 +1117,13 @@ class ClassifierPane(WorkerPane):
 
         run = row(self.run_btn, self.run_more)
         run.layout().setSpacing(2)
-        self.manual = ManualButton("analysis")
-        self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings, self.manual))
+        self.manual = ManualButton("analysis", self)
+        self.face_help = ManualButton("faces")
+        self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings))
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(self.filter_row)
         self.layout_box.addWidget(row(self.faces, self.undo_merge_btn, self.similar_faces, self.face_search,
-                                      self.face_sort_btn, self.expand_faces, self.organize, self.face_options_btn))
+                                      self.face_sort_btn, self.expand_faces, self.organize, self.face_help, self.face_options_btn))
         self.layout_box.addWidget(self.face_query)
         self.layout_box.addWidget(self.reference_row)
         self.layout_box.addWidget(self.empty_faces)
@@ -1180,6 +1192,7 @@ class ClassifierPane(WorkerPane):
                     text = ("↑ " if key in ("name", "id", "fewest", "taken_asc", "added_asc") else "↓ ") + text
                 control.setItemText(i, text)
         self.update_sort_label()
+        self.face_help.refresh_language()
         self.face_options_btn.describe("faces.options")
         self.suggest_btn.setText(t("faces.suggest"))
         self.review_btn.setText(t("faces.review"))
@@ -1368,6 +1381,15 @@ class ClassifierPane(WorkerPane):
         height = grid.sizeHint().height()
         self.face_splitter.setSizes([height, max(1, self.face_splitter.height() - height)])
 
+    def show_help(self):
+        focus = QApplication.focusWidget()
+        if focus and self.faces.isChecked() and (self.face_strip.isAncestorOf(focus) or focus in (
+                self.face_strip, self.face_query, self.faces, self.face_help, self.face_options_btn,
+                self.similar_faces, self.face_search, self.face_sort_btn, self.organize, self.expand_faces)):
+            self.face_help.show_help()
+        else:
+            super().show_help()
+
     def toggle_faces(self):
         opened = self.faces.isChecked()
         count = len(self.face_groups)
@@ -1379,6 +1401,7 @@ class ClassifierPane(WorkerPane):
         self.organize.setVisible(opened and (shown > 1 or self.organize.isChecked()))
         self.organize.setEnabled(not self.loading_vectors and (shown > 1 or self.organize.isChecked()))
         self.reference_row.setVisible(opened and self.face_strip.organizing)
+        self.face_help.setVisible(opened)
         self.face_options_btn.setVisible(opened)
         self.face_sort_btn.setVisible(opened and bool(count))
         self.suggest_btn.setVisible(bool(count))
@@ -2514,8 +2537,8 @@ class PickerPane(WorkerPane):
         popup.addWidget(row(self.limit_label, None, self.limit))
         self.history_row = row(self.back_btn, self.history_strip, self.forward_btn, self.chain_count, self.stack_btn)
         self.layout_box.addWidget(row(self.query, self.browse, self.run_btn))
-        self.manual = ManualButton("similar")
-        self.layout_box.addWidget(row(self.preset_box, self.mode_box, self.settings_btn, self.manual))
+        self.manual = ManualButton("similar", self)
+        self.layout_box.addWidget(row(self.preset_box, self.mode_box, self.settings_btn))
         self.layout_box.addWidget(self.history_row)
         self.layout_box.addWidget(self.grid, 1)
         self.zoom_controls = ThumbnailZoom(self.grid)

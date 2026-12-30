@@ -440,11 +440,7 @@ class ViewerPane(QGroupBox):
         self.translate_tags.setStyleSheet("padding: 1px 5px;")
         self.translate_tags.toggled.connect(self.update_tag_translation)
         self.classifier.translated_tags.connect(self.receive_tag_translations)
-        self.tag_help = label("?")
-        self.tag_help.setObjectName("helpIcon")
-        self.tag_help.setFixedSize(18, 18)
-        self.tag_help.setAlignment(Qt.AlignCenter)
-        self.tag_help.setCursor(Qt.WhatsThisCursor)
+        self.tag_help = ManualButton("tags")
         self.category_title = label(muted=True)
         self.category_label = label()
         self.category_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -567,8 +563,7 @@ class ViewerPane(QGroupBox):
         for btn in self.navigation.values():
             sidebar.addWidget(btn)
         sidebar.addStretch()
-        self.manual = ManualButton("viewer")
-        sidebar.addWidget(self.manual, 0, Qt.AlignHCenter)
+        self.manual = ManualButton("viewer", self)
         body.addLayout(sidebar)
         content = QVBoxLayout()
         content.addWidget(row(self.crumb, self.world_input, self.analysis_count,
@@ -591,6 +586,17 @@ class ViewerPane(QGroupBox):
                 shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
         self.refresh_language()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.manual.move(self.width() - self.manual.width() - 10, 6)
+
+    def show_help(self):
+        focus = QApplication.focusWidget()
+        if focus in (self.tag_help, self.tags, self.tag_button, self.tag_input) and not self.semantic_mode.isChecked():
+            self.tag_help.show_help()
+        else:
+            self.manual.show_help()
 
     def eventFilter(self, watched, event):
         kind = event.type()
@@ -650,8 +656,7 @@ class ViewerPane(QGroupBox):
         self.translate_tags.setVisible(get_language() == "ja")
         if self.translate_tags.isChecked():
             self.update_tag_translation()
-        self.tag_help.setToolTip(t("viewer.tag_and"))
-        self.tag_help.setAccessibleName(t("viewer.tag_and"))
+        self.tag_help.refresh_language()
         self.find_btn.setText(t("viewer.to_similar"))
         self.refresh_folders()
         self.render()

@@ -33,6 +33,16 @@ Hover over a face box or a face thumbnail and press **F2** to rename the group. 
 Right-click a face box to **Delete this face detection**, or a thumbnail in the face strip to **Delete face group**. Photos stay intact. The next face analysis rechecks affected photos even without a full rebuild. Faces you kept retain their IDs and assignments. Deleted faces are eligible for detection again and receive new face IDs if detected.
 
 
+## Review faces in sequence
+
+Open **⋯ → Review faces in sequence**. Compare the unnamed group on the left with the fixed reference on the right. Press **1–4** or **5–8** to view the original photos. **Esc** returns to the comparison.
+
+- **Right** merges the entire left group into the right group immediately.
+- **Left** records a different person and hides that pair from future suggestions. Use **⋯ → Manage different people** to remove one or more decisions.
+- **Down** defers the pair until after the other candidates for that person next time.
+- **Enter** resumes when the reference person changes.
+- **Ctrl+Z** reverses one decision at a time until you close the review window.
+
 ## Merge and filter groups
 
 If an avatar appears in several groups, Ctrl-click those groups and choose **Merge faces** from the filter bar or context menu. Select the group whose name and ID you want to keep. This permanent change includes filtered-out photos. Photos and individual face IDs stay intact.

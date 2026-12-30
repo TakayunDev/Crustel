@@ -543,7 +543,8 @@ class SingleWindowLauncher(QMainWindow):
             (self.translation_menu, "cache.translation_all",
              lambda: self.delete_cache("translation_all"), ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
-            (self.help_menu, "menu.manual", open_manual, "F1"),
+            (self.help_menu, "menu.quick_help", self.quick_help, "F1"),
+            (self.help_menu, "menu.manual", open_manual, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "Shift+F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
             (self.help_menu, "menu.about", self.about, ""),
@@ -558,6 +559,14 @@ class SingleWindowLauncher(QMainWindow):
 
         self.cache_menu.addMenu(self.translation_menu)
         self.file_menu.insertMenu(self.actions_by_key["menu.reset_layout"], self.cache_menu)
+
+    def quick_help(self):
+        focus = QApplication.focusWidget()
+        for pane in (self.classifier, self.picker, self.viewer):
+            if focus is pane or (focus and pane.isAncestorOf(focus)):
+                pane.show_help()
+                return
+        self.viewer.show_help()
 
     def cache_busy(self, kind):
         if (kind in ("models", "results") or kind.startswith("translation_")) \

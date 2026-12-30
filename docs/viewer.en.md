@@ -11,7 +11,7 @@
 
 | Action | Control |
 | --- | --- |
-| Open the online manual | F1 |
+| Open help for the current panel | F1 |
 | Reopen the tutorial | Shift + F1 |
 | Open a folder or image | Double-click or press Space twice on the selected item |
 | Click the selected item | Space |
