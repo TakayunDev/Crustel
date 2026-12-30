@@ -212,6 +212,13 @@ class ClassifyMigrationTests(TestCase):
         self.assertEqual({(c.source, c.target) for c in candidates if c.automatic}, {(3, 1), (4, 2)})
         self.assertEqual({c.source for c in candidates if not c.automatic}, {5, 7})
         self.assertEqual(fg.albums(self.settings), original)
+        fg.set_decision(self.settings, original, (3, 1), "different")
+        fg.set_decision(self.settings, original, (4, 2), "hold")
+        reloaded = fg.albums(self.settings)
+        self.assertEqual(reloaded.decisions, {(3, 1): "different", (4, 2): "hold"})
+        self.assertEqual({c.source for c in fg.suggest_merges(self.settings, reloaded)}, {4, 5, 7})
+        fg.set_decision(self.settings, original, (3, 1), None)
+        self.assertEqual(fg.suggest_merges(self.settings, fg.albums(self.settings)), candidates)
         # Two equally close named groups must not trigger an automatic merge.
         cached = list(fg._cached_faces(self.settings, original))
         with patch.object(fg, "_cached_faces", return_value=[

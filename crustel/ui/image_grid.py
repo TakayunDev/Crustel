@@ -44,9 +44,9 @@ def decode(path, size=None, *, max_pixels=None):
     if isinstance(path, FaceCover):
         return path.thumbnail(size or 160)
     if isinstance(path, tuple):
-        photo, box = path
+        photo, box, *options = path
         with Image.open(photo) as source:
-            crop = crop_face(ImageOps.exif_transpose(source), box)
+            crop = crop_face(ImageOps.exif_transpose(source), box, wide=bool(options and options[0]))
             if size:
                 crop.thumbnail((size, size))
             return ImageQt(crop.convert("RGBA")).copy()

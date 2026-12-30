@@ -22,11 +22,11 @@ from crustel.core.library_cache import local_stat
 _thumbnail_writer = Lock()
 
 
-def crop_face(image, box):
+def crop_face(image, box, *, wide=False):
     x, y, r, b = box
-    side = min(*image.size, max(1, round(max(r-x, b-y)*1.48)))
+    side = min(*image.size, max(1, round(max(r-x, b-y)*(3.2 if wide else 1.48))))
     left = max(0, min(image.width-side, round((x+r-side)/2)))
-    top = max(0, min(image.height-side, round((y+b-side)/2-side*.06)))
+    top = max(0, min(image.height-side, round((y+b-side)/2 + side*(.1 if wide else -.06))))
     return image.crop((left, top, left+side, top+side))
 
 

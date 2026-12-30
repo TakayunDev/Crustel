@@ -2389,6 +2389,11 @@ class QtGuiTests(TestCase):
             self.assertEqual(grid.reference, 0)
             self.assertEqual(pane.face_keys, [2, 3, 1])
             self.assertEqual(pane.chosen_faces(), [2])
+            pane.face_groups.decisions[(3, 2)] = "different"
+            pane.hide_different.setChecked(True)
+            self.assertEqual(pane.face_keys, [2, 1])
+            pane.hide_different.setChecked(False)
+            self.assertEqual(pane.face_keys, [2, 3, 1])
             self.assertIn("60%", grid.images.index(1).data())
             self.assertEqual(self.viewer.image_files, self.files[:1])
             # Let Qt process the press before releasing over the same cell.
@@ -2487,6 +2492,141 @@ class QtGuiTests(TestCase):
             QTest.keyClick(dialog.listing, Qt.Key_Space)
             self.assertEqual(dialog.selected(), candidates[:1])
         dialog.deleteLater()
+
+    def test_face_review_keeps_reference_until_person_changes(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.analysis_panes import FaceReviewDialog
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        albums = fg.Albums()
+        for group in range(1, 6):
+            albums[group] = (str(group) if group <= 2 else "", [self.files[group % 3]])
+        candidates = [fg.MergeCandidate(s, t, .9, True) for s, t in [(4, 2), (3, 1), (5, 1)]]
+        with patch.object(pane, "face_groups", albums), patch.object(pane, "chosen_faces", return_value=[1]), \
+                patch.object(fg, "set_decision"):
+            empty = FaceReviewDialog(pane, [], lambda: True)
+            self.assertTrue(empty.review_page.isHidden())
+            self.assertTrue(empty.undo.isHidden())
+            self.assertFalse(empty.summary.isHidden())
+            empty.deleteLater()
+            dialog = FaceReviewDialog(pane, candidates, lambda: True)
+            dialog.show()
+            self.wait_for(dialog.isActiveWindow)
+            self.assertEqual([c.source for c in dialog.queue], [3, 5, 4])
+            original = dialog.grids[2].images.items
+            QTest.keyClick(dialog, Qt.Key_Down)
+            self.assertIs(dialog.grids[2].images.items, original)
+            self.assertIn("2 / 2", dialog.reference_title.text())
+            QTest.keyClick(dialog, Qt.Key_Down)
+            self.assertEqual(dialog.reference, 2)
+            self.assertTrue(dialog.next_person.isVisible())
+            QTest.keyClick(dialog, Qt.Key_Down)
+            self.assertEqual(dialog.position, 2)
+            QTest.keyClick(dialog, Qt.Key_Return)
+            self.assertTrue(dialog.actions[0].isEnabled())
+            QTest.keyClick(dialog, Qt.Key_Z, Qt.ControlModifier)
+            self.assertEqual(dialog.reference, 1)
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_face_review_keys_resume_and_undo(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import FaceReviewDialog
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename(self.settings, 1, "A")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_keys) == 3)
+        candidates = [fg.MergeCandidate(2, 1, .96, True), fg.MergeCandidate(3, 1, .81, False)]
+        dialog = FaceReviewDialog(pane, candidates, lambda: True)
+        dialog.show()
+        self.wait_for(dialog.isActiveWindow)
+        grid = dialog.grids[0]
+        self.assertTrue(dialog.wide.isChecked())
+        from PySide6.QtWidgets import QDialog, QListWidget, QPushButton
+        from crustel.ui.image_grid import Photo, decode
+
+        wide = decode(grid.images.items[0][1])
+        self.assertGreater(wide.width(), decode(grid.review_source[1][0]).width())
+
+        def inspect_photo(window):
+            photo = window.findChild(Photo)
+            self.wait_for(lambda: photo.status is None)
+            self.assertEqual(photo.face_labels[0][0], (5, 5, 80, 80))
+            self.assertEqual(photo.face_labels[0][2], 2)
+
+        with patch.object(QDialog, "exec", inspect_photo):
+            QTest.keyClick(dialog, Qt.Key_1)
+        with patch.object(dialog, "open_photo") as opened:
+            QTest.keyClick(dialog, Qt.Key_5)
+            opened.assert_called_once_with(dialog.grids[2], dialog.grids[2].images.index(0))
+            QTest.keyClick(dialog, Qt.Key_8)
+            self.assertEqual(opened.call_count, 1)
+
+        dialog.wide.click()
+        self.assertEqual(grid.images.items[0][1], grid.review_source[1][0])
+        dialog.wide.click()
+        QTest.keyClick(dialog, Qt.Key_Left)
+        self.assertEqual(fg.albums(self.settings).decisions, {(2, 1): "different"})
+        QTest.keyClick(dialog, Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(fg.albums(self.settings).decisions, {})
+        QTest.keyClick(dialog, Qt.Key_Down)
+        QTest.keyClick(dialog, Qt.Key_Right)
+        self.assertEqual(set(fg.albums(self.settings)), {1, 2})
+        QTest.keyClick(dialog, Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(set(fg.albums(self.settings)), {1, 2, 3})
+        QTest.keyClick(dialog, Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(fg.albums(self.settings).decisions, {})
+        self.assertFalse(dialog.undo.isEnabled())
+        for _ in range(2):
+            QTest.keyClick(dialog, Qt.Key_Right)
+        self.assertEqual(set(fg.albums(self.settings)), {1})
+        self.assertIn("(2)", dialog.undo.text())
+        self.assertTrue(dialog.summary.isVisible())
+        self.assertFalse(dialog.wide.isVisible())
+        self.assertFalse(dialog.actions[0].isVisible())
+        self.assertEqual(dialog.totals_labels["merge"].text(), "2")
+        self.assertLess(dialog.height(), 378)
+        for expected in ({1, 3}, {1, 2, 3}):
+            QTest.keyClick(dialog, Qt.Key_Z, Qt.ControlModifier)
+            self.assertEqual(set(fg.albums(self.settings)), expected)
+        self.assertEqual(dialog.position, 0)
+        self.assertFalse(dialog.summary.isVisible())
+        self.assertTrue(dialog.comparison.isVisible())
+        self.assertFalse(dialog.undo.isEnabled())
+        QTest.keyClick(dialog, Qt.Key_Down)
+        dialog.close()
+        dialog.deleteLater()
+
+        def resume(dialog):
+            self.assertEqual(dialog.queue[0].source, 3)
+            dialog.decide("merge")
+            return dialog.DialogCode.Accepted
+        with patch.object(fg, "suggest_merges", return_value=candidates), patch.object(FaceReviewDialog, "exec", resume):
+            pane.review_btn.click()
+            self.wait_for(lambda: len(pane.face_keys) == 2)
+        self.assertEqual(set(pane.face_keys), {1, 2})
+        self.assertEqual(pane.face_groups.decisions, {(2, 1): "hold"})
+
+        fg.set_decision(self.settings, pane.face_groups, (2, 1), "different")
+        fg.set_decision(self.settings, pane.face_groups, (1, 2), "different")
+
+        def clear_pairs(dialog):
+            listing = dialog.findChild(QListWidget)
+            buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+            buttons[t("faces.select_all")].click()
+            self.assertEqual(len(listing.selectedItems()), 2)
+            buttons[t("faces.restore_selected")].click()
+            self.assertEqual(listing.count(), 0)
+
+        with patch.object(QDialog, "exec", clear_pairs):
+            pane.manage_different()
+        self.assertEqual(fg.albums(self.settings).decisions, {})
 
     def test_suggested_face_merges_preview_selection_and_cancel(self):
         from crustel.analysis import avatar_features as av, face_groups as fg

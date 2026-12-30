@@ -189,6 +189,7 @@ def _face_database(path):
         "meta": "key value",
         "face_rescans": "image_id",
         "face_pins": "group_id face_id",
+        "face_decisions": "model source target source_face target_face decision",
     }
     try:
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
