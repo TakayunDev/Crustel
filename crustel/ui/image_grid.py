@@ -1200,6 +1200,7 @@ class FaceDelegate(PreviewDelegate):
 
 
 class FaceStrip(ImageGrid):
+    selectionFinished = Signal()
     coverRequested = Signal(int)
     checksChanged = Signal()
     mergeRequested = Signal()
@@ -1220,6 +1221,7 @@ class FaceStrip(ImageGrid):
         self.reference = -1
         self.organizing = False
         self.range_anchor = QPersistentModelIndex()
+        self.selecting_with_mouse = False
         self.checked = set()
         self.sparse = set()
         self.setResizeMode(QListView.Adjust)
@@ -1260,6 +1262,8 @@ class FaceStrip(ImageGrid):
             QListView.scrollContentsBy(self, dx, dy)
 
     def viewportEvent(self, event):
+        if event.type() in (QEvent.UngrabMouse, QEvent.Hide, QEvent.WindowDeactivate):
+            self.finish_mouse_selection()
         if hasattr(self, "add_hover") and event.type() in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide):
             self.hover_point = event.position().toPoint() if event.type() == QEvent.MouseMove else None
             self.rename_hover.setEnabled(self.hover_point is not None and self.indexAt(self.hover_point).isValid())
@@ -1341,6 +1345,7 @@ class FaceStrip(ImageGrid):
             return
         if event.button() == Qt.LeftButton:
             index = self.indexAt(event.position().toPoint())
+            self.selecting_with_mouse = True
             if index.isValid() and event.modifiers() & Qt.ShiftModifier:
                 # Select in display order, including across wrapped rows.
                 anchor = self.range_anchor.row()
@@ -1357,6 +1362,16 @@ class FaceStrip(ImageGrid):
                 return
             self.range_anchor = QPersistentModelIndex(index)
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.LeftButton:
+            self.finish_mouse_selection()
+
+    def finish_mouse_selection(self):
+        if getattr(self, "selecting_with_mouse", False):
+            self.selecting_with_mouse = False
+            self.selectionFinished.emit()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_F3 and not event.modifiers():

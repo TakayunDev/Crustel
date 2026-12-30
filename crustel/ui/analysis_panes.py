@@ -792,6 +792,8 @@ class ClassifierPane(WorkerPane):
         self.sort_timer = QTimer(self)
         self.sort_timer.setSingleShot(True)
         self.sort_timer.timeout.connect(self.sort_faces)
+        self.face_sort_pending = False
+        self.face_strip.selectionFinished.connect(self.finish_face_selection)
         self.expand_faces = IconButton("grid", self.toggle_face_grid)
         self.expand_faces.setCheckable(True)
         self.empty_faces = label(muted=True)
@@ -1374,8 +1376,18 @@ class ClassifierPane(WorkerPane):
         if set(self.chosen_faces()) != previous:
             self.apply_filters()
 
+    def finish_face_selection(self):
+        if self.face_sort_pending:
+            self.face_sort_pending = False
+            self.sort_timer.start(0)
+
     def sort_faces(self):
         self.sort_timer.stop()
+        # Reordering between press and release changes the row under the mouse.
+        if self.face_strip.selecting_with_mouse:
+            self.face_sort_pending = True
+            return
+        self.face_sort_pending = False
         albums = self.face_groups
         if not albums:
             return
@@ -1465,6 +1477,7 @@ class ClassifierPane(WorkerPane):
         self.face_strip.itemDelegate().albums = previews
 
     def display_faces(self):
+        self.face_sort_pending = False
         self.loading_vectors = False
         self.set_organizing(False)
         self.sort_timer.stop()
