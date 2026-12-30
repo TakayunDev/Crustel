@@ -14,6 +14,8 @@ Click the calendar icon beside tag search and choose a day to see its photos. Do
 
 - **Search by tag** — Type an English tag or a Japanese term such as 桜, 猫耳 or 青髪. The suggestions show Japanese aliases for tags in the built-in dictionary.
 - **Filter by tag** — Click a tag above the image. Hold Ctrl and click another tag to find images that match both.
+- **Exclude tags** — Shift-click a tag or prefix it with a minus sign. `sky -moon` requires sky and excludes moon. `-moon` alone finds analyzed photos without the moon tag.
+- **Edit filters** — Press Enter or choose a suggestion to add a tag. Click a chip to switch between include (blue) and exclude (red). Use × to remove a chip, or the rightmost × to clear all. Backspace removes the last chip when the field is empty.
 
 [![Filtering by solo and smile to find 12 pictures of a single smiling character](images/tags-en.png)](images/tags-en.png)
 

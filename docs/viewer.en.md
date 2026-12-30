@@ -7,11 +7,17 @@
 
 *Demo images and search scores are illustrative.*
 
+## Sorting and browsing by date
+
+Click the current sort label above the list. Sort photos by filename, capture time, modification time or size. Sort folders by name, photo count or most recent capture. ↑ means ascending and ↓ means descending. Photo and folder preferences are saved separately. Search results keep their ranking.
+
+While scrolling, the date beside the scrollbar follows the top-left photo. For folders it uses the first photo in the top-left folder. Capture dates use VRChat filenames when available and modification dates otherwise.
+
 ## Common controls
 
 | Action | Control |
 | --- | --- |
-| Open the online manual | F1 |
+| Open help for the current panel | F1 |
 | Reopen the tutorial | Shift + F1 |
 | Open a folder or image | Double-click or press Space twice on the selected item |
 | Click the selected item | Space |

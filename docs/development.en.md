@@ -122,6 +122,8 @@ Crustel first separates characters from scenery and other images. It then checks
 
 ## Build for Windows
 
+Run `make setup` once to prepare the CPU build environment. The commands below default to `.venv` even when `.venv-gpu` is active. If the dependency check detects a CUDA build of PyTorch, remove any `PYTHON` override, run `make setup`, and rebuild.
+
 | Command | Result |
 | --- | --- |
 | `make build` | Build the shared app in `dist/` |

@@ -3,6 +3,8 @@
 
 # Image analysis and categories
 
+With automatic analysis enabled, Crustel checks registered folders periodically while running. New photos are analyzed once their file sizes stabilize and the current analysis finishes.
+
 Use the gear in **Image analysis** to select one or both options. Both are enabled by default.
 
 - **Categories** tags images and groups similar ones.

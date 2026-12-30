@@ -3,6 +3,10 @@
 
 # Cache and moving to another PC
 
+## Face thumbnails
+
+The cache stores up to 4,096 displayed or prefetched crops in `face_thumbnails.sqlite3`. Old crops may remain after an original changes or is deleted. Clearing analysis results or face group data removes the thumbnail database.
+
 ## Clear cache
 
 [![Cache deletion options](images/cache-en.png)](images/cache-en.png)

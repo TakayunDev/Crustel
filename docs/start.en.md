@@ -19,7 +19,7 @@ Use **File → Analysis libraries** to switch, repair, or remove an unused runti
 
 On the first tutorial page, click **Add**, select your image folder and click **Save**. The second page lets you try analyzing sample images. Crustel includes images in subfolders.
 
-Change folders under **File → Settings**. Press **F1** for the online manual or **Shift + F1** for the tutorial.
+Change folders under **File → Settings**. Press **F1** or click **?** for quick help and a link to the relevant online manual. Press **Esc** to close quick help or **Shift + F1** for the tutorial.
 
 ## Try analysis
 
