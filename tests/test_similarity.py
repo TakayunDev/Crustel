@@ -17,6 +17,17 @@ from crustel.core.app_logic import SimilaritySession, run_similar_search_process
 
 
 class SimilarityTests(TestCase):
+    def test_named_face_fallback_requires_a_close_example_across_looks(self):
+        from crustel.analysis.face_groups import assign
+
+        # The centroid is at 0.76, but one established example matches exactly.
+        x = 2 * .76**2 - 1
+        vectors = np.array([[1, 0], [x, np.sqrt(1 - x*x)], [1, 0]], np.float32)
+        self.assertEqual(assign(vectors, [7, 7, None], 8, named={7}), [7, 7, 7])
+        # A centroid at 0.82 cannot compensate for a best example at 0.89.
+        vectors = np.array([[x, np.sqrt(1 - x*x)] for x in (.89, .74, 1)], np.float32)
+        self.assertEqual(assign(vectors, [7, 7, None], 8, named={7}), [7, 7, 8])
+
     def test_named_face_examples_only_supplement_uncertain_centroids(self):
         from crustel.analysis.face_groups import assign
 

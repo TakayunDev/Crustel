@@ -46,8 +46,9 @@ def image_keys(files, roots, *, batch_stat=False):
                 break
 
 
-NAMED_CENTER_MIN = 0.80
-NAMED_EXAMPLE_MIN = 0.87
+NAMED_CENTER_MIN = 0.75
+NAMED_EXAMPLE_MIN = 0.90
+MERGE_CENTER_MIN = 0.80
 
 
 def assign(vectors, previous, next_id, threshold=0.86, *, named=()):
@@ -491,7 +492,7 @@ def suggest_merges(settings, albums):
         if minimum < .78:
             continue
         margin = len(named) == 1 or np.all(top - np.partition(scores, -2, axis=1)[:, -2] >= .03)
-        automatic = (group not in albums.pins and minimum >= NAMED_CENTER_MIN and margin
+        automatic = (group not in albums.pins and minimum >= MERGE_CENTER_MIN and margin
                      and all(np.einsum("ij,j->i", samples[target], v).max() >= .88
                              for v in samples[group]))
         results.append(MergeCandidate(group, target, minimum, bool(automatic)))
