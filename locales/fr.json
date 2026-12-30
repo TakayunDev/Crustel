@@ -361,7 +361,7 @@
   "tutorial.similar.body": "Au besoin, ouvrez un dossier par double-clic. Faites un clic droit sur une image et choisissez « {similar} ». Double-cliquez sur un résultat dans « {results} » pour l’afficher.",
   "tutorial.tags.title": "Filtrer par tag",
   "tutorial.tags.body": "Cliquez sur un tag dans « {tags} ». Ctrl+clic ajoute ou retire un tag. Chaque tag doit atteindre 35 %. Le score le plus bas détermine le classement. Cliquez sur « {back} » pour revenir.",
-  "viewer.tag_and": "Cliquez sur un tag pour le rechercher.\nCtrl+clic ajoute ou retire une condition ET.",
+  "viewer.tag_and": "Cliquez sur un tag pour le rechercher.\nCtrl+clic ajoute ou retire une condition ET.\nMaj+clic pour exclure un tag, ou saisissez sky -moon.\nEntrée ajoute un tag. Cliquez pour inclure ou exclure, × pour retirer, × tout à droite pour tout effacer.",
   "tutorial.metadata.title": "Consulter les métadonnées",
   "tutorial.metadata.body": "Sélectionnez une image et cliquez sur « {metadata} » pour voir la date de prise de vue, l’appareil et les champs XMP disponibles. Cliquez à nouveau pour refermer le panneau.",
   "tutorial.samples": "Essayer l’analyse",

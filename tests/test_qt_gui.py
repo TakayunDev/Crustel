@@ -2973,6 +2973,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(view._result_tags, ("moon",))
         self.assertEqual(view.image_files, self.files[::2])
         view.add_tags({self.files[2]: {"night_sky": .97, "blue_hair": .86, "cat_ears": .81}})
+        view.tag_input.clear_all()
         view.tag_input.setText("空")
         view.tag_button.click()
         self.assertEqual(view._result_tags, ("sky",))
@@ -2987,6 +2988,7 @@ class QtGuiTests(TestCase):
         model = view.tag_candidates.completionModel()
         self.assertEqual(model.rowCount(), 2)
         label = next(model.index(i, 0).data() for i in range(2) if "夜空" in model.index(i, 0).data())
+        view.tag_input.clear_all()
         view.tag_candidates.activated[str].emit(label)
         self.assertEqual(view._result_tags, ("night_sky",))
         view.set_tag_index({self.files[0]: {"custom_tag": .9}})
@@ -2994,6 +2996,84 @@ class QtGuiTests(TestCase):
         self.assertEqual(view._result_tags, ("custom_tag",))
         view.search_tag("青髪")
         self.assertTrue(view.tag_feedback.isVisible())
+
+    def test_tag_completion_clears_text_after_refocus(self):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QFocusEvent
+
+        view = self.viewer
+        view.search_tag("sky")
+
+        for event in (QEvent.FocusOut, QEvent.FocusIn):
+            self.app.sendEvent(view.tag_input, QFocusEvent(event))
+        view.tag_candidates.activated[str].emit("moon")
+        self.app.processEvents()
+        self.assertEqual(view.tag_input.tags, ("sky", "moon"))
+        self.assertEqual(view.tag_input.text(), "")
+        view.tag_candidates.activated[str].emit("sky")
+        view.tag_input.selectAll()
+        QTest.keyClicks(view.tag_input, "next")
+        self.app.processEvents()
+        self.assertEqual(view.tag_input.text(), "next")
+
+    def test_tag_exclusion(self):
+        view = self.viewer
+        view.search_tag("sky")
+        moon = next(i for i, (name, _) in enumerate(view._visible_tags) if name == "moon")
+        view._open_tag(moon, exclude=True)
+        self.assertEqual(view.tag_input.tags, ("sky", "-moon"))
+        self.assertEqual(view.image_files, self.files[1:2])
+        view.search_tag("-moon")
+        self.assertEqual(view.image_files, self.files[1:2])
+        self.assertFalse(view._search_result_badges[self.files[1]].strip())
+        view.tag_input.clear_all()
+        view.tag_input.setFocus()
+        QTest.keyClicks(view.tag_input, "sky -moo")
+        popup = view.tag_candidates.popup()
+        QTest.keyClick(popup, Qt.Key_Down)
+        QTest.keyClick(popup, Qt.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(view.tag_input.text(), "")
+        self.assertEqual(view._result_tags, ("sky", "-moon"))
+        self.assertEqual(view.image_files, self.files[1:2])
+
+    def test_tag_chips_edit_history_and_empty_results(self):
+        from PySide6.QtWidgets import QPushButton
+
+        view = self.viewer
+        field = view.tag_input
+        for tag in ("sky", "moon"):
+            field.setText(tag)
+            QTest.keyClick(field, Qt.Key_Return)
+            self.assertEqual(field.text(), "")
+        self.assertEqual(field.tags, ("sky", "moon"))
+        self.assertEqual(view.image_files, self.files[:1])
+        field.strip.widget().findChildren(QPushButton)[2].click()
+        self.assertEqual(field.tags, ("sky", "-moon"))
+        self.assertEqual(view.image_files, self.files[1:2])
+        field.strip.widget().findChildren(QPushButton)[1].click()
+        self.assertEqual(field.tags, ("-moon",))
+        view.navigate_back()
+        self.assertEqual(field.tags, ("sky", "-moon"))
+        view.navigate_forward()
+        self.assertEqual(field.tags, ("-moon",))
+        field.setText("-sky")
+        view.tag_button.click()
+        self.assertEqual(view.image_files, [])
+        self.assertEqual(field.tags, ("-moon", "-sky"))
+        self.assertTrue(view.tag_feedback.isVisible())
+        QTest.keyClick(field, Qt.Key_Backspace)
+        self.assertEqual(field.tags, ("-moon",))
+        self.assertEqual(view.image_files, self.files[1:2])
+        view.navigate_back()
+        self.assertEqual(field.tags, ("-moon", "-sky"))
+        view.semantic_mode.click()
+        self.assertFalse(field.strip.isVisible())
+        view.semantic_mode.click()
+        self.assertEqual(field.tags, ("-moon", "-sky"))
+        field.clear_tags.click()
+        self.assertEqual(field.tags, ())
+        self.assertEqual(view.image_files, self.files)
 
     def test_tag_keyword_search(self):
         view = self.viewer
@@ -3004,6 +3084,7 @@ class QtGuiTests(TestCase):
         view.tag_input.setText("missing")
         view.tag_button.click()
         self.assertTrue(view.tag_feedback.text())
+        view.tag_input.clear_all()
         view.tag_input.setText("sky")
         view.tag_button.click()
         self.assertEqual(view.image_files, self.files[:2])

@@ -15,7 +15,7 @@ from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QString
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
-    QLabel, QLineEdit, QMenu, QMessageBox, QSizePolicy, QStyle,
+    QLabel, QLineEdit, QScrollArea, QMenu, QMessageBox, QSizePolicy, QStyle,
     QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -161,6 +161,122 @@ class TagNames(QStringListModel):
         return original
 
 
+class TagCompleter(QCompleter):
+    prefix = ""
+    suffix = ""
+
+    def splitPath(self, text):
+        match = re.search(r"[^\s]*$", text)
+        start = match.start() + int(match.group().startswith("-"))
+        self.prefix = text[:start]
+        self.suffix = ""
+        return [text[start:]]
+
+    def pathFromIndex(self, index):
+        return self.prefix + index.data(Qt.EditRole) + self.suffix
+
+
+class ChipStrip(QScrollArea):
+    def wheelEvent(self, event):
+        bar = self.horizontalScrollBar()
+        delta = event.angleDelta()
+        bar.setValue(bar.value() - (delta.y() or delta.x()) // 2)
+        event.accept()
+
+
+class TagInput(QLineEdit):
+    editedTags = Signal(tuple)
+
+    def __init__(self):
+        super().__init__()
+        self.tags = ()
+        self.strip = ChipStrip(self)
+        self.strip.setFrameShape(QFrame.NoFrame)
+        self.strip.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.strip.setStyleSheet("QScrollArea, QScrollArea > QWidget { background: transparent; }")
+        self.clear_tags = QPushButton("×", self)
+        self.clear_tags.setStyleSheet("padding:0; border:0; font-weight:bold")
+        self.clear_tags.clicked.connect(self.clear_all)
+        self.set_chips((), ())
+
+    def clear_all(self):
+        self.clear()
+        self.editedTags.emit(())
+
+    def set_chips(self, tags, labels):
+        self.tags = tags
+        self.setClearButtonEnabled(not tags)
+        self.clear_tags.setVisible(bool(tags))
+        self.clear_tags.setToolTip(t("faces.clear_all"))
+        self.strip.setVisible(bool(tags))
+        old = self.strip.takeWidget()
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+        if tags:
+            content = QWidget()
+            content.setAutoFillBackground(False)
+            layout = QHBoxLayout(content)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(3)
+            for i, (tag, caption) in enumerate(zip(tags, labels)):
+                negative = tag.startswith("-")
+                color = "#a33243" if negative else "#2459a6"
+                chip = QFrame()
+                chip.setStyleSheet(f"QFrame {{background:{color};border-radius:5px}}"
+                                   "QPushButton {background:transparent;color:white;border:0;padding:0 4px}"
+                                   "QPushButton:hover {background:rgba(255,255,255,45)}")
+                buttons = QHBoxLayout(chip)
+                buttons.setContentsMargins(0, 0, 0, 0)
+                buttons.setSpacing(0)
+                toggle = QPushButton(("− " if negative else "✓ ") + caption.replace("&", "&&"))
+                toggle.setToolTip(tag.removeprefix("-"))
+                toggle.clicked.connect(partial(self.flip, i))
+                remove = QPushButton("×")
+                remove.setToolTip(t("runtime.remove"))
+                remove.clicked.connect(partial(self.remove, i))
+                for control in (toggle, remove):
+                    control.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+                    control.setCursor(Qt.PointingHandCursor)
+                buttons.addWidget(toggle)
+                buttons.addWidget(remove)
+                layout.addWidget(chip)
+            self.strip.setWidget(content)
+            content.setAutoFillBackground(False)
+            content.adjustSize()
+        self.position_chips()
+        if tags:
+            bar = self.strip.horizontalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def position_chips(self):
+        width = min(self.strip.widget().width(), max(25, self.width() - 72)) if self.tags else 0
+        if self.tags:
+            self.strip.widget().setFixedHeight(max(1, self.height() - 6))
+        self.strip.setGeometry(4, 3, width, self.height() - 6)
+        self.clear_tags.setGeometry(self.width() - 21, 1, 20, self.height() - 2)
+        self.setTextMargins(width, 0, 20 if self.tags else 0, 0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.position_chips()
+
+    def flip(self, i):
+        tag = self.tags[i]
+        replacement = tag[1:] if tag.startswith("-") else "-" + tag
+        self.editedTags.emit(self.tags[:i] + (replacement,) + self.tags[i+1:])
+
+    def remove(self, i):
+        self.editedTags.emit(self.tags[:i] + self.tags[i+1:])
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Backspace and not self.text() and self.tags:
+            self.remove(len(self.tags) - 1)
+            return
+        super().keyPressEvent(event)
+
+
 class FaceNameEdit(QLineEdit):
     def event(self, event):
         if event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
@@ -235,18 +351,19 @@ class ViewerPane(QGroupBox):
         self.log = AnalysisLog()
         self.log_btn = self.log.toggle
         self.semantic_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.tag_input = QLineEdit()
+        self.tag_input = TagInput()
+        self.tag_input.editedTags.connect(self.edit_tags)
         self.tag_input.setMinimumWidth(84)
         self.tag_input.setClearButtonEnabled(True)
         self.tag_names = TagNames(self)
-        self.tag_candidates = QCompleter(self.tag_names, self)
+        self.tag_candidates = TagCompleter(self.tag_names, self)
         self.tag_candidates.setCompletionRole(Qt.DisplayRole)
         self.tag_candidates.setCaseSensitivity(Qt.CaseInsensitive)
         self.tag_candidates.setFilterMode(Qt.MatchContains)
         self.tag_input.setCompleter(self.tag_candidates)
-        self.tag_candidates.activated[str].connect(self.search_tag)
-        self.tag_input.returnPressed.connect(self.search_tag)
-        self.tag_button = IconButton("search", self.search_tag)
+        self.tag_candidates.activated[str].connect(partial(self.search_tag, append=True))
+        self.tag_input.returnPressed.connect(partial(self.search_tag, append=True))
+        self.tag_button = IconButton("search", partial(self.search_tag, append=True))
         self.tag_button.setProperty("primary", True)
         self.date_btn = IconButton("calendar", self.choose_dates)
         self.date_popup = QFrame(self, Qt.Popup)
@@ -315,7 +432,8 @@ class ViewerPane(QGroupBox):
         self.tag_width = 0
         self.tags.setOpenLinks(False)
         self.tags.anchorClicked.connect(lambda url: self._open_tag(
-            int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier)))
+            int(url.path()), combine=bool(QApplication.keyboardModifiers() & Qt.ControlModifier),
+            exclude=bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)))
         self.tag_label = label(muted=True)
         self.translate_tags = QPushButton()
         self.translate_tags.setCheckable(True)
@@ -773,6 +891,13 @@ class ViewerPane(QGroupBox):
         previous_files, previous_idx = self.image_files, self.current_idx
         (self.mode, self.folder, self.image_files, self.current_idx,
          self._search_result_badges, self._result_tags) = state
+        if self._result_tags != self.tag_input.tags and not self.semantic_mode.isChecked():
+            self.tag_input.clear()
+            self.sync_chips()
+        empty_search = bool(self._result_tags and not self.image_files)
+        self.tag_feedback.setVisible(empty_search)
+        if empty_search:
+            self.tag_feedback.setText(t("common.no_result"))
         if self.image_files is not previous_files:
             self.order_photos(keep=keep_photo)
         same_grid = returning and self.image_files == previous_files
@@ -807,7 +932,7 @@ class ViewerPane(QGroupBox):
             self.reveal_timer.start(16)
 
     def go(self, mode, files, number=0, folder=None, badges=None, tags=()):
-        if self.image_files or self.mode in SHELVES:
+        if self.image_files or self.mode in SHELVES or self._result_tags:
             self.history.append(self.snapshot())
             self.history = self.history[-40:]
         self.forward.clear()
@@ -1098,7 +1223,9 @@ class ViewerPane(QGroupBox):
         card = self.cards[number] if self.mode in CARD_MODES and number >= 0 else None
         self.world_btn.setVisible(bool(card and card.world))
         if number < 0:
-            if self.mode == "worlds":
+            if self._result_tags:
+                text = t("common.no_result")
+            elif self.mode == "worlds":
                 if self._world_cards:
                     text = t("common.no_result")
                 else:
@@ -1422,6 +1549,9 @@ class ViewerPane(QGroupBox):
 
     def search_mode_changed(self):
         semantic = self.semantic_mode.isChecked()
+        if semantic != (self.tag_input.completer() is None):
+            self.tag_input.clear()
+        self.sync_chips()
         self.tag_input.setCompleter(None if semantic else self.tag_candidates)
         self.tag_input.setPlaceholderText(t("viewer.sentence" if semantic else "viewer.tag_keyword"))
         key = "viewer.semantic" if semantic else "viewer.tag_search"
@@ -1524,64 +1654,119 @@ class ViewerPane(QGroupBox):
 
         self.tasks.run(work, finish, partial(finish, None))
 
-    def search_tag(self, keyword=None):
+    def sync_chips(self):
+        tags = () if self.semantic_mode.isChecked() else self._result_tags
+        labels = []
+        for tag in tags:
+            name = tag.removeprefix("-")
+            terms = self.tag_names.terms(name) if get_language() == "ja" and self.translate_tags.isChecked() else ()
+            labels.append(terms[0] if terms else name)
+        self.tag_input.set_chips(tags, labels)
+
+    def edit_tags(self, tags):
+        if tags:
+            self._search_tags(tags, combine=True)
+        else:
+            self._on_folder_filter_changed()
+        self.tag_input.setFocus()
+
+    def search_tag(self, keyword=None, *, append=False):
         query = (keyword or self.tag_input.text()).strip()
         if not query:
             return
         if self.semantic_mode.isChecked():
             self.search_sentence(query)
             return
+        # A bilingual completion label may itself contain spaces.
+        parts = [query] if "  ·  " in query else query.split()
+        tags = list(self._result_tags) if append else []
+        for i, part in enumerate(parts):
+            name = part.removeprefix("-")
+            if not name:
+                return
+            tag = self._resolve_tag(name, parts, i)
+            if tag is None:
+                return
+            value = ("-" if part.startswith("-") else "") + tag
+            if value not in tags:
+                tags = [old for old in tags if old.removeprefix("-") != tag]
+                tags.append(value)
+        self.tag_input.clear()
+        if append and keyword:
+            # Qt reconnects its own completion handler on focus-in. It may
+            # write the chosen label back after this slot has cleared it.
+            def clear_completion():
+                field = self.tag_input
+                if field.completer() is self.tag_candidates and not field.isModified() and field.text() == keyword:
+                    field.clear()
+
+            QTimer.singleShot(0, self.tag_input, clear_completion)
+        self._search_tags(tuple(tags), combine=bool(append and self._result_tags))
+
+    def _resolve_tag(self, query, parts, position):
+        # Return can trigger a search before Qt finishes activating the completion.
+        context = self.tag_candidates.prefix, self.tag_candidates.suffix
         self.tag_candidates.setCompletionPrefix(query)
+        self.tag_candidates.prefix, self.tag_candidates.suffix = context
         model = self.tag_candidates.completionModel()
         candidates = [model.index(i, 0) for i in range(model.rowCount())]
         exact = [item for item in candidates if query.casefold() in (
             item.data(Qt.EditRole).casefold(), item.data().casefold()
         ) or query in self.tag_names.terms(item.data(Qt.EditRole))]
         if len(exact or candidates) > 1:
+            self.tag_candidates.prefix = "".join(part + " " for part in parts[:position])
+            if parts[position].startswith("-"):
+                self.tag_candidates.prefix += "-"
+            self.tag_candidates.suffix = "".join(" " + part for part in parts[position + 1:])
             self.tag_candidates.complete()
             return
         if not candidates:
             self.tag_feedback.show()
             self.tag_feedback.setText(t("worker.pending" if self.classifier.live else "common.no_result"))
             return
-        selected = (exact or candidates)[0]
-        tag = selected.data(Qt.EditRole)
-        self.tag_input.setText(tag if query.isascii() else selected.data())
-        self._search_tags((tag,))
+        return (exact or candidates)[0].data(Qt.EditRole)
 
-    def _open_tag(self, position: int, *, combine: bool = False):
+    def _open_tag(self, position: int, *, combine: bool = False, exclude: bool = False):
         if not self._tag_index or position >= len(self._visible_tags):
             return
         tag = self._visible_tags[position][0]
+        combine = combine or exclude
+        opposite = tag if exclude else "-" + tag
+        if exclude:
+            tag = "-" + tag
         active = self._result_tags if combine and self._search_result_badges else ()
         if tag in active:
             if len(active) == 1:
+                if not self.semantic_mode.isChecked():
+                    self.tag_input.clear()
                 self._on_folder_filter_changed()
                 return
             tags = tuple(name for name in active if name != tag)
         else:
-            tags = (*active, tag)
+            tags = tuple(name for name in active if name != opposite) + (tag,)
         self._search_tags(tags, combine)
 
     def _search_tags(self, tags, combine=False):
         matches = matching_images(self._tag_index, tags, self.all_image_files or self.image_files)
-        self.tag_feedback.setVisible(not matches)
-        self.tag_feedback.setText("" if matches else t("common.no_result"))
-        if matches:
-            if self.mode == "grid" and self._result_tags == tags:
-                current = self.image_files[self.current_idx]
-                self.image_files = [path for path, _ in matches]
-                self.current_idx = self.image_files.index(current) if current in self.image_files else 0
-                self._search_result_badges = {path: f"[{score:.0%}] " for path, score in matches}
-                self.render()
-                return
-            selected = 0
-            if combine:
-                current = self.image_files[self.current_idx]
-                selected = next((i for i, (path, _) in enumerate(matches) if path == current), 0)
-            self.show_search_results(
-                [(f"[{score:.0%}]", path) for path, score in matches], selected, result_tags=tags
-            )
+        self.tag_feedback.hide()
+        if not matches:
+            self.go("grid", [], tags=tags)
+            return
+        ranked = any(not tag.startswith("-") for tag in tags)
+        if self.image_files and self.mode == "grid" and self._result_tags == tags:
+            current = self.image_files[self.current_idx]
+            self.image_files = [path for path, _ in matches]
+            self.current_idx = self.image_files.index(current) if current in self.image_files else 0
+            self._search_result_badges = {path: f"[{score:.0%}] " if ranked else "" for path, score in matches}
+            self.render()
+            return
+        selected = 0
+        if combine and self.image_files:
+            current = self.image_files[self.current_idx]
+            selected = next((i for i, (path, _) in enumerate(matches) if path == current), 0)
+        self.show_search_results(
+            [(f"[{score:.0%}]" if ranked else "", path) for path, score in matches], selected, result_tags=tags
+        )
 
     def toggle_tags(self):
         if self.mode == "grid":
@@ -1645,6 +1830,7 @@ class ViewerPane(QGroupBox):
         self.update_tag_labels(names)
 
     def update_tag_labels(self, changes=None):
+        self.sync_chips()
         model = self.tag_names
         if model.rowCount():
             model.dataChanged.emit(model.index(0), model.index(model.rowCount() - 1), [Qt.DisplayRole])

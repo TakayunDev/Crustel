@@ -13,15 +13,19 @@ TagIndex = dict[Path, dict[str, float]]
 
 
 def matching_images(index: TagIndex, tag: str | tuple[str, ...], files: list[Path]) -> list[tuple[Path, float]]:
-    """Require every tag, including hidden ones, and rank by the lowest score."""
+    """Require positive tags and reject any minus-prefixed tag on indexed images."""
     tags = (tag,) if isinstance(tag, str) else tag
     if not tags:
         return []
+    required = [name for name in tags if not name.startswith("-")]
+    excluded = {name[1:] for name in tags if name.startswith("-")}
     matches = []
     for path in files:
         scores = index.get(path.absolute())
-        if scores and all(name in scores for name in tags):
-            matches.append((path, min(scores[name] for name in tags)))
+        if scores is not None and excluded.isdisjoint(scores) and all(name in scores for name in required):
+            matches.append((path, min((scores[name] for name in required), default=0.0)))
+    if not required:
+        return matches
     return sorted(matches, key=lambda match: match[1], reverse=True)
 
 
