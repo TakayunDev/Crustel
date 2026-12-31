@@ -945,6 +945,7 @@ class ClassifierPane(WorkerPane):
     categories_changed = Signal()
     faces_changed = Signal()
     edit_avatar = Signal(int)
+    avatar_selected = Signal(int)
     face_load_failed = Signal()
     selected = Signal(object, object, int)
 
@@ -1529,8 +1530,18 @@ class ClassifierPane(WorkerPane):
         if not self.run_btn.isEnabled():
             return
         if group in self.people:
+            chosen = self.avatar_choices.get(group, ())
+            if len(chosen) == 1:
+                group = chosen[0]
             self.enter_avatars(number)
+        if self.avatar_parent is not None and group in self.face_keys:
+            self.select_avatar(group)
         self.edit_avatar.emit(group)
+
+    def select_avatar(self, group):
+        index = self.face_strip.images.index(self.face_keys.index(group))
+        self.face_strip.selectionModel().setCurrentIndex(index, QItemSelectionModel.ClearAndSelect)
+        self.face_strip.scrollTo(index)
 
     def pick_cover(self, number):
         albums = self.face_groups
@@ -2173,6 +2184,10 @@ class ClassifierPane(WorkerPane):
             variants = self.avatar_choices.get(group) or self.people.get(group, [group])
             people.setdefault(self.avatar_parent if self.avatar_parent is not None else group, []).extend(variants)
         descriptions = []
+        if len(people) == 1:
+            variants = next(iter(people.values()))
+            if len(variants) == 1:
+                self.avatar_selected.emit(variants[0])
         for root, variants in people.items():
             matches = self.face_groups[variants[0]][1]
             title = self.face_title(variants[0])

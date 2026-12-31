@@ -227,7 +227,7 @@
   "faces.adjust_batch": "選択を候補に反映",
   "faces.move_to": "移動先…",
   "faces.no_proposal": "分割候補はありません",
-  "faces.edit_hint": "基準の顔をクリックして類似度を調整。Ctrl・Shift・Space で選択し、左のアバターか「＋」にドラッグ。ダブルクリックで元画像を表示します。",
+  "faces.edit_hint": "基準の顔をクリックして類似度を調整。Ctrl・Shift・Space で選択し、顔一覧・下部の移動先・「＋」にドラッグ。ダブルクリックで元画像を表示します。",
   "faces.split_similar": "類似度",
   "faces.split_minimum": "分けるには、このグループに検出済みの顔が2件以上必要です。",
   "faces.link_avatar": "同じ人の別アバターとして登録",

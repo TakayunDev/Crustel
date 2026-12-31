@@ -2678,8 +2678,33 @@ class QtGuiTests(TestCase):
         editor.commit.click()
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(editor.groups, [1, 2, 3])
+        pane.enter_avatars(0)
+        strip = pane.face_strip
+        strip.doItemsLayout()
+        index = strip.images.index(pane.face_keys.index(3))
         editor.grid.selectAll()
-        editor.save(2)
+        QTest.mouseClick(strip.viewport(), Qt.LeftButton, pos=strip.visualRect(index).center())
+        self.assertEqual(pane.chosen_faces(), [3])
+        self.assertEqual(editor.group, 3)
+        self.assertEqual([path for path, _ in editor.choices], pane.face_groups[3][1])
+        self.assertFalse(editor.selected())
+        self.assertIn("#3", editor.title.text())
+        pane.select_avatar(1)
+        self.assertEqual(pane.chosen_faces(), [1])
+        self.assertEqual(editor.group, 1)
+        editor.grid.selectAll()
+        from PySide6.QtCore import QEvent, QPoint, QPointF
+        from unittest.mock import Mock
+
+        editor.show_targets()
+        drop = Mock()
+        drop.type.return_value = QEvent.Drop
+        drop.source.return_value = editor.grid
+        pos = editor.targets.visualRect(editor.targets.images.index(0)).center()
+        drop.position.return_value = QPointF(pos)
+        self.assertTrue(editor.eventFilter(editor.targets.viewport(), drop))
+        drop.acceptProposedAction.assert_called_once()
+        editor.hide_targets()
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(editor.group, 2)
         self.assertEqual(len(editor.choices), 2)
@@ -2688,15 +2713,37 @@ class QtGuiTests(TestCase):
         self.assertFalse(editor.selected())
         QTest.keyClick(editor.grid, Qt.Key_Space)
         self.assertEqual(len(editor.selected()), 1)
-        from PySide6.QtCore import QEvent, QPointF
-        from unittest.mock import Mock
         self.app.processEvents()
+        grid = editor.grid
+        grid.doItemsLayout()
+        origin = grid.visualRect(grid.images.index(0)).center()
+        end = origin + QPoint(QApplication.startDragDistance() + 12, 0)
+        self.assertTrue(editor.targets.isHidden())
+
+        def inspect_targets(action):
+            self.assertFalse(editor.targets.isHidden())
+            self.assertEqual(editor.destinations, [3])
+            self.assertTrue(editor.targets.visualRect(editor.targets.images.index(0)).isValid())
+
+        with patch("crustel.ui.avatar_editor.QDrag") as drag:
+            drag.return_value.exec.side_effect = inspect_targets
+            QTest.mousePress(grid.viewport(), Qt.LeftButton, pos=origin)
+            QTest.mouseMove(grid.viewport(), end)
+            QTest.mouseRelease(grid.viewport(), Qt.LeftButton, pos=end)
+            drag.return_value.exec.assert_called_once_with(Qt.MoveAction)
+        self.assertTrue(editor.targets.isHidden())
+        editor.show_targets()
         drop = Mock()
-        drop.type.return_value = QEvent.Drop
+        drop.type.return_value = QEvent.DragMove
         drop.source.return_value = editor.grid
-        drop.position.return_value = QPointF(editor.targets.visualRect(editor.targets.images.index(1)).center())
+        drop.position.return_value = QPointF(editor.targets.visualRect(editor.targets.images.index(0)).center())
         self.assertTrue(editor.eventFilter(editor.targets.viewport(), drop))
         drop.acceptProposedAction.assert_called_once()
+        strip.doItemsLayout()
+        drop.type.return_value = QEvent.Drop
+        drop.position.return_value = QPointF(strip.visualRect(strip.images.index(pane.face_keys.index(3))).center())
+        self.assertTrue(editor.eventFilter(strip.viewport(), drop))
+        self.assertEqual(drop.acceptProposedAction.call_count, 2)
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(len(pane.face_groups[3][1]), 2)
         for expected in (2, 3, 1):

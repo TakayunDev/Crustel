@@ -227,7 +227,7 @@
   "faces.adjust_batch": "更新候选",
   "faces.move_to": "移动到…",
   "faces.no_proposal": "暂无拆分建议",
-  "faces.edit_hint": "点击参照人脸并调整相似度。用 Ctrl、Shift 或空格选择，拖到左侧形象或 +。双击查看原图。",
+  "faces.edit_hint": "点击参照人脸并调整相似度。用 Ctrl、Shift 或空格选择，拖到人脸列表、底部目标或 +。双击查看原图。",
   "faces.split_similar": "相似度",
   "faces.split_minimum": "拆分至少需要两张已检测的人脸。",
   "faces.link_avatar": "登记为同一个人的其他虚拟形象",

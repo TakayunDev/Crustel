@@ -24,10 +24,10 @@ Use **⋯** in the face list to set the merge warning threshold (default: fewer 
 
 ## Multiple avatars for one person
 
-Right-click a person or avatar and choose **Organize avatars**. In the viewer, click an avatar on the left to switch groups. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
+Right-click a person or avatar and choose **Organize avatars**. Switch groups by clicking an avatar in the face list in Image Analysis. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
 
 - Click a reference face to select matches at 86% similarity or higher. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
-- Drag to another avatar of the same person or use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
+- Drop onto another avatar of the same person in the face list or in the bottom panel that appears while dragging. Hover near either edge of the panel to scroll. You can also use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
 - **Suggest groups** uses cached features. Choose a numbered candidate, adjust the selection and click **Update candidate**. Removed faces go to group 1, or group 2 if editing group 1. **Apply all splits** keeps group 1 and creates a separate avatar with the same name for each remaining group.
 - **Full photos** switches the thumbnails. Photos containing multiple faces retain individual crops. Double-click to view the original with the selected face marked.
 

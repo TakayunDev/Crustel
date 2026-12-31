@@ -8,13 +8,13 @@ from functools import partial
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QMimeData, QTimer, Qt, Signal
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QMenu, QSlider, QVBoxLayout, QWidget,
+    QApplication, QAbstractItemView, QCheckBox, QDialog, QMenu, QSlider, QVBoxLayout, QWidget,
 )
 
 from crustel.analysis import face_groups
 from crustel.analysis.face_query import name_key
 from crustel.core.i18n_manager import t
-from crustel.ui.image_grid import ImageGrid, Photo, decode
+from crustel.ui.image_grid import ImageGrid, ImageList, Photo, decode
 from crustel.ui.qt_support import ThemedComboBox, button, label, row
 
 
@@ -47,8 +47,20 @@ def preview_photo(parent, tasks, title, path, faces):
     dialog.deleteLater()
 
 
+class SelectionList(ImageList):
+    def flags(self, index):
+        flags = super().flags(index)
+        return flags | Qt.ItemIsDragEnabled if index.isValid() else flags
+
+    def supportedDragActions(self):
+        return Qt.MoveAction
+
+
 class SelectionGrid(ImageGrid):
+    model_class = SelectionList
     undoRequested = Signal()
+    dragStarted = Signal()
+    dragFinished = Signal()
 
     def keyPressEvent(self, event):
         if event.matches(QKeySequence.Undo):
@@ -63,11 +75,16 @@ class SelectionGrid(ImageGrid):
     def startDrag(self, actions):
         if not self.selectedIndexes():
             return
+        self.dragStarted.emit()
         drag = QDrag(self)
         data = QMimeData()
-        data.setText(str(len(self.selectedIndexes())))
+        data.setData("application/x-crustel-avatar-faces", b"1")
         drag.setMimeData(data)
-        drag.exec(Qt.MoveAction)
+        try:
+            drag.exec(Qt.MoveAction)
+        finally:
+            self.dragFinished.emit()
+            drag.deleteLater()
 
 
 class AvatarEditor(QWidget):
@@ -105,13 +122,20 @@ class AvatarEditor(QWidget):
         self.grid.setDragDropMode(QAbstractItemView.DragOnly)
         self.grid.doubleClicked.connect(self.preview)
         self.grid.backRequested.connect(self.finished.emit)
-        self.targets = ImageGrid(pane.tasks, size=80)
-        self.targets.setFixedWidth(132)
-        self.targets.clicked.connect(self.switch)
-        body = QHBoxLayout()
-        body.addWidget(self.targets)
-        body.addWidget(self.grid, 1)
-        layout.addLayout(body, 1)
+        layout.addWidget(self.grid, 1)
+        self.targets = ImageGrid(pane.tasks, size=72)
+        self.targets.setAccessibleName(t("faces.move_to"))
+        self.targets.fit_width = False
+        self.targets.setWrapping(False)
+        self.targets.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.targets.setFixedHeight(self.targets.gridSize().height() + 24)
+        self.targets.hide()
+        layout.addWidget(self.targets)
+        self.edge_scroll = QTimer(self)
+        self.edge_scroll.setInterval(35)
+        self.edge_scroll.timeout.connect(self.scroll_targets)
+        self.grid.dragStarted.connect(self.show_targets)
+        self.grid.dragFinished.connect(self.hide_targets)
         self.suggest = button(t("faces.propose"), self.propose)
         self.candidates = ThemedComboBox()
         self.candidates.currentIndexChanged.connect(self.pick_batch)
@@ -136,7 +160,9 @@ class AvatarEditor(QWidget):
         self.confirm = button("＋ " + t("faces.split"), self.save, True)
         self.move = button(t("faces.move_to"), self.choose_target)
         layout.addWidget(row(self.count, None, self.move, self.confirm))
-        for widget in (self.targets.viewport(), self.confirm):
+        self.face_viewport = pane.face_strip.viewport()
+        self.previous_drops = self.face_viewport.acceptDrops()
+        for widget in (self.targets.viewport(), self.confirm, self.face_viewport):
             widget.setAcceptDrops(True)
             widget.installEventFilter(self)
         self.grid.selectionModel().selectionChanged.connect(self.update_count)
@@ -145,6 +171,7 @@ class AvatarEditor(QWidget):
         self.reference_timer = QTimer(self)
         self.reference_timer.setSingleShot(True)
         self.reference_timer.timeout.connect(self.select_similar)
+        self.grid.dragStarted.connect(self.reference_timer.stop)
         self.grid.clicked.connect(self.schedule_reference)
         self.grid.selectionModel().selectionChanged.connect(self.reference_timer.stop)
         for key, callback in (("Ctrl+Z", self.revert), ("Esc", self.finished.emit)):
@@ -153,6 +180,7 @@ class AvatarEditor(QWidget):
             shortcut.activated.connect(callback)
         self.load(group)
         pane.faces_changed.connect(self.sync)
+        pane.avatar_selected.connect(self.follow_selection)
         pane.face_load_failed.connect(self.finished.emit)
 
     def populate(self, scores):
@@ -246,7 +274,7 @@ class AvatarEditor(QWidget):
         self.update_count()
 
 
-    def load(self, group):
+    def load(self, group, *, focus=True):
         self.cancel_job()
         self.albums = albums = self.pane.face_groups
         self.group = group
@@ -254,10 +282,10 @@ class AvatarEditor(QWidget):
         self.groups = [group] + [g for g, (other, _) in albums.items()
                                 if g != group and name and name_key(other) == name and albums.covers.get(g)]
         self.names = {g: albums[g][0] for g in self.groups}
+        self.hide_targets()
+        self.destinations = self.groups[1:]
         self.targets.images.replace([(f"#{g} · {len(albums[g][1])}", albums.covers[g][0])
-                                     for g in self.groups])
-        self.targets.select(0)
-        self.targets.setVisible(len(self.groups) > 1)
+                                     for g in self.destinations])
         self.title.setTextFormat(Qt.PlainText)
         self.title.setText(f"{t('faces.edit')} · {self.pane.face_title(group)}  #{group}")
         self.anchor = None
@@ -268,7 +296,8 @@ class AvatarEditor(QWidget):
         self.choices = [(p, f) for p in albums[group][1] for f in albums.faces.get(p, ()) if f.group == group]
         self.populate({})
         self.grid.scrollToTop()
-        self.grid.setFocus()
+        if focus:
+            self.grid.setFocus()
 
     def sync(self):
         if self.albums is self.pane.face_groups:
@@ -283,9 +312,27 @@ class AvatarEditor(QWidget):
         self.setEnabled(True)
         self.load(group)
 
-    def switch(self, index):
-        if index.row() > 0:
-            self.load(self.groups[index.row()])
+    def follow_selection(self, group):
+        if (self.pending is None and self.albums is self.pane.face_groups
+                and group != self.group and group in self.groups):
+            self.load(group, focus=False)
+
+    def show_targets(self):
+        if self.destinations:
+            self.targets.show()
+            self.layout().activate()
+            self.targets.doItemsLayout()
+            self.targets.horizontalScrollBar().setValue(0)
+
+    def hide_targets(self):
+        self.edge_scroll.stop()
+        self.targets.clearSelection()
+        self.targets.hide()
+
+    def scroll_targets(self):
+        bar = self.targets.horizontalScrollBar()
+        bar.setValue(bar.value() + self.scroll_step)
+        self.targets.clearSelection()
 
     def preview(self, index):
         self.reference_timer.stop()
@@ -372,17 +419,35 @@ class AvatarEditor(QWidget):
         menu.popup(self.move.mapToGlobal(self.move.rect().bottomLeft()))
 
     def eventFilter(self, watched, event):
+        if watched is self.targets.viewport() and event.type() == QEvent.DragLeave:
+            self.edge_scroll.stop()
+            self.targets.clearSelection()
         if event.type() in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop) and event.source() is self.grid:
             target = None
-            if watched is self.targets.viewport():
-                index = self.targets.indexAt(event.position().toPoint())
-                if index.row() <= 0:
+            if watched is not self.confirm:
+                strip = watched is self.face_viewport
+                view = self.pane.face_strip if strip else self.targets
+                groups = self.pane.face_keys if strip else self.destinations
+                pos = event.position().toPoint()
+                index = view.indexAt(pos)
+                if not strip:
+                    self.scroll_step = -12 if pos.x() < 24 else 12 if pos.x() > watched.width() - 24 else 0
+                    if self.scroll_step and event.type() != QEvent.Drop:
+                        if not self.edge_scroll.isActive():
+                            self.edge_scroll.start()
+                    else:
+                        self.edge_scroll.stop()
+                    if index.isValid():
+                        view.selectionModel().select(index, QItemSelectionModel.ClearAndSelect)
+                    else:
+                        view.clearSelection()
+                target = groups[index.row()] if index.isValid() else None
+                if target not in self.groups[1:] or (strip and target in self.pane.people):
                     if event.type() == QEvent.DragEnter:
                         event.acceptProposedAction()
                     else:
                         event.ignore()
                     return True
-                target = self.groups[index.row()]
             event.acceptProposedAction()
             if event.type() == QEvent.Drop:
                 self.save(target)
@@ -443,6 +508,10 @@ class AvatarEditor(QWidget):
         self.full.setEnabled(True)
 
     def dispose(self):
+        self.hide_targets()
+        self.face_viewport.removeEventFilter(self)
+        self.face_viewport.setAcceptDrops(self.previous_drops)
+        self.pane.avatar_selected.disconnect(self.follow_selection)
         self.pane.faces_changed.disconnect(self.sync)
         self.pane.face_load_failed.disconnect(self.finished.emit)
         self.cancel_job()
