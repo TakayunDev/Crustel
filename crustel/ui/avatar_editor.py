@@ -151,7 +151,9 @@ class AvatarEditor(QWidget):
         self.manual.setChecked(True)
         self.clear = button(t("faces.deselect"), self.reset_selection)
         self.coverage = label(muted=True)
-        layout.addWidget(row(self.manual, self.suggest, self.coverage, None, self.clear))
+        self.rename_avatar = button(t("faces.avatar_name"), lambda: pane.edit_avatar_name(self.group))
+        self.rename_avatar.setToolTip(t("faces.avatar_name") + " (F2)")
+        layout.addWidget(row(self.manual, self.suggest, self.coverage, None, self.rename_avatar, self.clear))
         self.prompt = label(t("faces.choose_reference"), muted=True)
         self.prompt.setWordWrap(True)
         layout.addWidget(self.prompt)
@@ -221,6 +223,14 @@ class AvatarEditor(QWidget):
         pane.faces_changed.connect(self.sync)
         pane.avatar_selected.connect(self.follow_selection)
         pane.face_load_failed.connect(self.finished.emit)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_F2 and not event.modifiers():
+            if not event.isAutoRepeat():
+                self.rename_avatar.click()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def populate(self, scores):
         self.scores = scores
@@ -352,10 +362,7 @@ class AvatarEditor(QWidget):
         self.names = {g: albums[g][0] for g in self.groups}
         self.hide_targets()
         self.destinations = self.groups[1:]
-        self.targets.images.replace([(f"#{g} · {len(albums[g][1])}", albums.covers[g][0])
-                                     for g in self.destinations])
-        self.title.setTextFormat(Qt.PlainText)
-        self.title.setText(f"{self.pane.face_title(group)}  #{group}  ·  {len(albums[group][1]):,} {t('worker.unit')}")
+        self.refresh_names()
         self.anchor = None
         self.distances = []
         self.batches = []
@@ -369,10 +376,20 @@ class AvatarEditor(QWidget):
         if focus:
             self.grid.setFocus()
 
+    def refresh_names(self):
+        group = self.group
+        self.aliases = {g: self.pane.avatar_name(g) for g in self.groups}
+        self.targets.images.replace([(f"{self.aliases[g]} #{g} · {len(self.albums[g][1])}".strip(),
+                                      self.albums.covers[g][0]) for g in self.destinations])
+        self.title.setText(f"{self.pane.avatar_title(group)}  #{group}  ·  "
+                           f"{len(self.albums[group][1]):,} {t('worker.unit')}")
+
     def sync(self):
         if self.albums is self.pane.face_groups:
             if any(g not in self.albums or self.albums[g][0] != name for g, name in self.names.items()):
                 self.finished.emit()
+            elif any(self.pane.avatar_name(g) != alias for g, alias in self.aliases.items()):
+                self.refresh_names()
             return
         group = self.pending
         self.pending = None
@@ -410,7 +427,7 @@ class AvatarEditor(QWidget):
     def preview(self, index):
         self.reference_timer.stop()
         path, face = self.choices[index.row()]
-        title = f"{self.pane.face_title(self.group)}  #{face.id}"
+        title = f"{self.pane.avatar_title(self.group)}  #{face.id}"
         preview_photo(self, self.pane.tasks, title, path, [(face.box, title, self.group)])
 
     def change_view(self):
@@ -517,7 +534,7 @@ class AvatarEditor(QWidget):
     def choose_target(self):
         menu = QMenu(self)
         for group in self.groups[1:]:
-            menu.addAction(f"{self.pane.face_title(group)}  #{group}", partial(self.save, group))
+            menu.addAction(f"{self.pane.avatar_title(group)}  #{group}", partial(self.save, group))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.move.mapToGlobal(self.move.rect().bottomLeft()))
 

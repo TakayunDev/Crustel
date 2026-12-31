@@ -184,6 +184,7 @@ def _face_database(path):
     expected = {
         "members": "model path size stamp group_id",
         "names": "group_id name",
+        "avatar_names": "group_id name",
         "images": "id model path size stamp face_count",
         "faces": "id image_id ordinal x0 y0 x1 y1 score group_id",
         "meta": "key value",

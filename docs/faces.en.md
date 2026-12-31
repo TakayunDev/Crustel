@@ -3,7 +3,7 @@
 
 # Face groups, names and merges
 
-In **Image analysis**, open the gear menu, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face and choose **Rename**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory until you explicitly delete **Face group data**.
+In **Image analysis**, open the gear menu, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face in the people list and choose **Rename person**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory until you explicitly delete **Face group data**.
 
 Run **Faces** once to upgrade existing albums. Face positions are re-detected with the new model, and names and merged groups are inherited from the nearest previous face in each photo. Each image has an ID and a detection count. Each detection has its own face ID, bounding box, face-detection confidence score and group ID. The same avatar in different photos has distinct face IDs.
 
@@ -24,6 +24,10 @@ Use **⋯** in the face list to set the merge warning threshold (default: fewer 
 
 ## Multiple avatars for one person
 
+**Person and avatar names** are stored separately. For example, the person “Raf” can have avatars called “Sky” and “Snow”. In **Organize avatars**, select a group and click **Edit avatar name**, or right-click an individual avatar card. Save an empty value to remove only the avatar name. Press **F2** in either avatar view to edit the avatar name.
+
+The face list groups by person name and also supports searches by avatar name. New groups created by splitting start with a blank avatar name. Merging keeps the destination avatar name. Undoing a merge restores the original names.
+
 Select one person or avatar and click **Organize avatars** at the top of the viewer. You can also open it from the face context menu. Click **Photos** to return. Switch groups by clicking an avatar in the face list in Image Analysis. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
 
 - **Select similar**. Click a reference face to select matches at 86% similarity or higher. Use **Minimum similarity** to change the cutoff. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
@@ -37,7 +41,7 @@ Select one person or avatar and click **Organize avatars** at the top of the vie
 
 Groups with the same name share one person card. The count excludes duplicate photos. Unnamed groups remain separate. Click a card for all photos, or click its number badge to choose avatars. Ctrl-click to select several. Choose **All** to reset the filter.
 
-Double-click a card or right-click **Manage avatars** to work with individual groups. Press **Backspace** or use the back button to return to people. **F2** renames all groups on a person card or just one group in the avatar view. The comparison ignores case and character width. Give different people distinct names in the avatar view.
+Double-click a card or right-click **Manage avatars** to work with individual groups. Press **Backspace** or use the back button to return to people. **F2** edits the person name in the people list and the avatar name in the avatar view. To change the person for one avatar, right-click it and choose **Rename person**. The comparison ignores case and character width. Give different people distinct names in the avatar view.
 
 ## Name groups and remove detections
 

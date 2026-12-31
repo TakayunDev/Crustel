@@ -2350,6 +2350,52 @@ class QtGuiTests(TestCase):
         pane.hide_sparse.click()
         self.assertEqual(pane.face_keys, [1, 2, 3])
 
+    def test_edit_avatar_label_independently_of_person(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(pane.face_keys.index(1))
+        editor = self.viewer.avatar_editor
+        with patch("crustel.ui.analysis_panes.QInputDialog.getText", return_value=("Sky", True)):
+            QTest.keyClick(editor.grid, Qt.Key_F2)
+        self.assertIn("Raf / Sky", editor.title.text())
+        self.assertIn("Sky", pane.face_caption(1))
+        self.assertEqual(pane.face_groups[1][0], "Raf")
+        self.assertEqual(fg.albums(self.settings).avatar_names, {1: "Sky"})
+        pane.select_avatar(2)
+        self.assertNotIn("Sky", editor.title.text())
+        self.assertIn("Sky", editor.targets.images.items[0][0])
+        self.viewer.close_avatar_editor()
+        pane.leave_avatars()
+        pane.face_query.setText("sky")
+        self.wait_for(lambda: pane.face_keys == [1])
+        self.assertEqual(pane.face_caption(1), "Raf\n2")
+        pane.enter_avatars(0)
+        with patch("crustel.ui.analysis_panes.QInputDialog.getText", return_value=("", True)):
+            pane.select_avatar(1)
+            QTest.keyClick(pane.face_strip, Qt.Key_F2)
+        self.assertFalse(fg.albums(self.settings).avatar_names)
+        self.assertEqual(pane.face_groups[1][0], "Raf")
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QMouseEvent
+        grid = pane.face_strip
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        pos = grid.visualRect(grid.images.index(pane.face_keys.index(2))).center()
+        self.app.sendEvent(grid.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, grid.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        with patch("crustel.ui.analysis_panes.QInputDialog.getText", return_value=("Snow", True)):
+            QTest.keyClick(self.win, Qt.Key_F2)
+        self.assertEqual(fg.albums(self.settings).avatar_names, {2: "Snow"})
+        self.assertEqual(pane.chosen_faces(), [1])
+
+
     def test_avatar_name_link_preserves_groups_and_filters_by_person(self):
         from crustel.ui.analysis_panes import FaceTargetDialog
         from PySide6.QtCore import QItemSelectionModel
@@ -3260,7 +3306,8 @@ class QtGuiTests(TestCase):
         from PySide6.QtWidgets import QMenu
         grid._menu(grid.visualRect(grid.images.index(0)).center())
         menu = grid.findChild(QMenu)
-        self.assertIn(t("faces.rename"), menu.actions()[0].text())
+        self.assertIn(t("faces.person_name"), menu.actions()[0].text())
+        self.assertIn(t("faces.avatar_name"), [action.text() for action in menu.actions()])
         menu.hide()
         menu.actions()[0].trigger()
         editor = next(e for e in grid.viewport().findChildren(QLineEdit) if not e.isHidden())

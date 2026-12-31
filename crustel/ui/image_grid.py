@@ -1220,6 +1220,7 @@ class FaceStrip(ImageGrid):
     historyRequested = Signal(int)
     avatarsRequested = Signal(int)
     manageRequested = Signal(int)
+    avatarNameRequested = Signal(int)
     coverRequested = Signal(int)
     splitRequested = Signal(int)
     checksChanged = Signal()
@@ -1240,6 +1241,7 @@ class FaceStrip(ImageGrid):
         self.grid_height = 0
         self.reference = -1
         self.avatar_counts = {}
+        self.avatar_management = False
         self.organizing = False
         self.range_anchor = QPersistentModelIndex()
         self.range_press = False
@@ -1320,7 +1322,10 @@ class FaceStrip(ImageGrid):
             if index.isValid():
                 self.setFocus()
                 # Changing selection would re-sort similar faces and close the editor.
-                self.edit(index)
+                if self.avatar_management:
+                    self.avatarNameRequested.emit(index.row())
+                else:
+                    self.edit(index)
 
     def add_hovered(self):
         if self.hover_point is not None:
@@ -1338,7 +1343,8 @@ class FaceStrip(ImageGrid):
         if not index.isValid() or not self.images.editable:
             return
         menu = QMenu(self)
-        rename = menu.addAction(t("faces.rename_person" if number in self.avatar_counts else "faces.rename") + "\tF2")
+        person_key = "faces.rename_person" if number in self.avatar_counts else "faces.person_name"
+        rename = menu.addAction(t(person_key) + ("" if self.avatar_management else "\tF2"))
         items = self.images.items
         def begin_edit():
             if items is self.images.items and self.images.editable:
@@ -1352,6 +1358,9 @@ class FaceStrip(ImageGrid):
             menu.aboutToHide.connect(menu.deleteLater)
             menu.popup(position)
             return
+
+        avatar_action = t("faces.avatar_name") + ("\tF2" if self.avatar_management else "")
+        menu.addAction(avatar_action, lambda: items is self.images.items and self.avatarNameRequested.emit(number))
 
         def add_to_group():
             if items is self.images.items and self.images.editable:
@@ -1459,6 +1468,14 @@ class FaceStrip(ImageGrid):
         if step:
             if not event.isAutoRepeat():
                 self.historyRequested.emit(step)
+            event.accept()
+            return
+        if self.avatar_management and event.key() == Qt.Key_F2 and not event.modifiers():
+            if not event.isAutoRepeat() and self.images.editable and self.state() != QAbstractItemView.EditingState:
+                selected = self.selectedIndexes()
+                index = selected[0] if len(selected) == 1 else self.currentIndex()
+                if index.isValid():
+                    self.avatarNameRequested.emit(index.row())
             event.accept()
             return
         if event.key() == Qt.Key_F3 and not event.modifiers():
