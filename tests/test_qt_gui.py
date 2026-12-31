@@ -2026,13 +2026,50 @@ class QtGuiTests(TestCase):
         click(6)
         click(2, Qt.ShiftModifier)
         self.assertCountEqual(pane.chosen_faces(), pane.face_keys[2:7])
+        click(1)
+        click(5, Qt.ControlModifier)
+        click(5, Qt.ControlModifier)
+        self.assertEqual(pane.chosen_faces(), [pane.face_keys[1]])
+        click(2, Qt.ShiftModifier)
+        self.assertCountEqual(pane.chosen_faces(), pane.face_keys[1:3])
         pane.populate_strip(pane.face_keys)
         pane.set_organizing(True)
         click(3, Qt.ShiftModifier)
         self.assertEqual(grid.checked, {0, 1, 2, 3})
+        click(1, Qt.ShiftModifier)
+        self.assertEqual(grid.checked, {0, 1})
+        click(3, Qt.ShiftModifier)
         click(8)
         click(6, Qt.ShiftModifier)
         self.assertEqual(grid.checked, {0, 1, 2, 3, 6, 7, 8})
+
+    def test_shift_range_after_repeated_similarity_merges(self):
+        from crustel.analysis import face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        albums = fg.Albums()
+        albums.update({i: ("YAYA", [self.files[i % 3]]) for i in range(1, 10)})
+        albums.vectors = {i: np.array([1., i / 10]) for i in albums}
+        pane.face_groups = albums
+        pane.faces.setChecked(True)
+        pane.display_faces(avatar_parent=7)
+        grid = pane.face_strip
+        grid.select(pane.face_keys.index(7))
+        pane.similar_faces.click()
+        with patch.object(fg, "merge"):
+            for row in (3, 1, 2):
+                self.wait_for_grid_layout(grid)
+                keys = pane.face_keys[:]
+                self.assertEqual(pane.chosen_faces(), [keys[0]])
+                pos = grid.visualRect(grid.images.index(row)).center()
+                QTest.mousePress(grid.viewport(), Qt.LeftButton, Qt.ShiftModifier, pos)
+                QTest.mouseMove(grid.viewport(), pos + QPoint(2, 0))
+                QTest.mouseRelease(grid.viewport(), Qt.LeftButton, Qt.ShiftModifier, pos)
+                self.app.processEvents()
+                self.assertCountEqual(pane.chosen_faces(), keys[:row+1])
+                pane.commit_merge(pane.chosen_faces(), keys[row])
+                self.assertEqual(pane.chosen_faces(), [keys[row]])
 
     def test_unnamed_face_pencil(self):
         pane = self.win.classifier

@@ -1242,6 +1242,8 @@ class FaceStrip(ImageGrid):
         self.avatar_counts = {}
         self.organizing = False
         self.range_anchor = QPersistentModelIndex()
+        self.range_press = False
+        self.range_base = None
         self.selecting_with_mouse = False
         self.checked = set()
         self.sparse = set()
@@ -1375,9 +1377,12 @@ class FaceStrip(ImageGrid):
             return
         if extend:
             start, end = sorted((max(0, self.range_anchor.row()), index.row()))
-            self.checked.update(range(start, end + 1))
+            if self.range_base is None:
+                self.range_base = self.checked.copy()
+            self.checked = self.range_base.union(range(start, end + 1))
             self.viewport().update()
         else:
+            self.range_base = None
             self.range_anchor = QPersistentModelIndex(index)
             if index.row() == 0:
                 return
@@ -1398,6 +1403,7 @@ class FaceStrip(ImageGrid):
                 event.accept()
                 return
         if self.organizing and event.button() == Qt.LeftButton:
+            self.range_press = True
             self.toggle_candidate(self.indexAt(event.position().toPoint()),
                                   bool(event.modifiers() & Qt.ShiftModifier))
             event.accept()
@@ -1407,10 +1413,14 @@ class FaceStrip(ImageGrid):
             self.selecting_with_mouse = True
             if index.isValid() and event.modifiers() & Qt.ShiftModifier:
                 # Select in display order, including across wrapped rows.
-                anchor = self.range_anchor.row()
-                if anchor < 0:
+                self.range_press = True
+                selected = self.selectedIndexes()
+                if len(selected) == 1:
+                    self.range_anchor = QPersistentModelIndex(selected[0])
+                elif not self.range_anchor.isValid():
                     anchor = max(0, self.currentIndex().row())
                     self.range_anchor = QPersistentModelIndex(self.images.index(anchor))
+                anchor = self.range_anchor.row()
                 start, end = sorted((anchor, index.row()))
                 selection = QItemSelection(self.images.index(start), self.images.index(end))
                 flags = (QItemSelectionModel.Select if event.modifiers() & Qt.ControlModifier
@@ -1422,12 +1432,24 @@ class FaceStrip(ImageGrid):
             self.range_anchor = QPersistentModelIndex(index)
         super().mousePressEvent(event)
 
+    def mouseMoveEvent(self, event):
+        # The custom Shift press bypasses QListView. Its drag selection would
+        # otherwise use the previous native press position, even after a reset.
+        if self.range_press and event.buttons() & Qt.LeftButton:
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event):
-        super().mouseReleaseEvent(event)
+        if self.range_press and event.button() == Qt.LeftButton:
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
         if event.button() == Qt.LeftButton:
             self.finish_mouse_selection()
 
     def finish_mouse_selection(self):
+        self.range_press = False
         if getattr(self, "selecting_with_mouse", False):
             self.selecting_with_mouse = False
             self.selectionFinished.emit()

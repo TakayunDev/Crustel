@@ -1813,6 +1813,7 @@ class ClassifierPane(WorkerPane):
         self.organize.setChecked(active)
         grid.organizing = active
         grid.checked = {0} if active else set()
+        grid.range_base = None
         grid.setSelectionMode(QListView.NoSelection if active else QListView.ExtendedSelection)
         for control in (self.face_order, self.face_filter, self.face_query, self.face_search,
                         self.face_sort_btn, self.face_options_btn):
