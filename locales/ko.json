@@ -218,6 +218,7 @@
   "faces.named": "이름 있음",
   "faces.unnamed": "이름 없음",
   "faces.sparse": "소수",
+  "sort.initial": "기본",
   "faces.sort": "정렬",
   "faces.id": "그룹 ID",
   "faces.fewest": "사진이 적은 순",

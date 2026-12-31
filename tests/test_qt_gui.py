@@ -67,6 +67,7 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: view.collection.ready)
         view.grid.select(2)
         view.set_order("-filename")
+        self.assertIn("↓ " + t("viewer.sort_filename"), view.sort_btn.text())
         self.assertEqual(view.image_files, self.files[::-1])
         self.assertEqual(view.current_idx, 0)
         self.assertEqual(view.all_image_files, self.files)
@@ -77,6 +78,7 @@ class QtGuiTests(TestCase):
             self.assertEqual(view.current_idx, 2)
         view.show_search_results([("80%", self.files[1]), ("70%", self.files[0])])
         self.assertEqual(view.image_files, self.files[1::-1])
+        self.assertEqual(view.sort_btn.text(), t("viewer.bc_search"))
         view.navigate_back()
         self.assertEqual(view.current_idx, 2)
         view.set_order("-filename")
@@ -1658,8 +1660,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(index.data(), pane.face_caption(group))
         self.assertEqual(pane.face_groups[group][0], ("Long name " * 7).strip())
 
-        self.assertTrue(pane.expand_faces.isVisible())
-        self.assertEqual(pane.expand_faces.symbol, "grid")
+        self.assertIs(pane.expand_faces.parentWidget(), pane.face_options)
         self.assertEqual(pane.expand_faces.accessibleName(), t("faces.grid"))
         pane.expand_faces.click()
         self.app.processEvents()
@@ -2301,6 +2302,7 @@ class QtGuiTests(TestCase):
                               ("added_asc", [10, 2, 3]), ("added", [3, 2, 10])):
             pane.face_order.setCurrentIndex(pane.face_order.findData(key))
             self.assertEqual(pane.face_keys, expected, key)
+            self.assertIn(pane.face_order.currentText(), pane.face_sort_btn.text())
             self.assertEqual(pane.chosen_faces(), [2])
 
     def test_face_grid_filter_pin_and_organize(self):

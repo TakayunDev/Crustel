@@ -338,7 +338,8 @@ class ViewerPane(QGroupBox):
         self.combo.currentTextChanged.connect(self.combo.setToolTip)
         self.combo.activated.connect(self._on_folder_filter_changed)
         self.toggle = IconButton("view", self.switch_mode)
-        self.sort_btn = IconButton("sort", self.show_sort_menu)
+        self.sort_btn = button("", self.show_sort_menu)
+        self.sort_btn.setCursor(Qt.PointingHandCursor)
         self.photo_order = self.folder_order = ""
         self.sort_data = {}
         self.semantic_stop = None
@@ -623,7 +624,7 @@ class ViewerPane(QGroupBox):
         self.zoom_controls.refresh_language()
         self.setTitle(t("viewer.title"))
         self.back_btn.describe("common.back")
-        self.sort_btn.describe("viewer.sort")
+        self.update_sort_label()
         self.next_btn.describe("common.forward")
         for key, btn in self.navigation.items():
             title = t("viewer.bc_folders" if key == "folders" else "memory."+key)
@@ -688,6 +689,19 @@ class ViewerPane(QGroupBox):
         self.date_hide.stop()
         if not bar.isSliderDown():
             self.date_hide.start(800)
+
+    def update_sort_label(self):
+        order = self.folder_order if self.mode == "folders" else self.photo_order
+        self.sort_btn.setVisible(self.mode not in SHELVES)
+        if self._search_result_badges:
+            text = t("viewer.bc_search")
+        elif order:
+            text = ("↓ " if order.startswith("-") else "↑ ") + t("viewer.sort_" + order.lstrip("-")) + "  ▾"
+        else:
+            text = t("viewer.sort") + " · " + t("sort.initial") + "  ▾"
+        self.sort_btn.setText(text)
+        self.sort_btn.setToolTip(t("viewer.sort"))
+        self.sort_btn.setAccessibleName(t("viewer.sort") + " " + text)
 
     def show_sort_menu(self):
         folders = self.mode == "folders"
@@ -1125,6 +1139,7 @@ class ViewerPane(QGroupBox):
     def render(self, *, filter_only=False):
         folders = self.mode in CARD_MODES
         self.scroll_date.hide()
+        self.update_sort_label()
         self.sort_btn.setEnabled(bool(self.image_files) and self.mode not in SHELVES
                                  and not self._search_result_badges)
         self.world_input.setVisible(self.mode == "worlds")

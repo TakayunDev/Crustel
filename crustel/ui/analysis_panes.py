@@ -1043,7 +1043,8 @@ class ClassifierPane(WorkerPane):
             for key in keys:
                 control.addItem("", key)
             control.currentIndexChanged.connect(self.change_face_view)
-        self.face_sort_btn = IconButton("sort", self.show_face_sort)
+        self.face_sort_btn = button("", self.show_face_sort)
+        self.face_sort_btn.setCursor(Qt.PointingHandCursor)
         self.face_search = IconButton("search", self.toggle_face_search)
         self.face_search.setCheckable(True)
         self.organize = button("", self.toggle_organize)
@@ -1061,6 +1062,7 @@ class ClassifierPane(WorkerPane):
         self.loading_vectors = False
         self.similar_faces = button("", self.sort_faces)
         self.similar_faces.setCheckable(True)
+        self.similar_faces.toggled.connect(self.update_sort_label)
         self.face_anchor = None
         self.face_scores = {}
         self.sort_timer = QTimer(self)
@@ -1068,8 +1070,9 @@ class ClassifierPane(WorkerPane):
         self.sort_timer.timeout.connect(self.sort_faces)
         self.face_sort_pending = False
         self.face_strip.selectionFinished.connect(self.finish_face_selection)
-        self.expand_faces = IconButton("grid", self.toggle_face_grid)
-        self.expand_faces.setCheckable(True)
+        self.expand_faces = QCheckBox()
+        self.expand_faces.clicked.connect(lambda: self.toggle_face_grid())
+        options.insertWidget(0, self.expand_faces)
         self.empty_faces = label(muted=True)
         self.empty_faces.setWordWrap(True)
         self.category_filter = ()
@@ -1108,7 +1111,9 @@ class ClassifierPane(WorkerPane):
             "settings", self.category_check, self.face_check)
         self.category_options, self.category_more = self.options_popup("more", self.category_mode, self.download_translation)
         options.insertWidget(0, self.face_count)
-        options.insertWidget(1, row(self.face_filter, self.face_order))
+        options.insertWidget(1, self.face_filter)
+        self.face_order.setParent(self.face_options)
+        self.face_order.hide()
         self.category_mode.activated.connect(self.category_options.hide)
         for header in (self.faces, self.location):
             header.setObjectName("analysisSection")
@@ -1122,8 +1127,11 @@ class ClassifierPane(WorkerPane):
         self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings))
         self.layout_box.addWidget(self.progress)
         self.layout_box.addWidget(self.filter_row)
-        self.layout_box.addWidget(row(self.faces, self.undo_merge_btn, self.similar_faces, self.face_search,
-                                      self.face_sort_btn, self.expand_faces, self.organize, self.face_help, self.face_options_btn))
+        header = row(self.faces, self.face_sort_btn, self.similar_faces, self.undo_merge_btn,
+                     self.face_search, self.organize, self.face_help, self.face_options_btn)
+        header.layout().setSpacing(4)
+        header.layout().insertSpacing(3, 8)
+        self.layout_box.addWidget(header)
         self.layout_box.addWidget(self.face_query)
         self.layout_box.addWidget(self.reference_row)
         self.layout_box.addWidget(self.empty_faces)
@@ -1180,7 +1188,8 @@ class ClassifierPane(WorkerPane):
         self.category_check.setText(t("analysis.categories"))
         self.face_check.setText(t("faces.run"))
         self.empty_faces.setText(t("faces.empty"))
-        self.expand_faces.describe("faces.grid")
+        self.expand_faces.setText(t("faces.grid"))
+        self.expand_faces.setAccessibleName(t("faces.grid"))
         self.expand_faces.setToolTip(f"{t('faces.grid')}\n{t('faces.zoom')}")
         self.face_query.setPlaceholderText(t("faces.query"))
         self.organize.setText(t("faces.organize"))
@@ -1526,8 +1535,11 @@ class ClassifierPane(WorkerPane):
             model.dataChanged.emit(model.index(n), model.index(n), [Qt.DecorationRole])
 
     def update_sort_label(self):
-        self.face_sort_btn.describe("faces.sort")
-        self.face_sort_btn.setToolTip(f"{t('faces.sort')} · {self.face_order.currentText()}")
+        similar = self.similar_faces.isChecked()
+        text = t("faces.similar") if similar else self.face_order.currentText()
+        self.face_sort_btn.setText((t("faces.sort") if similar else text) + "  ▾")
+        self.face_sort_btn.setToolTip(f"{t('faces.sort')} · {text}")
+        self.face_sort_btn.setAccessibleName(self.face_sort_btn.toolTip())
 
     def show_face_sort(self):
         menu = QMenu(self)

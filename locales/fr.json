@@ -218,6 +218,7 @@
   "faces.named": "Nommés",
   "faces.unnamed": "Sans nom",
   "faces.sparse": "Peu de photos",
+  "sort.initial": "Par défaut",
   "faces.sort": "Trier les visages",
   "faces.id": "ID du groupe",
   "faces.fewest": "Moins de photos",

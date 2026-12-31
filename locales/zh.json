@@ -218,6 +218,7 @@
   "faces.named": "已命名",
   "faces.unnamed": "未命名",
   "faces.sparse": "少量照片",
+  "sort.initial": "默认",
   "faces.sort": "排序",
   "faces.id": "分组 ID",
   "faces.fewest": "照片最少优先",

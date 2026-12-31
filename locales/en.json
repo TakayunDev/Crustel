@@ -218,6 +218,7 @@
   "faces.named": "Named",
   "faces.unnamed": "Unnamed",
   "faces.sparse": "Few photos",
+  "sort.initial": "Default",
   "faces.sort": "Sort faces",
   "faces.id": "Group ID",
   "faces.fewest": "Fewest photos",

@@ -218,6 +218,7 @@
   "faces.named": "名前あり",
   "faces.unnamed": "未命名",
   "faces.sparse": "少数",
+  "sort.initial": "標準",
   "faces.sort": "並び替え",
   "faces.id": "グループID",
   "faces.fewest": "枚数が少ない順",
