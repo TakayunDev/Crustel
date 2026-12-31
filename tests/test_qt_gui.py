@@ -1066,6 +1066,42 @@ class QtGuiTests(TestCase):
             QTimer.singleShot(15, loop.quit)
             loop.exec()
 
+    def test_face_history_shortcuts_and_side_buttons(self):
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_groups = {1: ("Mina", self.files[:1]), 2: ("Mina", self.files[1:2]),
+                            3: ("Kai", self.files[2:]), 4: ("", self.files[:1])}
+        pane.display_faces()
+        grid = pane.face_strip
+        self.app.setActiveWindow(self.win)
+        grid.setFocus()
+        items = grid.images.items
+        grid.select(pane.face_keys.index(3))
+        grid.select(pane.face_keys.index(1))
+        QTest.keyClick(grid, Qt.Key_Left, Qt.AltModifier)
+        self.assertIs(grid.images.items, items)
+        self.assertEqual(pane.chosen_faces(), [3])
+        self.assertEqual(self.viewer.image_files, self.files[2:])
+        QTest.keyClick(grid, Qt.Key_Right, Qt.AltModifier)
+        self.assertEqual(pane.chosen_faces(), [1])
+        self.assertCountEqual(self.viewer.image_files, self.files[:2])
+        pane.enter_avatars(pane.face_keys.index(1))
+        grid.select(pane.face_keys.index(2))
+        QTest.mouseClick(grid.viewport(), Qt.BackButton)
+        self.assertEqual(pane.avatar_parent, 1)
+        self.assertCountEqual(pane.chosen_faces(), [1, 2])
+        QTest.mouseClick(grid.viewport(), Qt.BackButton)
+        self.assertIsNone(pane.avatar_parent)
+        QTest.mouseClick(grid.viewport(), Qt.ForwardButton)
+        QTest.keyClick(grid, Qt.Key_Right, Qt.AltModifier)
+        self.assertEqual(pane.chosen_faces(), [2])
+        self.assertEqual(self.viewer.image_files, self.files[1:2])
+        QTest.keyClick(grid, Qt.Key_Left, Qt.AltModifier)
+        grid.select(0)
+        self.assertFalse(pane.face_future)
+        pane.display_faces()
+        self.assertFalse(pane.face_history)
+
     def test_mouse_side_buttons_navigate_one_history_entry_per_click(self):
         view = self.viewer
         view._open_tag(0)
@@ -2277,6 +2313,68 @@ class QtGuiTests(TestCase):
         pane.hide_sparse.click()
         self.assertEqual(pane.face_keys, [1, 2, 3])
 
+    def test_avatar_name_link_preserves_groups_and_filters_by_person(self):
+        from crustel.ui.analysis_panes import FaceTargetDialog
+        from PySide6.QtCore import QItemSelectionModel
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_groups = {1: ("Mina", self.files[:2]), 2: ("", self.files[1:]), 3: ("Kai", self.files[2:])}
+        pane.display_faces()
+        pane.face_strip.select(pane.face_keys.index(2))
+
+        def choose(dialog):
+            dialog.query.setText("Mina")
+            dialog.avatar_btn.click()
+            return dialog.result()
+
+        with patch.object(FaceTargetDialog, "exec", choose), patch("crustel.analysis.face_groups.rename") as rename:
+            pane.add_to_group(2)
+            rename.assert_called_once_with(self.settings, 2, "Mina")
+        self.assertEqual(len(pane.face_groups), 3)
+        self.assertEqual(pane.face_groups[2][1], self.files[1:])
+        self.assertEqual(pane.face_keys, [1, 3])
+        self.assertEqual(pane.face_strip.avatar_counts, {0: 2})
+        self.assertEqual(pane.face_caption(1), "Mina\n3")
+        self.assertCountEqual(self.viewer.image_files, self.files)
+        grid = pane.face_strip
+        self.app.processEvents()
+        grid.doItemsLayout()
+        index = grid.images.index(0)
+        badge = grid.itemDelegate().avatar_rect(index)
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=badge.center())
+        popup = self.app.activePopupWidget()
+        self.assertIsNotNone(popup)
+        from crustel.ui.image_grid import ImageGrid
+        variants = popup.findChild(ImageGrid)
+        self.app.processEvents()
+        variants.doItemsLayout()
+        pos = variants.visualRect(variants.images.index(1)).center()
+        QTest.mouseClick(variants.viewport(), Qt.LeftButton, pos=pos)
+        self.assertEqual(self.viewer.image_files, self.files[1:])
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=badge.center())
+        popup = self.app.activePopupWidget()
+        variants = popup.findChild(ImageGrid)
+        variants.doItemsLayout()
+        QTest.mouseClick(variants.viewport(), Qt.LeftButton, Qt.ControlModifier,
+                         variants.visualRect(variants.images.index(0)).center())
+        self.assertCountEqual(self.viewer.image_files, self.files)
+        popup.close()
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=grid.visualRect(index).center())
+        self.assertCountEqual(self.viewer.image_files, self.files)
+        QTest.mouseDClick(grid.viewport(), Qt.LeftButton, pos=grid.visualRect(index).center())
+        self.app.processEvents()
+        self.assertEqual(pane.face_keys, [1, 2])
+        self.assertTrue(pane.avatar_back.isVisible())
+        grid.select(1)
+        self.assertEqual(self.viewer.image_files, self.files[1:])
+        QTest.keyClick(grid, Qt.Key_Backspace)
+        self.assertEqual(pane.face_keys, [1, 3])
+        self.assertEqual(pane.chosen_faces(), [1])
+        pane.face_strip.selectionModel().select(pane.face_strip.images.index(pane.face_keys.index(3)),
+                                                QItemSelectionModel.Select)
+        self.assertEqual(self.viewer.image_files, self.files[2:])
+
     def test_face_sort_menu_and_directions(self):
         from crustel.analysis.face_groups import Albums
         from PySide6.QtWidgets import QMenu
@@ -2709,6 +2807,30 @@ class QtGuiTests(TestCase):
         self.assertEqual(fg.albums(self.settings), before)
         self.assertTrue(pane.undo_merge_btn.isHidden())
         self.assertIsNone(pane.last_merge)
+
+    def test_merge_keeps_avatar_management_until_back(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.analysis_panes import YesNoDialog
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2, 3], "Raf")
+        pane.load_faces()
+        self.wait_for(lambda: pane.face_keys == [1] and len(pane.face_groups) == 3)
+        pane.enter_avatars(0)
+        with patch.object(YesNoDialog, "exec", side_effect=AssertionError("same name")):
+            for target in (2, 3):
+                pane.commit_merge([target - 1, target], target)
+                self.assertEqual(pane.avatar_parent, target)
+                self.assertFalse(pane.avatar_back.isHidden())
+                self.assertCountEqual(pane.face_keys, range(target, 4))
+                self.assertEqual(pane.chosen_faces(), [target])
+                self.assertCountEqual(self.viewer.image_files, self.files[:target])
+        QTest.keyClick(pane.face_strip, Qt.Key_Backspace)
+        self.assertIsNone(pane.avatar_parent)
 
     def test_merge_face_groups_keeps_target_and_individual_faces(self):
         from crustel.analysis import avatar_features as av, face_groups as fg

@@ -1074,6 +1074,14 @@ class FaceDelegate(PreviewDelegate):
     def updateEditorGeometry(self, editor, option, index):
         editor.setGeometry(self.caption_rect(option.rect, option.fontMetrics))
 
+    def avatar_rect(self, index):
+        if not index.isValid() or index.row() not in self.view.avatar_counts:
+            return QRect()
+        photo = self.icon_rect(index)
+        text = str(self.view.avatar_counts[index.row()])
+        width = max(26, self.view.fontMetrics().horizontalAdvance(text) + 14)
+        return QRect(photo.right() - width - 3, photo.top() + 4, width, 24)
+
     def pencil_rect(self, index):
         if not index.isValid() or index.data(Qt.EditRole) or not index.model().editable:
             return QRect()
@@ -1184,6 +1192,14 @@ class FaceDelegate(PreviewDelegate):
             painter.drawRoundedRect(photo.adjusted(-1, -1, 1, 1), 4, 4)
         if score:
             badge(score, Qt.AlignBottom | Qt.AlignRight)
+        if row in grid.avatar_counts:
+            box = self.avatar_rect(index)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(20, 25, 36, 225))
+            painter.drawRoundedRect(box, 10, 10)
+            painter.setPen(Qt.white)
+            painter.setFont(option.font)
+            painter.drawText(box, Qt.AlignCenter, str(grid.avatar_counts[row]))
         if grid.organizing or selected:
             if not grid.organizing or row:
                 box = QRect(photo.topLeft(), QSize(18, 18))
@@ -1201,6 +1217,9 @@ class FaceDelegate(PreviewDelegate):
 
 class FaceStrip(ImageGrid):
     selectionFinished = Signal()
+    historyRequested = Signal(int)
+    avatarsRequested = Signal(int)
+    manageRequested = Signal(int)
     coverRequested = Signal(int)
     checksChanged = Signal()
     mergeRequested = Signal()
@@ -1219,6 +1238,7 @@ class FaceStrip(ImageGrid):
         self.setGridSize(QSize())
         self.grid_height = 0
         self.reference = -1
+        self.avatar_counts = {}
         self.organizing = False
         self.range_anchor = QPersistentModelIndex()
         self.selecting_with_mouse = False
@@ -1261,7 +1281,28 @@ class FaceStrip(ImageGrid):
         else:
             QListView.scrollContentsBy(self, dx, dy)
 
+    @staticmethod
+    def history_step(event):
+        if event.modifiers() == Qt.AltModifier:
+            return {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if not event.modifiers():
+            return {Qt.Key_Back: -1, Qt.Key_Forward: 1}.get(event.key())
+
+    def event(self, event):
+        # The viewer also registers Alt+Left/Right at window scope.
+        if event.type() == QEvent.ShortcutOverride and self.history_step(event):
+            event.accept()
+            return True
+        return super().event(event)
+
     def viewportEvent(self, event):
+        if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
+            if event.button() in (Qt.BackButton, Qt.ForwardButton):
+                if event.type() != QEvent.MouseButtonRelease:
+                    self.setFocus()
+                    self.historyRequested.emit(-1 if event.button() == Qt.BackButton else 1)
+                event.accept()
+                return True
         if event.type() in (QEvent.UngrabMouse, QEvent.Hide, QEvent.WindowDeactivate):
             self.finish_mouse_selection()
         if hasattr(self, "add_hover") and event.type() in (QEvent.MouseMove, QEvent.Leave, QEvent.Hide):
@@ -1284,20 +1325,30 @@ class FaceStrip(ImageGrid):
 
     def request_add(self, index):
         if index.isValid() and self.images.editable and self.state() != QAbstractItemView.EditingState:
-            self.addRequested.emit(index.row())
+            if index.row() in self.avatar_counts:
+                self.manageRequested.emit(index.row())
+            else:
+                self.addRequested.emit(index.row())
 
     def context_menu(self, number, position):
         index = self.images.index(number)
         if not index.isValid() or not self.images.editable:
             return
         menu = QMenu(self)
-        rename = menu.addAction(t("faces.rename") + "\tF2")
+        rename = menu.addAction(t("faces.rename_person" if number in self.avatar_counts else "faces.rename") + "\tF2")
         items = self.images.items
         def begin_edit():
             if items is self.images.items and self.images.editable:
                 self.edit(index)
 
         rename.triggered.connect(begin_edit)
+        if number in self.avatar_counts:
+            menu.addAction(t("faces.manage_avatars"), lambda: items is self.images.items and
+                           self.manageRequested.emit(number))
+            menu.aboutToHide.connect(menu.deleteLater)
+            menu.popup(position)
+            return
+
         def add_to_group():
             if items is self.images.items and self.images.editable:
                 self.addRequested.emit(number)
@@ -1334,6 +1385,10 @@ class FaceStrip(ImageGrid):
         if event.button() == Qt.LeftButton and not event.modifiers():
             pos = event.position().toPoint()
             index = self.indexAt(pos)
+            if self.itemDelegate().avatar_rect(index).contains(pos):
+                self.avatarsRequested.emit(index.row())
+                event.accept()
+                return
             if self.itemDelegate().pencil_rect(index).contains(pos):
                 self.edit(index)
                 event.accept()
@@ -1374,6 +1429,12 @@ class FaceStrip(ImageGrid):
             self.selectionFinished.emit()
 
     def keyPressEvent(self, event):
+        step = self.history_step(event)
+        if step:
+            if not event.isAutoRepeat():
+                self.historyRequested.emit(step)
+            event.accept()
+            return
         if event.key() == Qt.Key_F3 and not event.modifiers():
             if not event.isAutoRepeat():
                 self.request_add(self.currentIndex())
