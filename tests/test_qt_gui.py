@@ -2593,6 +2593,130 @@ class QtGuiTests(TestCase):
             self.assertEqual(dialog.selected(), candidates[:1])
         dialog.deleteLater()
 
+    def test_split_merged_avatar_by_similarity(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, np.array(v))] for v in ([.95, .312], [0., 1.], [.4, .9165])]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.merge(self.settings, [1, 2], 1)
+        fg.rename(self.settings, 1, "Mina")
+        pane.load_faces()
+        self.wait_for(lambda: pane.face_keys == [1])
+        pane.split_avatar(0)
+        dialog = self.viewer.avatar_editor
+        self.assertTrue(self.viewer.normal_view.isHidden())
+        dialog.grid.selectAll()
+        self.assertFalse(dialog.confirm.isEnabled())
+        dialog.clear.click()
+        self.assertFalse(dialog.threshold.isEnabled())
+        self.app.processEvents()
+        pos = dialog.grid.visualRect(dialog.grid.images.index(1)).center()
+        QTest.mouseClick(dialog.grid.viewport(), Qt.LeftButton, pos=pos)
+        self.wait_for(lambda: dialog.anchor is not None)
+        ids = {pane.face_groups.faces[p][0].id for p in self.files[1:]}
+        self.assertEqual(dialog.selected(), ids)
+        self.assertTrue(dialog.threshold.isEnabled())
+        with patch.object(fg, "avatar_scores", side_effect=AssertionError("unexpected recalculation")):
+            dialog.threshold.setValue(95)
+            self.assertEqual(dialog.percent.text(), "95%")
+            self.assertEqual(dialog.selected(), {pane.face_groups.faces[self.files[1]][0].id})
+            dialog.threshold.setValue(86)
+            self.assertEqual(dialog.selected(), ids)
+            dialog.threshold.setValue(30)
+            self.assertFalse(dialog.confirm.isEnabled())
+            dialog.threshold.setValue(86)
+            self.assertTrue(dialog.confirm.isEnabled())
+        dialog.clear.click()
+        self.assertFalse(dialog.selected())
+        self.assertFalse(dialog.threshold.isEnabled())
+        dialog.grid.select(1)
+        dialog.select_similar()
+        self.wait_for(lambda: dialog.job is None)
+        dialog.confirm.click()
+        self.wait_for(lambda: len(pane.face_groups) == 2)
+        self.assertIs(self.viewer.avatar_editor, dialog)
+        self.assertEqual(dialog.group, 1)
+        self.assertEqual(dialog.groups, [1, 2])
+        self.assertEqual(pane.face_keys, [2])
+        self.viewer.close_avatar_editor()
+        self.assertFalse(self.viewer.normal_view.isHidden())
+        pane.rename_face(0, "Ren")
+        self.assertEqual([v[0] for v in fg.albums(self.settings).values()], ["Ren", "Ren"])
+        pane.rename_face(0, "Mina")
+        pane.enter_avatars(0)
+        self.assertEqual(pane.face_groups[1], ("Mina", self.files[:1]))
+        self.assertEqual(pane.face_groups[2], ("Mina", self.files[1:]))
+        for group in (1, 2):
+            self.assertIn(f"#{group}", pane.face_caption(group))
+        pane.rename_group(2, "Kai")
+        self.assertNotIn("#1", pane.face_caption(1))
+
+    def test_avatar_editor_proposals_moves_and_history(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.merge(self.settings, [1, 2, 3], 1)
+        fg.rename(self.settings, 1, "Raf")
+        pane.load_faces()
+        self.wait_for(lambda: pane.face_keys == [1])
+        pane.face_strip.splitRequested.emit(0)
+        editor = self.viewer.avatar_editor
+        editor.suggest.click()
+        self.wait_for(lambda: editor.job is None)
+        self.assertEqual(len(editor.batches), 3)
+        self.assertEqual(len(fg.albums(self.settings)), 1)
+        ids = editor.selected()
+        self.assertEqual(ids, editor.batches[1])
+        editor.full.click()
+        self.assertEqual(editor.selected(), ids)
+        editor.commit.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(editor.groups, [1, 2, 3])
+        editor.grid.selectAll()
+        editor.save(2)
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(editor.group, 2)
+        self.assertEqual(len(editor.choices), 2)
+        editor.grid.select(0)
+        QTest.keyClick(editor.grid, Qt.Key_Space)
+        self.assertFalse(editor.selected())
+        QTest.keyClick(editor.grid, Qt.Key_Space)
+        self.assertEqual(len(editor.selected()), 1)
+        from PySide6.QtCore import QEvent, QPointF
+        from unittest.mock import Mock
+        self.app.processEvents()
+        drop = Mock()
+        drop.type.return_value = QEvent.Drop
+        drop.source.return_value = editor.grid
+        drop.position.return_value = QPointF(editor.targets.visualRect(editor.targets.images.index(1)).center())
+        self.assertTrue(editor.eventFilter(editor.targets.viewport(), drop))
+        drop.acceptProposedAction.assert_called_once()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(len(pane.face_groups[3][1]), 2)
+        for expected in (2, 3, 1):
+            QTest.keyClick(editor.grid, Qt.Key_Z, Qt.ControlModifier)
+            self.assertIsNotNone(editor.pending, pane.log.toPlainText())
+            self.wait_for(lambda: editor.pending is None and len(pane.face_groups) == expected)
+        self.assertEqual(len(editor.choices), 3)
+        self.assertFalse(editor.history)
+        self.assertEqual(fg.albums(self.settings)[1], ("Raf", self.files))
+        editor.suggest.click()
+        self.wait_for(lambda: editor.job is None)
+        editor.select_ids(editor.batches[1] | editor.batches[2])
+        self.assertFalse(editor.commit.isEnabled())
+        editor.adjust.click()
+        self.assertTrue(editor.commit.isEnabled())
+        self.assertEqual(list(map(len, editor.batches)), [1, 2])
+        editor.commit.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(len(pane.face_groups), 2)
+
     def test_face_review_keeps_reference_until_person_changes(self):
         from crustel.analysis import face_groups as fg
         from crustel.ui.analysis_panes import FaceReviewDialog

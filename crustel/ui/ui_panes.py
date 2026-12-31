@@ -550,7 +550,13 @@ class ViewerPane(QGroupBox):
         self.prev_image = button("‹", lambda: self.move_image(-1))
         self.next_image = button("›", lambda: self.move_image(1))
         self.find_btn = button("", self.find)
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        self.normal_view = QWidget()
+        outer.addWidget(self.normal_view)
+        layout = QVBoxLayout(self.normal_view)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.avatar_editor = None
+        classifier.edit_avatar.connect(self.edit_avatar)
         toolbar = row(self.back_btn, self.next_btn, self.combo, self.semantic_mode, self.tag_input,
                       self.tag_button, self.date_btn, self.toggle)
         toolbar.layout().setSpacing(3)
@@ -587,6 +593,25 @@ class ViewerPane(QGroupBox):
                 shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
         self.refresh_language()
+
+    def edit_avatar(self, group):
+        from crustel.ui.avatar_editor import AvatarEditor
+        if not getattr(self.classifier.face_groups, "covers", {}).get(group):
+            QMessageBox.information(self, t("faces.edit"), t("faces.split_minimum"))
+            return
+        self.close_avatar_editor()
+        self.avatar_editor = AvatarEditor(self.classifier, group)
+        self.avatar_editor.finished.connect(self.close_avatar_editor)
+        self.normal_view.hide()
+        self.layout().addWidget(self.avatar_editor)
+        self.avatar_editor.grid.setFocus()
+
+    def close_avatar_editor(self):
+        if self.avatar_editor is not None:
+            self.avatar_editor.hide()
+            self.avatar_editor.dispose()
+            self.avatar_editor = None
+            self.normal_view.show()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -773,6 +798,7 @@ class ViewerPane(QGroupBox):
             self.combo.addItem(f"{folder_title(name)} ({len(files):,})", name)
 
     def reload(self, root, cache):
+        self.close_avatar_editor()
         self.sort_data = {}
         self.cancel_semantic()
         self.date_popup.hide()

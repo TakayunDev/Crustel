@@ -1221,6 +1221,7 @@ class FaceStrip(ImageGrid):
     avatarsRequested = Signal(int)
     manageRequested = Signal(int)
     coverRequested = Signal(int)
+    splitRequested = Signal(int)
     checksChanged = Signal()
     mergeRequested = Signal()
     addRequested = Signal(int)
@@ -1343,6 +1344,7 @@ class FaceStrip(ImageGrid):
 
         rename.triggered.connect(begin_edit)
         if number in self.avatar_counts:
+            menu.addAction(t("faces.edit"), lambda: items is self.images.items and self.splitRequested.emit(number))
             menu.addAction(t("faces.manage_avatars"), lambda: items is self.images.items and
                            self.manageRequested.emit(number))
             menu.aboutToHide.connect(menu.deleteLater)
@@ -1360,6 +1362,8 @@ class FaceStrip(ImageGrid):
                 self.deleteGroupRequested.emit(number)
 
         menu.addAction(t("faces.cover"), lambda: items is self.images.items and self.coverRequested.emit(number))
+        split = menu.addAction(t("faces.edit"))
+        split.triggered.connect(lambda: items is self.images.items and self.splitRequested.emit(number))
         menu.addAction(t("faces.delete_group"), delete_group)
         if not self.organizing and self.selectionModel().isSelected(index) and len(self.selectedIndexes()) > 1:
             menu.addAction(t("faces.merge")).triggered.connect(lambda: self.mergeRequested.emit())

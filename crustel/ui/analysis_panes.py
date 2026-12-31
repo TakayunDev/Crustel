@@ -677,32 +677,8 @@ class FaceReviewDialog(QDialog):
         source = originals[index.row()]
         title = self.pane.face_title(group)
         path, faces = (source[0], [(source[1], title, group)]) if isinstance(source, tuple) else (source, ())
-        dialog = QDialog(self)
-        dialog.setWindowTitle(title)
-        dialog.resize(960, 700)
-        layout = QVBoxLayout(dialog)
-        photo = Photo()
-        photo.show_status()
-        photo.closeRequested.connect(dialog.accept)
-        photo.backRequested.connect(dialog.accept)
-        layout.addWidget(photo)
-        layout.addWidget(button(t("tutorial.close"), dialog.accept))
-
-        closed = False
-
-        def loaded(image):
-            if not closed:
-                if image is None:
-                    photo.show_status(failed=True)
-                else:
-                    photo.show_image(image, faces)
-
-        job = self.pane.tasks.run(partial(decode, path), loaded, lambda error: loaded(None))
-        dialog.exec()
-        closed = True
-        if job is not None:
-            job.cancel()
-        dialog.deleteLater()
+        from crustel.ui.avatar_editor import preview_photo
+        preview_photo(self, self.pane.tasks, title, path, faces)
 
     def prepare(self, grid, group):
         covers = self.albums.covers.get(group, ())
@@ -968,6 +944,8 @@ class ClassifierPane(WorkerPane):
     translated_tags = Signal(int, object)
     categories_changed = Signal()
     faces_changed = Signal()
+    edit_avatar = Signal(int)
+    face_load_failed = Signal()
     selected = Signal(object, object, int)
 
     def __init__(self, tasks):
@@ -1103,6 +1081,7 @@ class ClassifierPane(WorkerPane):
         self.face_strip.images.dataChanged.connect(self.update_reference)
         self.face_strip.images.referenceReady.connect(self.update_reference)
         self.face_strip.coverRequested.connect(self.pick_cover)
+        self.face_strip.splitRequested.connect(self.split_avatar)
         self.loading_vectors = False
         self.similar_faces = button("", self.sort_faces)
         self.similar_faces.setCheckable(True)
@@ -1516,6 +1495,7 @@ class ClassifierPane(WorkerPane):
         def failed(error):
             if generation == self.face_generation:
                 self.face_load_job = None
+                self.face_load_failed.emit()
                 self.face_error(error)
 
         self.face_load_job = self.tasks.run(partial(face_groups.albums, self.settings), loaded, failed)
@@ -1543,6 +1523,14 @@ class ClassifierPane(WorkerPane):
         elif group in self.face_scores:
             count += f" · {self.face_scores[group]:.0%}"
         return f"{title}\n{count}"
+
+    def split_avatar(self, number):
+        group = self.face_keys[number]
+        if not self.run_btn.isEnabled():
+            return
+        if group in self.people:
+            self.enter_avatars(number)
+        self.edit_avatar.emit(group)
 
     def pick_cover(self, number):
         albums = self.face_groups
