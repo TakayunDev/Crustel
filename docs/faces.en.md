@@ -43,7 +43,7 @@ New faces are compared with individual examples, first to identify a person and 
 2. Select a row to compare the source and destination. Double-click a thumbnail to see the original. Suggestions are checked by default. Check additional review rows as needed. Unmatched faces stay in the source group.
 3. Click **Move checked faces**. Use **Ctrl+Z** before closing the editor to undo the batch.
 
-To review one destination, select it in **Organize avatars** and click **Candidates for this avatar**. Only unclassified faces whose best match is this avatar appear. Compare the thumbnails with the reference photos, click the faces you want and choose **Move checked faces**. **Include review items** shows less certain matches. Hiding them also removes them from the selection.
+To review one destination, select it in **Organize avatars** and click **Candidates for this avatar**. If there is no unclassified group and exactly one group has no avatar name, candidates come from that group. Only faces whose best match is this avatar appear. Compare the thumbnails with the reference photos, click the faces you want and choose **Move checked faces**. **Include review items** shows less certain matches. Hiding them also removes them from the selection.
 
 Suggestions require an adjusted similarity of at least 85% and a lead of at least four percentage points. Person identification on new photos requires 88% and the same lead over the next person. These scores measure similarity, not accuracy.
 

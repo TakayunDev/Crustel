@@ -601,7 +601,11 @@ class AvatarEditor(QWidget):
         group = self.group
         self.aliases = {g: self.pane.avatar_name(g) for g in self.groups}
         self.unsorted = next((g for g in self.groups if avatar_matching.unsorted(self.aliases[g])), None)
+        # A person may still have one original group without an avatar name.
+        unnamed = [g for g, alias in self.aliases.items() if not alias.strip()]
         self.candidate_source = self.unsorted
+        if self.unsorted is None and len(unnamed) == 1:
+            self.candidate_source = unnamed[0]
         self.for_avatar.setVisible(self.candidate_source is not None and self.candidate_source != group
                                    and not avatar_matching.unsorted(self.aliases[group]))
         self.for_avatar.setToolTip(f"{self.pane.avatar_title(group)}  #{group}")

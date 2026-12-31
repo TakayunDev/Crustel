@@ -2845,6 +2845,12 @@ class QtGuiTests(TestCase):
         editor.hide_targets()
 
     def test_choose_unsorted_faces_for_specific_avatar(self):
+        self.check_avatar_candidates("未分類")
+
+    def test_avatar_candidates_from_one_unnamed_group(self):
+        self.check_avatar_candidates("")
+
+    def check_avatar_candidates(self, source_alias):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.avatar_editor import AvatarTargetReview
         pane = self.win.classifier
@@ -2856,7 +2862,10 @@ class QtGuiTests(TestCase):
             fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
         fg.rename_groups(self.settings, [1, 2, 3], "Taka")
         fg.rename_avatar(self.settings, 1, "Egypt 1")
-        fg.rename_avatar(self.settings, 3, "未分類")
+        if source_alias:
+            fg.rename_avatar(self.settings, 3, source_alias)
+        else:
+            fg.rename_avatar(self.settings, 2, "Egypt 2")
         first, second, third = fg.albums(self.settings).faces[self.files[2]]
         for face in (first, second):
             fg.move_face(self.settings, face, 3)
