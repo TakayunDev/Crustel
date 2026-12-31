@@ -291,6 +291,7 @@
   "faces.review": "연속 얼굴 분류",
   "faces.different": "다른 사람",
   "faces.hold": "보류",
+  "faces.redo": "다시 실행",
   "faces.review_undo": "직전 작업 취소",
   "faces.different_list": "다른 사람 판정 관리",
   "faces.hide_different": "유사도순에서 다른 사람 숨기기",

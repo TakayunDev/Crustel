@@ -291,6 +291,7 @@
   "faces.review": "连续分类",
   "faces.different": "不同人",
   "faces.hold": "暂缓",
+  "faces.redo": "重做",
   "faces.review_undo": "撤销上一步",
   "faces.different_list": "管理不同人判定",
   "faces.hide_different": "按相似度排序时隐藏不同人",

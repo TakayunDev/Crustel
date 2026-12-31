@@ -2876,13 +2876,23 @@ class QtGuiTests(TestCase):
         self.assertEqual(drop.acceptProposedAction.call_count, 2)
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(len(pane.face_groups[3][1]), 2)
-        for expected in (2, 3, 1):
-            QTest.keyClick(editor.grid, Qt.Key_Z, Qt.ControlModifier)
-            self.assertIsNotNone(editor.pending, pane.log.toPlainText())
-            self.wait_for(lambda: editor.pending is None and len(pane.face_groups) == expected)
-        self.assertEqual(len(editor.choices), 3)
-        self.assertFalse(editor.history)
-        self.assertEqual(fg.albums(self.settings)[1], ("Raf", self.files))
+        final_faces = fg.albums(self.settings).faces
+        for cycle in range(2):
+            for expected in (2, 3, 1):
+                QTest.keyClick(editor.grid, Qt.Key_Z, Qt.ControlModifier)
+                self.assertIsNotNone(editor.pending, pane.log.toPlainText())
+                self.wait_for(lambda: editor.pending is None and len(pane.face_groups) == expected)
+            self.assertEqual(len(editor.choices), 3)
+            self.assertFalse(editor.history)
+            self.assertEqual(fg.albums(self.settings)[1], ("Raf", self.files))
+            self.assertTrue(editor.redo.isEnabled())
+            if cycle == 0:
+                for expected in (3, 2, 2):
+                    QTest.keyClick(editor.grid, Qt.Key_Y, Qt.ControlModifier)
+                    self.assertIsNotNone(editor.pending, pane.log.toPlainText())
+                    self.wait_for(lambda: editor.pending is None and len(pane.face_groups) == expected)
+                self.assertFalse(editor.redo.isEnabled())
+                self.assertEqual(fg.albums(self.settings).faces, final_faces)
         editor.suggest.click()
         self.wait_for(lambda: editor.job is None)
         editor.select_ids(editor.batches[1] | editor.batches[2])
@@ -2895,6 +2905,8 @@ class QtGuiTests(TestCase):
         editor.commit.click()
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(len(pane.face_groups), 2)
+        self.assertFalse(editor.future)
+        self.assertFalse(editor.redo.isEnabled())
 
     def test_face_review_keeps_reference_until_person_changes(self):
         from crustel.analysis import face_groups as fg

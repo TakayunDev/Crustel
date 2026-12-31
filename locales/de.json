@@ -291,6 +291,7 @@
   "faces.review": "Gesichter nacheinander prüfen",
   "faces.different": "Andere Person",
   "faces.hold": "Später",
+  "faces.redo": "Wiederholen",
   "faces.review_undo": "Letzte Aktion rückgängig",
   "faces.different_list": "Abgelehnte Paare verwalten",
   "faces.hide_different": "Abgelehnte Paare bei Ähnlichkeit ausblenden",

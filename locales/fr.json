@@ -291,6 +291,7 @@
   "faces.review": "Vérifier les visages en série",
   "faces.different": "Autre personne",
   "faces.hold": "Plus tard",
+  "faces.redo": "Rétablir",
   "faces.review_undo": "Annuler la dernière action",
   "faces.different_list": "Gérer les paires refusées",
   "faces.hide_different": "Masquer les paires refusées dans le tri par similarité",

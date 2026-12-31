@@ -291,6 +291,7 @@
   "faces.review": "Review faces in sequence",
   "faces.different": "Different person",
   "faces.hold": "Later",
+  "faces.redo": "Redo",
   "faces.review_undo": "Undo last action",
   "faces.different_list": "Manage different people",
   "faces.hide_different": "Hide rejected pairs in similarity order",

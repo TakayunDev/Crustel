@@ -59,10 +59,14 @@ class SelectionList(ImageList):
 class SelectionGrid(ImageGrid):
     model_class = SelectionList
     undoRequested = Signal()
+    redoRequested = Signal()
     dragStarted = Signal()
     dragFinished = Signal()
 
     def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Redo) or (event.key() == Qt.Key_Y and event.modifiers() == Qt.ControlModifier):
+            self.redoRequested.emit()
+            return
         if event.matches(QKeySequence.Undo):
             self.undoRequested.emit()
             return
@@ -95,6 +99,7 @@ class AvatarEditor(QWidget):
         self.pane = pane
         self.job = None
         self.history = []
+        self.future = []
         self.pending = None
         self.albums = None
         self.choices = []
@@ -110,6 +115,10 @@ class AvatarEditor(QWidget):
         self.undo = button("↶  Ctrl+Z", self.revert)
         self.undo.setToolTip(t("faces.review_undo"))
         self.undo.setEnabled(False)
+        self.redo = button("↷  Ctrl+Y", self.redo_edit)
+        self.redo.setToolTip(t("faces.redo"))
+        self.redo.setAccessibleName(t("faces.redo"))
+        self.redo.setEnabled(False)
         self.full = QCheckBox(t("faces.full_photo"))
         self.full.toggled.connect(self.change_view)
         self.photos = button(t("faces.photos"), self.finished.emit)
@@ -119,7 +128,7 @@ class AvatarEditor(QWidget):
         editing.setChecked(True)
         modes = row(self.photos, editing)
         modes.layout().setSpacing(2)
-        layout.addWidget(row(self.title, modes, self.full, self.undo))
+        layout.addWidget(row(self.title, modes, self.full, self.undo, self.redo))
         self.hint = label(t("faces.edit_hint"), muted=True)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
@@ -208,6 +217,7 @@ class AvatarEditor(QWidget):
             widget.installEventFilter(self)
         self.grid.selectionModel().selectionChanged.connect(self.update_count)
         self.grid.undoRequested.connect(self.revert)
+        self.grid.redoRequested.connect(self.redo_edit)
         # Don't reorder the grid between the two clicks of a double click.
         self.reference_timer = QTimer(self)
         self.reference_timer.setSingleShot(True)
@@ -215,7 +225,7 @@ class AvatarEditor(QWidget):
         self.grid.dragStarted.connect(self.reference_timer.stop)
         self.grid.clicked.connect(self.schedule_reference)
         self.grid.selectionModel().selectionChanged.connect(self.reference_timer.stop)
-        for key, callback in (("Ctrl+Z", self.revert), ("Esc", self.finished.emit)):
+        for key, callback in (("Ctrl+Z", self.revert), ("Ctrl+Y", self.redo_edit), ("Esc", self.finished.emit)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
@@ -263,6 +273,7 @@ class AvatarEditor(QWidget):
         self.adjust.setEnabled(ready and changed and 0 < count < len(self.choices))
         self.commit.setEnabled(ready and not changed)
         self.undo.setEnabled(bool(self.history) and self.job is None)
+        self.redo.setEnabled(bool(self.future) and self.job is None)
 
     def manual_mode(self):
         self.cancel_job()
@@ -389,6 +400,8 @@ class AvatarEditor(QWidget):
             if any(g not in self.albums or self.albums[g][0] != name for g, name in self.names.items()):
                 self.finished.emit()
             elif any(self.pane.avatar_name(g) != alias for g, alias in self.aliases.items()):
+                self.future.clear()
+                self.redo.setEnabled(False)
                 self.refresh_names()
             return
         group = self.pending
@@ -589,8 +602,12 @@ class AvatarEditor(QWidget):
         except Exception as error:
             self.pane.face_error(error)
             return
-        self.history.append((self.group, undo))
-        self.reload(target if isinstance(undo, face_groups.MergeUndo) else self.group)
+        self.record_edit(self.group, undo, target if isinstance(undo, face_groups.MergeUndo) else self.group)
+
+    def record_edit(self, source, undo, after):
+        self.history.append((source, undo, after))
+        self.future.clear()
+        self.reload(after)
 
     def can_edit(self):
         return (self.job is None and self.pending is None and self.pane.run_btn.isEnabled()
@@ -599,17 +616,31 @@ class AvatarEditor(QWidget):
     def revert(self):
         if not self.history or not self.can_edit():
             return
-        source, undo = self.history[-1]
+        source, undo, _ = self.history[-1]
         try:
             if isinstance(undo, face_groups.MergeUndo):
-                face_groups.undo_merge(self.pane.settings, undo)
+                redo = face_groups.undo_merge(self.pane.settings, undo, capture_redo=True)
             else:
-                face_groups.undo_distribution(self.pane.settings, undo)
+                redo = face_groups.undo_distribution(self.pane.settings, undo, capture_redo=True)
         except Exception as error:
             self.pane.face_error(error)
             return
-        self.history.pop()
+        self.future.append((self.history.pop(), redo))
         self.reload(source)
+
+    def redo_edit(self):
+        if not self.future or not self.can_edit():
+            return
+        edit, redo = self.future[-1]
+        _, undo, after = edit
+        try:
+            face_groups.redo_avatar_edit(self.pane.settings, undo, redo)
+        except Exception as error:
+            self.pane.face_error(error)
+            return
+        self.future.pop()
+        self.history.append(edit)
+        self.reload(after)
 
     def reload(self, group):
         self.pending = group

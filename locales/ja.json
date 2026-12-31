@@ -291,6 +291,7 @@
   "faces.review": "連続仕分け",
   "faces.different": "別人",
   "faces.hold": "保留",
+  "faces.redo": "やり直す",
   "faces.review_undo": "直前の操作を戻す",
   "faces.different_list": "別人判定の管理",
   "faces.hide_different": "類似順で別人判定済みを隠す",
