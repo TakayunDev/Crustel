@@ -4,6 +4,8 @@
 """Stable per-image and per-face IDs, with incremental grouping across images."""
 
 from contextlib import closing
+from hashlib import sha256
+import os
 from pathlib import Path
 import sqlite3
 from typing import NamedTuple
@@ -20,12 +22,23 @@ def database(directory):
     return path
 
 
-def image_keys(files, roots):
+def image_keys(files, roots, *, batch_stat=False):
     roots = sorted(enumerate(Path(p).absolute() for p in roots),
                    key=lambda pair: len(pair[1].parts), reverse=True)
+    directory = None
+    entries = {}
     for i, path in enumerate(files):
         path = path.absolute()
-        stat = local_stat(path)
+        # On Windows scandir carries size, timestamps and cloud attributes.
+        # Album paths are sorted, so one listing replaces thousands of opens.
+        if batch_stat and os.name == "nt" and directory != path.parent:
+            directory = path.parent
+            try:
+                with os.scandir(directory) as listing:
+                    entries = {entry.name: entry for entry in listing}
+            except OSError:
+                entries = {}
+        stat = local_stat(entries.get(path.name, path))
         if stat is None:
             continue
         for n, root in roots:
@@ -34,15 +47,26 @@ def image_keys(files, roots):
                 break
 
 
-def assign(vectors, previous, next_id, threshold=0.86):
+NAMED_CENTER_MIN = 0.75
+NAMED_EXAMPLE_MIN = 0.90
+MERGE_CENTER_MIN = 0.80
+
+
+def assign(vectors, previous, next_id, threshold=0.86, *, named=()):
     """Seed centroids from existing memberships, then assign only new pictures."""
     ids = list(dict.fromkeys(g for g in previous if g is not None))
     lookup = {g: i for i, g in enumerate(ids)}
     capacity = max(32, len(ids))
     sums = np.zeros((capacity, vectors.shape[1]), dtype=np.float32)
-    for group, vector in zip(previous, vectors):
+    examples = {}
+    for row, (group, vector) in enumerate(zip(previous, vectors)):
         if group is not None:
             sums[lookup[group]] += vector
+            if group in named:
+                examples.setdefault(lookup[group], []).append(row)
+    # Use only established members as examples, never predictions from this batch.
+    named_indices = np.array(list(examples), dtype=np.intp)
+    references = {}
     centers = sums / np.maximum(np.linalg.norm(sums, axis=1, keepdims=True), 1e-8)
     result = list(previous)
     for i, vector in enumerate(vectors):
@@ -50,7 +74,18 @@ def assign(vectors, previous, next_id, threshold=0.86):
             continue
         scores = np.einsum("ij,j->i", centers[:len(ids)], vector)
         best = int(scores.argmax()) if ids else 0
-        if not ids or scores[best] < threshold:
+        matched = bool(ids) and scores[best] >= threshold
+        if not matched and examples:
+            # Merged groups can contain several distinct looks. Require both
+            # a close individual match and support from the group centroid.
+            closest = -1.
+            for candidate in named_indices[scores[named_indices] >= NAMED_CENTER_MIN]:
+                if candidate not in references:
+                    references[candidate] = vectors[examples[candidate]]
+                similarity = np.einsum("ij,j->i", references[candidate], vector).max()
+                if similarity >= NAMED_EXAMPLE_MIN and similarity > closest:
+                    best, closest, matched = candidate, similarity, True
+        if not matched:
             best = len(ids)
             if best == len(sums):
                 sums = np.vstack((sums, np.zeros_like(sums)))
@@ -86,6 +121,7 @@ class Albums(dict):
         self.added = {}
         self.stamps = {}
         self.vectors = None
+        self.decisions = {}
 
     def remove_faces(self, group, path=None, face=None):
         self.representatives.pop(group, None)
@@ -154,6 +190,8 @@ class Albums(dict):
 
 
 def schema(db):
+    db.execute("CREATE TABLE IF NOT EXISTS face_decisions (model TEXT, source INTEGER, target INTEGER, "
+               "source_face INTEGER, target_face INTEGER, decision TEXT, PRIMARY KEY(model,source,target))")
     db.execute("CREATE TABLE IF NOT EXISTS members (model TEXT, path TEXT, size INTEGER, "
                "stamp INTEGER, group_id INTEGER, PRIMARY KEY(model,path))")
     db.execute("CREATE TABLE IF NOT EXISTS names (group_id INTEGER PRIMARY KEY, name TEXT)")
@@ -244,6 +282,12 @@ def classify_request(directory, args):
              rebuild=args.get("rebuild", False))
 
 
+def _next_group_id(db):
+    return db.execute("SELECT coalesce(max(group_id),0)+1 FROM "
+                      "(SELECT group_id FROM members UNION ALL SELECT group_id FROM names "
+                      "UNION ALL SELECT group_id FROM faces)").fetchone()[0]
+
+
 def classify(files, directory, model, roots, *, rebuild=False):
     from crustel.analysis.avatar_features import cache_version, load_detections
 
@@ -275,9 +319,7 @@ def classify(files, directory, model, roots, *, rebuild=False):
                 "JOIN images ON images.id=image_id WHERE model=? ORDER BY image_id,ordinal",
                 (model,)):
             prior.setdefault(image, []).append(((x, y, r, b), (group, fid, ordinal)))
-        start = db.execute("SELECT coalesce(max(group_id),0)+1 FROM "
-                           "(SELECT group_id FROM members UNION ALL SELECT group_id FROM names "
-                           "UNION ALL SELECT group_id FROM faces)").fetchone()[0]
+        start = _next_group_id(db)
         entries = [(i, n, face) for i in indexed for n, face in enumerate(rows.get(i, ()))]
         matches = {}
         for i, key in indexed.items():
@@ -292,7 +334,9 @@ def classify(files, directory, model, roots, *, rebuild=False):
         groups = {}
         if entries:
             vectors = np.stack([face.vector for _, _, face in entries]).astype(np.float32)
-            groups = {(i, n): group for (i, n, _), group in zip(entries, assign(vectors, previous, start))}
+            named = {g for g, in db.execute("SELECT group_id FROM names WHERE trim(name) != ''")}
+            assigned = assign(vectors, previous, start, named=named)
+            groups = {(i, n): group for (i, n, _), group in zip(entries, assigned)}
         for i, key in indexed.items():
             if i not in rows or (key in old and i not in refresh and not rebuild and not stale):
                 continue
@@ -331,6 +375,49 @@ def _face_model(settings):
     return getattr(settings, "face_model", "") or settings.tag_model
 
 
+def _decisions(db, model):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='face_decisions'").fetchone():
+        return {}
+    # Group numbers can be reused. Only retain decisions while both original
+    # groups still contain their identifying face.
+    return {(s, t): action for s, t, action in db.execute(
+        "SELECT source,target,decision FROM face_decisions d "
+        "JOIN faces a ON a.id=d.source_face AND a.group_id=d.source "
+        "JOIN faces b ON b.id=d.target_face AND b.group_id=d.target "
+        "WHERE d.model=? ORDER BY d.rowid", (model,))}
+
+
+def clear_decisions(settings, albums, pairs):
+    model = _face_model(settings)
+    pairs = tuple(pairs)
+    with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
+        db.executemany("DELETE FROM face_decisions WHERE model=? AND source=? AND target=?",
+                       ((model, *pair) for pair in pairs))
+    for pair in pairs:
+        albums.decisions.pop(pair, None)
+
+
+def set_decision(settings, albums, pair, action):
+    if action is None:
+        return clear_decisions(settings, albums, [pair])
+    if action not in ("different", "hold"):
+        raise ValueError(action)
+    model = _face_model(settings)
+    with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        schema(db)
+        ids = []
+        for group in pair:
+            fid = next(f.id for path in albums[group][1] for f in albums.faces.get(path, ()) if f.group == group)
+            if not db.execute("SELECT 1 FROM faces JOIN images ON image_id=images.id "
+                              "WHERE faces.id=? AND group_id=? AND model=?", (fid, group, model)).fetchone():
+                raise ValueError("Face groups changed. Reload the library and try again.")
+            ids.append(fid)
+        db.execute("INSERT OR REPLACE INTO face_decisions VALUES (?,?,?,?,?,?)", (model, *pair, *ids, action))
+    albums.decisions.pop(pair, None)
+    albums.decisions[pair] = action
+
+
 def albums(settings):
     archive = Path(settings.db_path())
     path = database(archive.parent)
@@ -339,6 +426,7 @@ def albums(settings):
         return result
     with closing(sqlite3.connect(path)) as db:
         old = memberships(db, _face_model(settings))
+        result.decisions = _decisions(db, _face_model(settings))
         names = dict(db.execute("SELECT group_id,name FROM names"))
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='face_pins'").fetchone():
             result.pins = dict(db.execute("SELECT p.group_id,face_id FROM face_pins p "
@@ -362,7 +450,7 @@ def albums(settings):
         if not relative or ":" in relative or "\\" in relative or ".." in relative.split("/") or relative.startswith("/"):
             continue
         files.append(roots[int(prefix[1:])] / relative)
-    for i, key in image_keys(files, roots):
+    for i, key in image_keys(files, roots, batch_stat=len(files) >= 128):
         photo = files[i]
         if key in images:
             result.added[photo] = images[key]
@@ -379,17 +467,19 @@ def albums(settings):
     return result
 
 
-def group_vectors(settings, albums):
+def _cached_faces(settings, albums, *, group=None):
     """Read existing embeddings only. Match by box, never by photo alone."""
     from crustel.analysis.avatar_features import cache_version, unpack
 
     path = settings.cache_path() / "avatar_features.sqlite3"
     if not path.is_file() or path.is_symlink():
-        return {}
+        return
     version = cache_version(_face_model(settings), getattr(settings, "face_detector", None))
-    totals = {}
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
-        for photo, (stamp, size) in albums.stamps.items():
+        for photo in albums.stamps if group is None else albums[group][1]:
+            if photo not in albums.stamps:
+                continue
+            stamp, size = albums.stamps[photo]
             row = db.execute("SELECT vector FROM avatar_features WHERE model=? AND path=? AND stamp=? AND size=?",
                              (version, str(photo), stamp, size)).fetchone()
             if not row:
@@ -398,16 +488,72 @@ def group_vectors(settings, albums):
                                  ("v2:" + _face_model(settings), str(photo), stamp, size)).fetchone()
             if not row or not row[0]:
                 continue
-            groups = {face.box: face.group for face in albums.faces[photo]}
+            faces = {face.box: face for face in albums.faces[photo] if group is None or face.group == group}
             for detection in unpack(row[0]):
-                group = groups.get(detection.box)
-                if group is None:
-                    continue
-                if group not in totals:
-                    totals[group] = detection.vector.astype(np.float32)
-                else:
-                    totals[group] += detection.vector
+                face = faces.pop(detection.box, None)
+                if face is not None:
+                    yield face, detection.vector.astype(np.float32)
+
+
+def group_vectors(settings, albums):
+    totals = {}
+    for face, vector in _cached_faces(settings, albums):
+        if face.group not in totals:
+            totals[face.group] = vector
+        else:
+            totals[face.group] += vector
     return totals
+
+
+class MergeCandidate(NamedTuple):
+    source: int
+    target: int
+    similarity: float
+    automatic: bool
+
+
+def suggest_merges(settings, albums):
+    """Score intact groups against a fixed set of named groups, without inference."""
+    from collections import Counter
+    model = _face_model(settings)
+    path = database(settings.cache_path())
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+        counts = Counter(g for g, in db.execute(
+            "SELECT group_id FROM faces JOIN images ON image_id=images.id WHERE model=?", (model,)))
+        excluded = {g for g, in db.execute("SELECT group_id FROM members WHERE model=?", (model,))}
+    vectors = {}
+    for face, vector in _cached_faces(settings, albums):
+        norm = np.linalg.norm(vector)
+        if np.isfinite(norm) and norm > 0:
+            vectors.setdefault(face.group, []).append(vector / norm)
+    # Partial named groups still compete, but never move an unscored source face.
+    samples = {g: np.stack(v) for g, v in vectors.items() if g in albums}
+    named = [g for g in samples if albums[g][0].strip()]
+    sources = [g for g in samples if not albums[g][0].strip()
+               and len(samples[g]) == counts[g] and g not in excluded]
+    if not named or not sources:
+        return []
+    centers = np.stack([samples[g].mean(axis=0) for g in named])
+    centers /= np.maximum(np.linalg.norm(centers, axis=1, keepdims=True), 1e-8)
+    results = []
+    for group in sources:
+        scores = np.einsum("ij,kj->ik", samples[group], centers)
+        winners = scores.argmax(axis=1)
+        if not np.all(winners == winners[0]):
+            continue
+        target = named[winners[0]]
+        if albums.decisions.get((group, target)) == "different":
+            continue
+        top = scores[:, winners[0]]
+        minimum = float(top.min())
+        if minimum < .78:
+            continue
+        margin = len(named) == 1 or np.all(top - np.partition(scores, -2, axis=1)[:, -2] >= .03)
+        automatic = (group not in albums.pins and minimum >= MERGE_CENTER_MIN and margin
+                     and all(np.einsum("ij,j->i", samples[target], v).max() >= .88
+                             for v in samples[group]))
+        results.append(MergeCandidate(group, target, minimum, bool(automatic)))
+    return sorted(results, key=lambda c: (not c.automatic, -c.similarity, c.source))
 
 
 def similarity_scores(vectors, anchor):
@@ -452,6 +598,108 @@ def delete_faces(settings, group, face=None):
                    "(SELECT 1 FROM members WHERE group_id=?)", (group, group, group))
 
 
+def avatar_scores(settings, albums, group, anchor):
+    vectors = {face.id: vector for face, vector in _cached_faces(settings, albums, group=group)}
+    return similarity_scores(vectors, anchor)
+
+
+def avatar_candidates(settings, albums, group):
+    """Preview clusters without writing anything. Keep unscored faces in the source."""
+    rows = list(_cached_faces(settings, albums, group=group))
+    if len(rows) < 2:
+        return []
+    vectors = np.stack([vector for _, vector in rows])
+    vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-8)
+    labels = assign(vectors, [None] * len(rows), 0)
+    clusters = {}
+    for (face, _), cluster in zip(rows, labels):
+        clusters.setdefault(cluster, set()).add(face.id)
+    return sorted(clusters.values(), key=len, reverse=True)
+
+
+class AvatarUndo(NamedTuple):
+    database: Path
+    model: str
+    source: int
+    targets: tuple
+    created: bool
+    moved: set
+    pin: object
+    signature: bytes
+
+
+def _avatar_state(db, model, groups):
+    db.execute("CREATE TEMP TABLE chosen (id INTEGER PRIMARY KEY)")
+    db.executemany("INSERT INTO chosen VALUES (?)", ((g,) for g in groups))
+    names = db.execute("SELECT * FROM names WHERE group_id IN chosen ORDER BY group_id").fetchall()
+    pins = db.execute("SELECT * FROM face_pins WHERE group_id IN chosen ORDER BY group_id").fetchall()
+    return _merge_signature((_merge_state(db, model), names, pins))
+
+
+def split_avatar(settings, albums, group, selected):
+    return distribute_faces(settings, albums, group, [selected]).targets[0]
+
+
+def distribute_faces(settings, albums, group, batches, destination=None):
+    """Commit disjoint selections together, leaving the source group intact."""
+    batches = [set(batch) for batch in batches]
+    ids = set().union(*batches)
+    expected = {f.id: (f.image_id, *f.box) for path in albums[group][1]
+                for f in albums.faces.get(path, ()) if f.group == group}
+    if (not ids or not all(batches) or len(ids) != sum(map(len, batches))
+            or not ids < expected.keys()):
+        raise ValueError("Select some but not all faces in the group.")
+    model = _face_model(settings)
+    path = database(settings.cache_path())
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        schema(db)
+        current = {fid: tuple(row) for fid, *row in db.execute(
+            "SELECT faces.id,image_id,x0,y0,x1,y1 FROM faces JOIN images ON image_id=images.id "
+            "WHERE group_id=? AND model=?", (group, model))}
+        name = albums[group][0]
+        saved = db.execute("SELECT name FROM names WHERE group_id=?", (group,)).fetchone()
+        if (saved or ("",))[0] != name or any(current.get(fid) != box for fid, box in expected.items()):
+            raise ValueError("Face group changed. Reload the library and try again.")
+        if destination is None:
+            first = _next_group_id(db)
+            targets = tuple(range(first, first + len(batches)))
+            if name:
+                db.executemany("INSERT INTO names VALUES (?,?)", ((g, name) for g in targets))
+        else:
+            if (len(batches) != 1 or destination == group or destination not in albums
+                    or not db.execute("SELECT 1 FROM faces f JOIN images i ON f.image_id=i.id "
+                                      "JOIN names n ON n.group_id=f.group_id WHERE i.model=? "
+                                      "AND f.group_id=? AND n.name=? LIMIT 1",
+                                      (model, destination, albums[destination][0])).fetchone()):
+                raise ValueError("Invalid destination face group")
+            targets = (destination,)
+        pin = db.execute("SELECT face_id FROM face_pins WHERE group_id=?", (group,)).fetchone()
+        for target, batch in zip(targets, batches):
+            db.executemany("UPDATE faces SET group_id=? WHERE id=?", ((target, fid) for fid in batch))
+            if pin and pin[0] in batch:
+                db.execute("DELETE FROM face_pins WHERE group_id=?", (group,))
+                db.execute("INSERT OR IGNORE INTO face_pins VALUES (?,?)", (target, pin[0]))
+        signature = _avatar_state(db, model, (group, *targets))
+        return AvatarUndo(path, model, group, targets, destination is None, ids, pin, signature)
+
+
+def undo_distribution(settings, undo):
+    path = database(settings.cache_path())
+    if path != undo.database or _face_model(settings) != undo.model or not path.is_file():
+        raise ValueError("Face library changed.")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if _avatar_state(db, undo.model, (undo.source, *undo.targets)) != undo.signature:
+            raise ValueError("Face groups changed. Reload the library and try again.")
+        db.executemany("UPDATE faces SET group_id=? WHERE id=?", ((undo.source, fid) for fid in undo.moved))
+        if undo.created:
+            db.executemany("DELETE FROM names WHERE group_id=?", ((g,) for g in undo.targets))
+        if undo.pin and undo.pin[0] in undo.moved:
+            db.execute("DELETE FROM face_pins WHERE face_id=?", undo.pin)
+            db.execute("INSERT INTO face_pins VALUES (?,?)", (undo.source, undo.pin[0]))
+
+
 def move_face(settings, face, target):
     """Reassign just one detection, rejecting a stale selection or another model."""
     model = _face_model(settings)
@@ -473,29 +721,106 @@ def move_face(settings, face, target):
             raise ValueError("Face changed. Reload the library and try again.")
 
 
+class MergeUndo(NamedTuple):
+    database: Path
+    model: str
+    groups: frozenset
+    target: int
+    members: list
+    faces: list
+    names: list
+    pins: list
+    merged: bytes
+
+
+def _merge_signature(state):
+    # Keep the stale-edit guard without copying a growing target into every undo entry.
+    return sha256(repr(state).encode("utf-8")).digest()
+
+
+def _merge_state(db, model):
+    members = db.execute("SELECT path,size,stamp,group_id FROM members WHERE model=? "
+                         "AND group_id IN chosen ORDER BY path", (model,)).fetchall()
+    faces = db.execute("SELECT f.id,image_id,x0,y0,x1,y1,group_id FROM faces f "
+                       "JOIN images i ON i.id=f.image_id WHERE model=? AND group_id IN chosen "
+                       "ORDER BY f.id", (model,)).fetchall()
+    return members, faces
+
+
 def merge(settings, groups, target):
     """Move whole groups within one model, including legacy and offline members."""
     chosen = set(groups)
     if target not in chosen or len(chosen) < 2:
         raise ValueError("Select at least two groups including the destination")
+    return _merge_groups(settings, {g: target for g in chosen if g != target})
+
+
+def merge_suggestions(settings, albums, candidates, *, include_review=False):
+    moves = {c.source: c.target for c in candidates if c.automatic or include_review}
+    if not moves or set(moves).intersection(moves.values()):
+        raise ValueError("Invalid merge selection")
+    return _merge_groups(settings, moves, albums)
+
+
+def _merge_groups(settings, moves, albums=None):
+    targets = set(moves.values())
+    chosen = set(moves) | targets
     model = _face_model(settings)
     with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
         db.execute("BEGIN IMMEDIATE")
         schema(db)
         db.execute("CREATE TEMP TABLE chosen (id INTEGER PRIMARY KEY)")
         db.executemany("INSERT INTO chosen VALUES (?)", ((g,) for g in chosen))
-        found = db.execute("SELECT group_id FROM members WHERE model=? AND group_id IN chosen "
-                           "UNION SELECT group_id FROM faces JOIN images ON images.id=faces.image_id "
-                           "WHERE images.model=? AND group_id IN chosen", (model, model))
-        if {g for g, in found} != chosen:
+        members, faces = _merge_state(db, model)
+        if {row[-1] for rows in (members, faces) for row in rows} != chosen:
             raise ValueError("Face groups changed. Reload the library and try again.")
-        db.execute("DELETE FROM chosen WHERE id=?", (target,))
+        if albums is not None:
+            expected = sorted((f.id, f.image_id, *f.box, f.group) for detections in albums.faces.values()
+                              for f in detections if f.group in moves)
+            current = dict(db.execute("SELECT group_id,name FROM names WHERE group_id IN chosen"))
+            if (any(row[-1] in moves for row in members) or expected != [r for r in faces if r[-1] in moves]
+                    or any(current.get(g, "") != albums[g][0] for g in chosen)
+                    or any(albums[g][0].strip() for g in moves)
+                    or any(not albums[g][0].strip() for g in targets)):
+                raise ValueError("Face groups changed. Reload the library and try again.")
+        db.executemany("DELETE FROM chosen WHERE id=?", ((g,) for g in targets))
+        names = db.execute("SELECT group_id,name FROM names WHERE group_id IN chosen").fetchall()
+        pins = db.execute("SELECT group_id,face_id FROM face_pins WHERE group_id IN chosen").fetchall()
+        if albums is not None and dict(pins) != {g: albums.pins[g] for g in moves if g in albums.pins}:
+            raise ValueError("A source group's pinned cover changed.")
         db.execute("DELETE FROM face_pins WHERE group_id IN chosen")
-        db.execute("UPDATE members SET group_id=? WHERE model=? AND group_id IN chosen", (target, model))
-        db.execute("UPDATE faces SET group_id=? WHERE group_id IN chosen AND "
-                   "image_id IN (SELECT id FROM images WHERE model=?)", (target, model))
+        moved_members = [(g, path) for path, _, _, g in members if g in moves]
+        moved_faces = [(row[-1], row[0]) for row in faces if row[-1] in moves]
+        db.executemany("UPDATE members SET group_id=? WHERE model=? AND path=?",
+                       ((moves[g], model, p) for g, p in moved_members))
+        db.executemany("UPDATE faces SET group_id=? WHERE id=?", ((moves[g], fid) for g, fid in moved_faces))
         db.execute("DELETE FROM names WHERE group_id IN chosen AND group_id NOT IN "
                    "(SELECT group_id FROM faces UNION SELECT group_id FROM members WHERE group_id IS NOT NULL)")
+        merged = tuple([(*row[:-1], moves.get(row[-1], row[-1])) for row in rows] for rows in (members, faces))
+        return MergeUndo(database(settings.cache_path()), model, frozenset(chosen), next(iter(moves.values())),
+                         moved_members, moved_faces, names, pins, _merge_signature(merged))
+
+
+def undo_merge(settings, undo):
+    """Restore only rows moved by the last merge, never overwrite newer edits."""
+    path = database(settings.cache_path())
+    if path != undo.database or _face_model(settings) != undo.model or not path.is_file():
+        raise ValueError("Face library changed.")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TEMP TABLE chosen (id INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO chosen VALUES (?)", ((g,) for g in undo.groups))
+        if _merge_signature(_merge_state(db, undo.model)) != undo.merged:
+            raise ValueError("Face groups changed. Reload the library and try again.")
+        # A new pin on a moved face would point outside its group after undo.
+        pins = {fid for fid, in db.execute("SELECT face_id FROM face_pins WHERE group_id IN chosen")}
+        if any(fid in pins for _, fid in undo.faces):
+            raise ValueError("Reset the new cover before undoing this merge.")
+        db.executemany("UPDATE members SET group_id=? WHERE model=? AND path=?",
+                       ((g, undo.model, name) for g, name in undo.members))
+        db.executemany("UPDATE faces SET group_id=? WHERE id=?", undo.faces)
+        db.executemany("INSERT OR IGNORE INTO names VALUES (?,?)", undo.names)
+        db.executemany("INSERT INTO face_pins VALUES (?,?)", undo.pins)
 
 
 def pin_face(settings, group, face_id):
@@ -513,5 +838,9 @@ def pin_face(settings, group, face_id):
 
 
 def rename(settings, group, name):
+    rename_groups(settings, [group], name)
+
+
+def rename_groups(settings, groups, name):
     with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
-        db.execute("INSERT OR REPLACE INTO names VALUES (?,?)", (group, name.strip()))
+        db.executemany("INSERT OR REPLACE INTO names VALUES (?,?)", ((g, name.strip()) for g in groups))

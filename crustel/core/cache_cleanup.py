@@ -189,6 +189,7 @@ def _face_database(path):
         "meta": "key value",
         "face_rescans": "image_id",
         "face_pins": "group_id face_id",
+        "face_decisions": "model source target source_face target_face decision",
     }
     try:
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
@@ -215,6 +216,10 @@ def cache_files(settings: LauncherSettings, kind: str):
         return
     if kind == "faces" and _face_database(root / "face_groups.sqlite3"):
         yield root / "face_groups.sqlite3"
+    if kind in ("faces", "results", "all"):
+        thumbnails = root / "face_thumbnails.sqlite3"
+        if _recognized_sqlite(thumbnails, "thumbnails", ["key", "pixels"]):
+            yield thumbnails
     if kind in ("models", "all"):
         repos = {model_repository(model) for model in TAG_MODELS}
         repos.update(SEMANTIC_MODELS)

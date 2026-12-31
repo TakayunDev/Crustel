@@ -9,6 +9,8 @@ Run **Faces** once to upgrade existing albums. Face positions are re-detected wi
 
 ## Browse and filter groups
 
+With the face list focused, use **Alt+Left** and **Alt+Right** to revisit selections. The mouse back and forward buttons work over the list. **Backspace** returns directly from avatars to people. Reloading face data clears the history of up to 40 steps.
+
 Use the magnifying glass to search by name or ID. Open **⋯** to filter by naming status or low photo count. Click the current sort label in the header to order by photo count, name, capture date, date added or group ID. ↑ means ascending and ↓ means descending. Capture dates use VRChat filenames when available and modification times otherwise. Face cards wrap by default. Use **⋯ → Grid** to toggle wrapping and Ctrl + wheel to resize them.
 
 [![Named face groups](images/faces-en.png)](images/faces-en.png)
@@ -22,11 +24,20 @@ Use **⋯** in the face list to set the merge warning threshold (default: fewer 
 
 ## Multiple avatars for one person
 
+Right-click a person or avatar and choose **Organize avatars**. In the viewer, click an avatar on the left to switch groups. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
+
+- Click a reference face to select matches at 86% similarity or higher. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
+- Drag to another avatar of the same person or use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
+- **Suggest groups** uses cached features. Choose a numbered candidate, adjust the selection and click **Update candidate**. Removed faces go to group 1, or group 2 if editing group 1. **Apply all splits** keeps group 1 and creates a separate avatar with the same name for each remaining group.
+- **Full photos** switches the thumbnails. Photos containing multiple faces retain individual crops. Double-click to view the original with the selected face marked.
+
 1. Name the first avatar with **F2**.
 2. Hover over another avatar in the face list and press **F3**.
 3. Select the named group and click **Save as another avatar of this person**. Only the name is copied. Both groups keep their IDs, covers and separate classifications. Enter and **Merge faces** merge the groups instead.
 
-This enables **⋯ → Include photos of avatars with the same name**. Select either avatar to see photos from both groups without duplicates. Ctrl-click another person to find photos of them together. Disable this option to view a single avatar. The name comparison ignores case and character width. Give different people distinct names. Renaming one group leaves the other names unchanged.
+Groups with the same name share one person card. The count excludes duplicate photos. Unnamed groups remain separate. Click a card for all photos, or click its number badge to choose avatars. Ctrl-click to select several. Choose **All** to reset the filter.
+
+Double-click a card or right-click **Manage avatars** to work with individual groups. Press **Backspace** or use the back button to return to people. **F2** renames all groups on a person card or just one group in the avatar view. The comparison ignores case and character width. Give different people distinct names in the avatar view.
 
 ## Name groups and remove detections
 

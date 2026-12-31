@@ -26,7 +26,8 @@ from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.collection.discoveries import level
 from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
-from crustel.core.app_logic import redownload_tag_model, stop_child_processes
+from crustel.core.app_logic import redownload_tag_model, scan_images_and_groups, stop_child_processes
+from crustel.collection.memory_collection import scan_library
 from crustel.core.config_manager import FACE_DETECTORS, SEMANTIC_MODELS, TRANSLATION_MODELS
 from crustel.core.config_manager import CONFIG_DIR, CPU_LITE_MODEL, LauncherSettings, cpu_capacity, cpu_slots, load_settings, save_settings, TAG_MODELS, THEMES
 from crustel.core.i18n_manager import set_language, t
@@ -289,6 +290,10 @@ class SingleWindowLauncher(QMainWindow):
         self.viewer.imageTrashed.connect(self.clean_library)
         self.classifier.classified.connect(self.clean_library)
         self.viewer.images_loaded.connect(self.check_new_images)
+        self.polling_images = False
+        self.image_timer = QTimer(self)
+        self.image_timer.timeout.connect(self.poll_images)
+        self.image_timer.start(5000)
         self.tutorial.finished.connect(self.check_new_images)
         self.viewer.similar.connect(self.picker.search)
         self.picker.openResults.connect(
@@ -326,12 +331,31 @@ class SingleWindowLauncher(QMainWindow):
             pane.toggle_window.connect(lambda pane=pane: self.toggle_panel(pane))
         horizontal.setSizes(self.DEFAULT_COLUMNS)
         vertical.setSizes(self.DEFAULT_PANELS)
+        self.face_grid_fitted = False
+        self.classifier.faces_changed.connect(self.fit_face_grid, Qt.QueuedConnection)
+        self.classifier.expand_faces.clicked.connect(self.fit_face_grid, Qt.QueuedConnection)
         box.addWidget(horizontal, 1)
         self.refresh_language()
         self.reload()
         self.restore_layout()
         if first_run:
             QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def fit_face_grid(self):
+        grid = self.classifier.face_strip
+        if (self.face_grid_fitted or not grid.isVisible() or not grid.isWrapping()
+                or self.sidebar.count() != 2):
+            return
+        self.face_grid_fitted = True
+        # The outer splitter can leave both lists at their minimum heights.
+        # Give the inner handle room to move on first display.
+        self.classifier.layout_box.activate()
+        minimum = self.classifier.minimumSizeHint().height()
+        picker, analysis = self.sidebar.sizes()
+        if analysis <= minimum:
+            extra = max(64, grid.sizeHint().height() - grid.minimumHeight())
+            target = minimum + extra
+            self.sidebar.setSizes([max(1, picker + analysis - target), target])
 
     def default_geometry(self):
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
@@ -346,9 +370,12 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.category_check.setChecked(store.value("analysis/categories", True, type=bool))
         mode = self.classifier.category_mode
         mode.setCurrentIndex(max(0, mode.findData(store.value("analysis/categoryView", "standard"))))
-        expanded = store.value("analysis/faceGrid", False, type=bool)
+        expanded = store.value("analysis/faceGrid", True, type=bool)
+        order = self.classifier.face_order
+        order.setCurrentIndex(max(0, order.findData(store.value("analysis/faceOrder", "photos"))))
         self.classifier.expand_faces.setChecked(expanded)
-        self.classifier.face_strip.expand(expanded, store.value("analysis/faceSize", 96, type=int))
+        self.classifier.face_strip.grid_height = store.value("analysis/faceHeight", 0, type=int)
+        self.classifier.toggle_face_grid(store.value("analysis/faceSize", 96, type=int))
         self.classifier.faces.setChecked(store.value("analysis/expanded", True, type=bool))
         self.classifier.face_minimum.setValue(store.value("analysis/minimumPhotos", 3, type=int))
         self.classifier.hide_sparse.setChecked(store.value("analysis/hideSparse", False, type=bool))
@@ -357,6 +384,8 @@ class SingleWindowLauncher(QMainWindow):
         self.classifier.update_location()
         self.viewer.translate_tags.setChecked(store.value("viewer/translateTags", False, type=bool))
         self.viewer.face_toggle.setChecked(store.value("viewer/face_boxes", True, type=bool))
+        self.viewer.photo_order = store.value("viewer/photoOrder", "", type=str)
+        self.viewer.folder_order = store.value("viewer/folderOrder", "", type=str)
         geometry = store.value("main")
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
@@ -375,6 +404,10 @@ class SingleWindowLauncher(QMainWindow):
         store.setValue("analysis/categoryView", self.classifier.category_mode.currentData())
         store.setValue("analysis/faces", self.classifier.face_check.isChecked())
         store.setValue("analysis/faceGrid", self.classifier.expand_faces.isChecked())
+        store.setValue("analysis/faceOrder", self.classifier.face_order.currentData())
+        store.setValue("viewer/photoOrder", self.viewer.photo_order)
+        store.setValue("viewer/folderOrder", self.viewer.folder_order)
+        store.setValue("analysis/faceHeight", self.classifier.face_strip.grid_height)
         store.setValue("analysis/faceSize", self.classifier.face_strip.iconSize().width())
         store.setValue("analysis/categoriesExpanded", self.classifier.location.isChecked())
         store.setValue("analysis/expanded", self.classifier.faces.isChecked())
@@ -396,6 +429,8 @@ class SingleWindowLauncher(QMainWindow):
 
     def reset_layout(self):
         self.layout_store.clear()
+        self.classifier.face_strip.grid_height = 0
+        self.classifier.toggle_face_grid()
         self.layout_store.sync()
         for pane in self.panels:
             if pane.isWindow():
@@ -508,7 +543,8 @@ class SingleWindowLauncher(QMainWindow):
             (self.translation_menu, "cache.translation_all",
              lambda: self.delete_cache("translation_all"), ""),
             (self.file_menu, "menu.reset_layout", self.reset_layout, ""),
-            (self.help_menu, "menu.manual", open_manual, "F1"),
+            (self.help_menu, "menu.quick_help", self.quick_help, "F1"),
+            (self.help_menu, "menu.manual", open_manual, ""),
             (self.help_menu, "menu.tutorial", self.tutorial.show, "Shift+F1"),
             (self.help_menu, "menu.licenses", self.licenses, ""),
             (self.help_menu, "menu.about", self.about, ""),
@@ -523,6 +559,14 @@ class SingleWindowLauncher(QMainWindow):
 
         self.cache_menu.addMenu(self.translation_menu)
         self.file_menu.insertMenu(self.actions_by_key["menu.reset_layout"], self.cache_menu)
+
+    def quick_help(self):
+        focus = QApplication.focusWidget()
+        for pane in (self.classifier, self.picker, self.viewer):
+            if focus is pane or (focus and pane.isAncestorOf(focus)):
+                pane.show_help()
+                return
+        self.viewer.show_help()
 
     def cache_busy(self, kind):
         if (kind in ("models", "results") or kind.startswith("translation_")) \
@@ -795,6 +839,7 @@ class SingleWindowLauncher(QMainWindow):
         self.tutorial.settings_saved()
 
     def reload(self):
+        self.image_stamps = {}
         if self.analysis_prompt is not None:
             self.analysis_prompt.reject()
         self.update_info()
@@ -815,6 +860,66 @@ class SingleWindowLauncher(QMainWindow):
         self.cleanup_job = self.tasks.run(
             lambda: prune_library(db, roots, files), lambda _: None,
             lambda error: self.classifier.log.appendPlainText(str(error)))
+
+    def can_poll_images(self):
+        return (self.settings.auto_analyze and self.settings.image_roots
+                and self.viewer.collection.ready and not self.tags_loading
+                and self.classifier.run_btn.isEnabled() and not self.tutorial.isVisible()
+                and self.analysis_prompt is None and not self.tasks.closed)
+
+    def poll_images(self):
+        if self.polling_images or not self.can_poll_images():
+            return
+        self.polling_images = True
+        viewer = self.viewer
+        generation = viewer.scan_id
+        files = viewer.all_image_files
+        roots, cache = self.settings.image_roots, self.settings.cache_path()
+        previous = self.image_stamps
+        sort_data = {}
+
+        def stopped():
+            return self.tasks.closed or generation != viewer.scan_id
+
+        def scan():
+            known = set(files)
+            stamps = {}
+            _, labels, _ = scan_images_and_groups(roots)
+            for path in labels.keys() - known:
+                if stopped():
+                    return {}, {}, {}
+                try:
+                    if is_local_file(path):
+                        stat = path.stat()
+                        if stat.st_size:
+                            stamps[path] = (stat.st_size, stat.st_mtime_ns)
+                except OSError:
+                    continue
+            # Wait for copies to settle before handing the directory to the classifier.
+            stable = sorted(path for path, stamp in stamps.items() if previous.get(path) == stamp)
+            if not stable:
+                return stamps, {}, {}
+            info = scan_library(stable, cache, stopped, lambda _: None,
+                                self.tasks.limits.headers, sort_data=sort_data)
+            return stamps, labels, info
+
+        def loaded(result):
+            self.polling_images = False
+            if stopped() or files is not viewer.all_image_files or not self.can_poll_images():
+                return
+            self.image_stamps, labels, info = result
+            if info:
+                viewer.sort_data.update(sort_data)
+                viewer.add_images(labels, info)
+                if any(path.absolute() not in viewer._tag_index for path in info):
+                    self.classifier.start()
+
+        def failed(error):
+            self.polling_images = False
+            if not stopped():
+                viewer.log.appendPlainText(str(error))
+
+        self.tasks.run(scan, loaded, failed)
 
     def check_new_images(self):
         if (self.pending_index is None
@@ -919,6 +1024,7 @@ class SingleWindowLauncher(QMainWindow):
             super().mousePressEvent(event)
 
     def closeEvent(self, event):
+        self.image_timer.stop()
         self.save_layout()
         for pane in self.panels:
             if pane.isWindow():

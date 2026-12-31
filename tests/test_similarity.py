@@ -17,6 +17,32 @@ from crustel.core.app_logic import SimilaritySession, run_similar_search_process
 
 
 class SimilarityTests(TestCase):
+    def test_named_face_fallback_requires_a_close_example_across_looks(self):
+        from crustel.analysis.face_groups import assign
+
+        # The centroid is at 0.76, but one established example matches exactly.
+        x = 2 * .76**2 - 1
+        vectors = np.array([[1, 0], [x, np.sqrt(1 - x*x)], [1, 0]], np.float32)
+        self.assertEqual(assign(vectors, [7, 7, None], 8, named={7}), [7, 7, 7])
+        # A centroid at 0.82 cannot compensate for a best example at 0.89.
+        vectors = np.array([[x, np.sqrt(1 - x*x)] for x in (.89, .74, 1)], np.float32)
+        self.assertEqual(assign(vectors, [7, 7, None], 8, named={7}), [7, 7, 8])
+
+    def test_named_face_examples_only_supplement_uncertain_centroids(self):
+        from crustel.analysis.face_groups import assign
+
+        # Two distinct looks in one merged group, centroid similarity ~0.82.
+        vectors = np.array([[1, 0, 0], [.36, .933, 0], [1, 0, 0]], np.float32)
+        previous = [7, 7, None]
+        self.assertEqual(assign(vectors, previous, 8), [7, 7, 8])
+        self.assertEqual(assign(vectors, previous, 8, named={7}), [7, 7, 7])
+        # A confident centroid match still wins over an individual example.
+        other = np.insert(vectors, 2, [.9, 0, .436], axis=0)
+        self.assertEqual(assign(other, [7, 7, 8, None], 9, named={7}), [7, 7, 8, 8])
+        # An isolated outlier cannot pull a face into a dissimilar group.
+        vectors[1] = [0, 1, 0]
+        self.assertEqual(assign(vectors, previous, 8, named={7}), [7, 7, 8])
+
     def test_face_batches_reuse_negative_results_and_retry_unreadable_files(self):
         from crustel.analysis import avatar_features, face_groups
         from crustel.core.config_manager import LauncherSettings
@@ -71,10 +97,19 @@ class SimilarityTests(TestCase):
                 with self.assertRaises(ValueError):
                     fg.merge(settings, [1, 2, 99], 1)
                 self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1, 2, 3})
-                fg.merge(settings, [1, 2, 3], 1)
+                undo = fg.merge(settings, [1, 2, 3], 1)
                 self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1})
                 self.assertEqual(set(fg.memberships(db, "other").values()), {1, 2, 3})
                 self.assertEqual(db.execute("SELECT name FROM names WHERE group_id=2").fetchone(), ("other name",))
+                fg.undo_merge(settings, undo)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1, 2, 3})
+                first = fg.merge(settings, [1, 2], 1)
+                last = fg.merge(settings, [1, 3], 1)
+                with self.assertRaises(ValueError):
+                    fg.undo_merge(settings, first)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1})
+                fg.undo_merge(settings, last)
+                self.assertEqual(set(fg.memberships(db, settings.tag_model).values()), {1, 3})
 
     def test_multiple_faces_preserve_legacy_names_and_individual_ids(self):
         import sqlite3

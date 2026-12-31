@@ -22,6 +22,10 @@ class ImageTagTests(TestCase):
         self.assertEqual(matching_images(index, ("sky", "night"), paths), [(b, .6), (a, .4)])
         self.assertEqual(matching_images(index, ("sky", "night", "moon"), paths), [(b, .6)])
         self.assertEqual(matching_images(index, ("sky", "snow"), paths), [])
+        self.assertEqual(matching_images(index, ("sky", "-moon"), paths), [(a, .99)])
+        self.assertEqual(matching_images(index, "-moon", paths), [(a, 0)])
+        index[d] = {}
+        self.assertEqual(matching_images(index, ("-moon", "-night"), paths), [(d, 0)])
 
     def test_ctrl_click_toggles_tags_and_plain_click_replaces_them(self):
         from crustel.ui.ui_panes import ViewerPane

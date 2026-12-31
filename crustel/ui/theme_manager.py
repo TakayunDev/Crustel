@@ -208,17 +208,19 @@ def apply_theme(app, theme="system"):
         }}
         QPushButton#tagMore:pressed {{ background: {border}; }}
         QLabel#crumbCount {{ background: {bg}; border-radius: 8px; padding: 2px 7px; }}
-        QLabel#helpIcon {{
-            color: {muted}; border: 1px solid {muted}; border-radius: 9px;
+        QPushButton#helpIcon {{
+            color: {muted}; border: 1px solid {muted}; border-radius: 12px; padding: 0;
             font-size: 12px; font-weight: 600;
         }}
-        QLabel#helpIcon:hover {{ background: {hover}; color: {link}; border-color: {link}; }}
+        QPushButton#helpIcon:hover, QPushButton#helpIcon:focus {{ background: {hover}; color: {link}; border-color: {link}; }}
         QLabel#levelToast {{
             background: {card}; color: {fg}; border: 2px solid {link};
             border-radius: 10px; padding: 12px 18px 19px;
         }}
         QLabel[heading="true"] {{ font-weight: 600; font-size: 17px; }}
         QSplitter::handle {{ background: {bg}; }}
+        QSplitter#faceSplitter::handle:enabled {{ background: {muted}; margin: 2px 35px; border-radius: 2px; }}
+        QSplitter#faceSplitter::handle:hover {{ background: {accent}; }}
         QScrollBar {{ background: transparent; border: none; margin: 0; }}
         QScrollBar:vertical {{ width: 14px; }}
         QScrollBar:horizontal {{ height: 14px; }}

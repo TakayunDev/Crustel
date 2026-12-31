@@ -7,7 +7,7 @@ import re
 from unicodedata import normalize
 
 
-def _key(text):
+def name_key(text):
     return normalize("NFKC", text).strip().casefold()
 
 
@@ -20,9 +20,9 @@ def resolve(query, albums, files):
     names = defaultdict(list)
     for group, (name, _) in albums.items():
         if name.strip():
-            names[_key(name)].append(group)
+            names[name_key(name)].append(group)
 
-    text = _key(query)
+    text = name_key(query)
     # Prefer longer names (e.g. a full name over its prefix). Do not treat a
     # single letter in an ordinary sentence as a name unless marked with @.
     by_initial = defaultdict(list)
