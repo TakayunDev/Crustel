@@ -603,18 +603,21 @@ def avatar_scores(settings, albums, group, anchor):
     return similarity_scores(vectors, anchor)
 
 
-def avatar_candidates(settings, albums, group):
+def avatar_candidates(settings, albums, group, threshold=0.86, cached=None):
     """Preview clusters without writing anything. Keep unscored faces in the source."""
-    rows = list(_cached_faces(settings, albums, group=group))
-    if len(rows) < 2:
-        return []
-    vectors = np.stack([vector for _, vector in rows])
-    vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-8)
-    labels = assign(vectors, [None] * len(rows), 0)
+    if cached is None:
+        rows = list(_cached_faces(settings, albums, group=group))
+        if len(rows) < 2:
+            return None, []
+        vectors = np.stack([vector for _, vector in rows])
+        vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-8)
+        cached = [face.id for face, _ in rows], vectors
+    ids, vectors = cached
+    labels = assign(vectors, [None] * len(ids), 0, threshold)
     clusters = {}
-    for (face, _), cluster in zip(rows, labels):
-        clusters.setdefault(cluster, set()).add(face.id)
-    return sorted(clusters.values(), key=len, reverse=True)
+    for fid, cluster in zip(ids, labels):
+        clusters.setdefault(cluster, set()).add(fid)
+    return cached, sorted(clusters.values(), key=len, reverse=True)
 
 
 class AvatarUndo(NamedTuple):

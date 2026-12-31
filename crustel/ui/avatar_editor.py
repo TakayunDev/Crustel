@@ -15,7 +15,7 @@ from crustel.analysis import face_groups
 from crustel.analysis.face_query import name_key
 from crustel.core.i18n_manager import t
 from crustel.ui.image_grid import ImageGrid, ImageList, Photo, decode
-from crustel.ui.qt_support import ThemedComboBox, button, label, row
+from crustel.ui.qt_support import button, label, row
 
 
 def preview_photo(parent, tasks, title, path, faces):
@@ -143,25 +143,56 @@ class AvatarEditor(QWidget):
         self.edge_scroll.timeout.connect(self.scroll_targets)
         self.grid.dragStarted.connect(self.show_targets)
         self.grid.dragFinished.connect(self.hide_targets)
-        self.suggest = button(t("faces.propose"), self.propose)
-        self.candidates = ThemedComboBox()
-        self.candidates.currentIndexChanged.connect(self.pick_batch)
-        self.commit = button(t("faces.apply_proposal"), self.apply_proposal, True)
-        self.commit.setToolTip(t("faces.apply_hint"))
-        self.adjust = button(t("faces.adjust_batch"), self.adjust_batch)
-        self.preview_bar = row(self.candidates, self.adjust, self.commit)
-        layout.addWidget(self.preview_bar)
+        self.manual = button(t("faces.select_similar"), self.manual_mode)
+        self.suggest = button(t("faces.auto_split"), self.propose)
+        for tab in (self.manual, self.suggest):
+            tab.setCheckable(True)
+            tab.setAutoExclusive(True)
+        self.manual.setChecked(True)
+        self.clear = button(t("faces.deselect"), self.reset_selection)
+        layout.addWidget(row(self.manual, self.suggest, None, self.clear))
+        self.prompt = label(t("faces.choose_reference"), muted=True)
+        self.prompt.setWordWrap(True)
+        layout.addWidget(self.prompt)
+        self.reference = ImageGrid(pane.tasks, size=52)
+        self.reference.setFixedSize(82, 108)
+        self.reference.setFocusPolicy(Qt.NoFocus)
+        self.reference.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.threshold = QSlider(Qt.Horizontal)
         self.threshold.setRange(1, 100)
         self.threshold.setValue(86)
-        self.threshold.setAccessibleName(t("faces.split_similar"))
-        self.threshold.setToolTip(t("faces.split_similar"))
-        self.threshold.setEnabled(False)
+        self.threshold.setAccessibleName(t("faces.minimum_similarity"))
         self.percent = label("86%")
         self.percent.setMinimumWidth(self.percent.fontMetrics().horizontalAdvance("100%"))
         self.threshold.valueChanged.connect(self.apply_threshold)
-        self.clear = button(t("faces.deselect"), self.reset_selection)
-        layout.addWidget(row(self.suggest, self.threshold, self.percent, self.clear))
+        self.similarity_bar = row(self.reference, label(t("faces.minimum_similarity")),
+                                  label(t("faces.broad")), self.threshold, label(t("faces.strict")), self.percent)
+        layout.addWidget(self.similarity_bar)
+        self.detail = QSlider(Qt.Horizontal)
+        self.detail.setRange(60, 98)
+        self.detail.setValue(86)
+        self.detail.setAccessibleName(t("faces.split_detail"))
+        self.detail.valueChanged.connect(self.queue_proposal)
+        self.recalculate = QTimer(self)
+        self.recalculate.setSingleShot(True)
+        self.recalculate.timeout.connect(self.calculate_proposal)
+        self.detail_bar = row(label(t("faces.split_detail")), label(t("faces.fewer")), self.detail,
+                              label(t("faces.more")))
+        layout.addWidget(self.detail_bar)
+        self.summary = label()
+        self.summary.setWordWrap(True)
+        self.candidates = ImageGrid(pane.tasks, size=64)
+        self.candidates.fit_width = False
+        self.candidates.setWrapping(False)
+        self.candidates.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.candidates.setFixedHeight(self.candidates.gridSize().height() + 24)
+        self.candidates.chosen.connect(self.pick_batch)
+        layout.addWidget(self.candidates)
+        self.commit = button("", self.apply_proposal, True)
+        self.commit.setToolTip(t("faces.apply_hint"))
+        self.adjust = button(t("faces.adjust_batch"), self.adjust_batch)
+        self.preview_bar = row(self.summary, self.adjust, self.commit)
+        layout.addWidget(self.preview_bar)
         self.count = label()
         self.count.setWordWrap(True)
         self.confirm = button("＋ " + t("faces.split"), self.save, True)
@@ -215,11 +246,29 @@ class AvatarEditor(QWidget):
         self.clear.setEnabled(bool(count or self.anchor or self.batches) and self.job is None)
         self.move.setEnabled(count > 0 and len(self.groups) > 1 and self.job is None)
         self.suggest.setEnabled(len(self.choices) > 1 and self.job is None)
-        index = self.candidates.currentIndex()
+        index = self.candidates.currentIndex().row()
         changed = 0 <= index < len(self.batches) and self.selected() != self.batches[index]
-        self.adjust.setEnabled(changed and 0 < count < len(self.choices))
-        self.commit.setEnabled(not changed and len(self.batches) > 1)
+        ready = self.job is None and not self.recalculate.isActive() and len(self.batches) > 1
+        self.adjust.setEnabled(ready and changed and 0 < count < len(self.choices))
+        self.commit.setEnabled(ready and not changed)
         self.undo.setEnabled(bool(self.history) and self.job is None)
+
+    def manual_mode(self):
+        self.cancel_job()
+        self.manual.setChecked(True)
+        self.reset_selection()
+
+    def update_controls(self):
+        automatic = self.suggest.isChecked()
+        self.grid.setDragEnabled(not automatic)
+        self.hint.setText(t("faces.apply_hint" if automatic else "faces.edit_hint"))
+        self.prompt.setVisible(not automatic and self.anchor is None)
+        self.similarity_bar.setVisible(not automatic and self.anchor is not None)
+        self.detail_bar.setVisible(automatic)
+        self.candidates.setVisible(automatic and bool(self.batches))
+        self.preview_bar.setVisible(automatic and bool(self.batches))
+        for widget in (self.move, self.confirm, self.clear):
+            widget.setVisible(not automatic)
 
     def reset_selection(self):
         self.grid.clearSelection()
@@ -230,6 +279,8 @@ class AvatarEditor(QWidget):
             self.distances = []
             self.threshold.setEnabled(False)
             self.populate({})
+        self.update_controls()
+        self.update_count()
 
     def apply_threshold(self):
         value = self.threshold.value()
@@ -245,11 +296,11 @@ class AvatarEditor(QWidget):
                                           QItemSelectionModel.ClearAndSelect)
 
     def schedule_reference(self):
-        if not self.batches and self.anchor is None and QApplication.keyboardModifiers() == Qt.NoModifier:
+        if self.manual.isChecked() and self.anchor is None and QApplication.keyboardModifiers() == Qt.NoModifier:
             self.reference_timer.start(QApplication.doubleClickInterval())
 
     def select_similar(self):
-        if self.batches or QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+        if self.suggest.isChecked() or QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
             return
         if self.anchor is not None or self.job is not None or len(self.grid.selectedIndexes()) != 1:
             return
@@ -271,7 +322,10 @@ class AvatarEditor(QWidget):
             self.choices.sort(key=lambda pair: (pair[1].id != anchor, -scores.get(pair[1].id, -2)))
             self.distances = [-scores[f.id] for _, f in self.choices[1:] if f.id in scores]
             self.populate(scores)
+            path, face = self.choices[0]
+            self.reference.images.replace([(t("faces.reference"), (path, face.box, True))])
             self.threshold.setEnabled(True)
+            self.update_controls()
             self.apply_threshold()
             self.grid.scrollToTop()
 
@@ -280,9 +334,9 @@ class AvatarEditor(QWidget):
             ready, lambda error: ready({}))
         self.update_count()
 
-
     def load(self, group, *, focus=True):
         self.cancel_job()
+        self.cached_vectors = None
         self.albums = albums = self.pane.face_groups
         self.group = group
         name = name_key(albums[group][0])
@@ -301,6 +355,8 @@ class AvatarEditor(QWidget):
         self.threshold.setEnabled(False)
         self.preview_bar.hide()
         self.choices = [(p, f) for p in albums[group][1] for f in albums.faces.get(p, ()) if f.group == group]
+        self.manual.setChecked(True)
+        self.update_controls()
         self.populate({})
         self.grid.scrollToTop()
         if focus:
@@ -322,7 +378,10 @@ class AvatarEditor(QWidget):
     def follow_selection(self, group):
         if (self.pending is None and self.albums is self.pane.face_groups
                 and group != self.group and group in self.groups):
+            automatic = self.suggest.isChecked()
             self.load(group, focus=False)
+            if automatic and len(self.choices) > 1:
+                self.propose()
 
     def show_targets(self):
         if self.destinations:
@@ -364,41 +423,63 @@ class AvatarEditor(QWidget):
             self.grid.selectionModel().setCurrentIndex(first, QItemSelectionModel.NoUpdate)
             self.grid.scrollTo(first, QAbstractItemView.PositionAtTop)
 
-    def propose(self):
+    def queue_proposal(self):
+        self.cancel_job()
         self.reset_selection()
-        self.grid.setEnabled(False)
-        self.full.setEnabled(False)
+        self.recalculate.start(180)
 
-        def ready(batches):
+    def propose(self):
+        self.cancel_job()
+        self.suggest.setChecked(True)
+        self.reset_selection()
+        self.calculate_proposal()
+
+    def calculate_proposal(self):
+        def ready(result):
             if self.job is not job:
                 return
             self.job = None
-            self.grid.setEnabled(True)
-            self.full.setEnabled(True)
-            self.update_count()
-            if len(batches) < 2:
-                self.count.setText(t("faces.no_proposal" if batches else "faces.no_vectors"))
+            self.cached_vectors, batches = result
+            if not batches:
+                self.reset_selection()
+                self.count.setText(t("faces.no_vectors"))
                 return
             batches[0].update({f.id for _, f in self.choices}.difference(*batches))
             self.batches = batches
-            self.show_batches()
+            self.show_batches(min(1, len(batches) - 1))
 
         self.job = job = self.pane.tasks.run(
-            partial(face_groups.avatar_candidates, self.pane.settings, self.albums, self.group),
-            ready, lambda error: ready([]))
-        self.update_count()
+            partial(face_groups.avatar_candidates, self.pane.settings, self.albums, self.group,
+                    self.detail.value() / 100, self.cached_vectors),
+            ready, lambda error: ready((None, [])))
+        if not self.batches:
+            self.update_count()
+            self.count.setText("…")
 
-    def show_batches(self):
+    def show_batches(self, index=1):
         self.batches = [batch for batch in self.batches if batch]
         order = {fid: i for i, batch in enumerate(self.batches) for fid in batch}
         self.choices.sort(key=lambda pair: order[pair[1].id])
         self.populate({})
-        self.candidates.clear()
-        for i, batch in enumerate(self.batches, 1):
-            self.candidates.addItem(f"[{i}]  {len(batch)}")
-        self.candidates.setCurrentIndex(1)
+        items = []
+        photos = [set() for _ in self.batches]
+        for path, face in self.choices:
+            i = order[face.id]
+            photos[i].add(path)
+            if i == len(items):
+                items.append((path, face.box, True))
+        self.candidates.images.replace([(f"[{i+1}]  {len(photos[i]):,} {t('worker.unit')}", item)
+                                        for i, item in enumerate(items)])
+        self.candidates.select(index)
+        count = len(self.batches)
+        before = len(self.groups)
+        text = t("faces.split_preview", count=count)
+        if self.albums[self.group][0].strip():
+            text += "   ·   " + t("faces.person_total", before=before, after=before + count - 1)
+        self.summary.setText(text)
+        self.commit.setText(t("faces.confirm_split", count=count) if count > 1 else t("faces.no_proposal"))
+        self.update_controls()
         self.update_count()
-        self.preview_bar.show()
 
     def pick_batch(self, index):
         if index >= 0:
@@ -406,7 +487,7 @@ class AvatarEditor(QWidget):
             self.update_count()
 
     def adjust_batch(self):
-        index = self.candidates.currentIndex()
+        index = self.candidates.currentIndex().row()
         chosen = self.selected()
         rest = self.batches[index] - chosen
         for batch in self.batches:
@@ -416,7 +497,8 @@ class AvatarEditor(QWidget):
         self.show_batches()
 
     def apply_proposal(self):
-        self.save(batches=self.batches[1:])
+        if self.commit.isEnabled():
+            self.save(batches=self.batches[1:])
 
     def choose_target(self):
         menu = QMenu(self)
@@ -507,6 +589,7 @@ class AvatarEditor(QWidget):
         self.pane.load_faces(restored_target=group)
 
     def cancel_job(self):
+        self.recalculate.stop()
         self.reference_timer.stop()
         if self.job is not None:
             self.job.cancel()
@@ -524,4 +607,6 @@ class AvatarEditor(QWidget):
         self.cancel_job()
         self.grid.images.replace([])
         self.targets.images.replace([])
+        self.reference.images.replace([])
+        self.candidates.images.replace([])
         self.deleteLater()
