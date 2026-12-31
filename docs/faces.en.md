@@ -9,7 +9,9 @@ Run **Faces** once to upgrade existing albums. Face positions are re-detected wi
 
 ## Browse and filter groups
 
-Use the magnifying glass to search by name or ID. Open **⋯** to filter by naming status or low photo count, and sort by count, name, capture date or the order images entered the face database. Capture dates use VRChat filenames when available and modification times otherwise. Face cards wrap by default. Use the **Grid** icon in the face list header to toggle wrapping and Ctrl + wheel to resize them.
+With the face list focused, use **Alt+Left** and **Alt+Right** to revisit selections. The mouse back and forward buttons work over the list. **Backspace** returns directly from avatars to people. Reloading face data clears the history of up to 40 steps.
+
+Use the magnifying glass to search by name or ID. Open **⋯** to filter by naming status or low photo count. Click the current sort label in the header to order by photo count, name, capture date, date added or group ID. ↑ means ascending and ↓ means descending. Capture dates use VRChat filenames when available and modification times otherwise. Face cards wrap by default. Use **⋯ → Grid** to toggle wrapping and Ctrl + wheel to resize them.
 
 [![Named face groups](images/faces-en.png)](images/faces-en.png)
 
@@ -17,8 +19,25 @@ Right-click **Choose cover** to pin a face or restore automatic selection. In **
 
 Choose **Similarity** to rank groups by the similarity of their average face features to the selected group. With no selection, the largest group with cached features is used. Percentages indicate similarity, not classification accuracy. Click again to restore the previous order.
 
-Use the gear in the face list to set the merge warning threshold (default: fewer than three distinct photos per group). You can also hide groups below the threshold from the strip. Both settings persist across restarts.
+Use **⋯** in the face list to set the merge warning threshold (default: fewer than three distinct photos per group). You can also hide groups below the threshold from the strip. Both settings persist across restarts.
 
+
+## Multiple avatars for one person
+
+Right-click a person or avatar and choose **Organize avatars**. In the viewer, click an avatar on the left to switch groups. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
+
+- Click a reference face to select matches at 86% similarity or higher. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
+- Drag to another avatar of the same person or use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
+- **Suggest groups** uses cached features. Choose a numbered candidate, adjust the selection and click **Update candidate**. Removed faces go to group 1, or group 2 if editing group 1. **Apply all splits** keeps group 1 and creates a separate avatar with the same name for each remaining group.
+- **Full photos** switches the thumbnails. Photos containing multiple faces retain individual crops. Double-click to view the original with the selected face marked.
+
+1. Name the first avatar with **F2**.
+2. Hover over another avatar in the face list and press **F3**.
+3. Select the named group and click **Save as another avatar of this person**. Only the name is copied. Both groups keep their IDs, covers and separate classifications. Enter and **Merge faces** merge the groups instead.
+
+Groups with the same name share one person card. The count excludes duplicate photos. Unnamed groups remain separate. Click a card for all photos, or click its number badge to choose avatars. Ctrl-click to select several. Choose **All** to reset the filter.
+
+Double-click a card or right-click **Manage avatars** to work with individual groups. Press **Backspace** or use the back button to return to people. **F2** renames all groups on a person card or just one group in the avatar view. The comparison ignores case and character width. Give different people distinct names in the avatar view.
 
 ## Name groups and remove detections
 
@@ -43,10 +62,14 @@ Open **⋯ → Review faces in sequence**. Compare the unnamed group on the left
 - **Enter** resumes when the reference person changes.
 - **Ctrl+Z** reverses one decision at a time until you close the review window.
 
+## Organize unnamed faces
+
+Open **⋯ → Organize unnamed faces** to compare unnamed groups with named groups using cached features. Sort by source or destination and use Space to toggle a row. Select all, clear all or select only automatic candidates. Review candidates require confirmation. The undo button reverses the last batch together.
+
 ## Merge and filter groups
 
-If an avatar appears in several groups, Ctrl-click those groups and choose **Merge faces** from the filter bar or context menu. Select the group whose name and ID you want to keep. This permanent change includes filtered-out photos. Photos and individual face IDs stay intact.
+If an avatar appears in several groups, Ctrl-click those groups and choose **Merge faces** from the filter bar or context menu. Select the group whose name and ID you want to keep. The merge includes filtered-out photos. Use **↶** to undo the latest merge before reloading or rerunning analysis. Photos and individual face IDs stay intact.
 
-Scroll horizontally to browse faces or collapse the strip using its heading. The selected analysis options and collapsed state are saved on exit. Select faces and a category to combine them. Click a filter to remove it or **Clear** to remove all filters. Ctrl-click groups to find photos containing all of them. Use the count field to filter by detected faces, clearing group selection to find zero-face photos. In single-photo view, toggle **Faces** to show subtle corner marks. Hover over a face to see its outline, name and face ID. This preference persists across restarts. Click inside a face box to clear filters and see all photos in that group. Detection counts can differ from actual headcounts.
+Scroll horizontally to browse faces or collapse the strip using its heading. The selected analysis options and collapsed state are saved on exit. Select faces and a category to combine them. Click a filter to remove it or **Clear** to remove all filters. Ctrl-click groups to find photos containing all of them. Shift-click selects a range. Use the count field to filter by detected faces, clearing group selection to find zero-face photos. In single-photo view, toggle **Faces** to show subtle corner marks. Hover over a face to see its outline, name and face ID. This preference persists across restarts. Click inside a face box to clear filters and see all photos in that group. Detection counts can differ from actual headcounts.
 
 [Similarity Picker](similar.en.md)
