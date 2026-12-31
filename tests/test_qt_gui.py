@@ -2823,6 +2823,27 @@ class QtGuiTests(TestCase):
         self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [1, 2])
         self.assertFalse(editor.redo.isEnabled())
 
+    def test_avatar_drag_ranks_destinations_by_selected_faces(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        detections = [[av.Detection((5, 5, 55, 55), .92, np.array(v))]
+                      for v in ([1., 0.], [0., 1.], [.8, .6])]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: detections)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2, 3], "Taka")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(0)
+        pane.select_avatar(1)
+        editor = self.viewer.avatar_editor
+        self.wait_for(lambda: editor.rank_job is None)
+        editor.grid.selectAll()
+        editor.show_targets()
+        self.assertEqual(editor.destinations, [3, 2])
+        self.assertIn("#3", editor.targets.images.items[0][0])
+        editor.hide_targets()
+
     def test_choose_unsorted_faces_for_specific_avatar(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         from crustel.ui.avatar_editor import AvatarTargetReview

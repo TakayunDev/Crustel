@@ -596,6 +596,8 @@ class AvatarEditor(QWidget):
             self.grid.setFocus()
 
     def refresh_names(self):
+        self.cancel_ranking()
+        self.destination_scores = {}
         group = self.group
         self.aliases = {g: self.pane.avatar_name(g) for g in self.groups}
         self.unsorted = next((g for g in self.groups if avatar_matching.unsorted(self.aliases[g])), None)
@@ -605,10 +607,28 @@ class AvatarEditor(QWidget):
         self.for_avatar.setToolTip(f"{self.pane.avatar_title(group)}  #{group}")
         self.reassign.setVisible(self.unsorted is not None and any(
             not avatar_matching.unsorted(alias) for alias in self.aliases.values()))
-        self.targets.images.replace([(f"{self.aliases[g]} #{g} · {len(self.albums[g][1])}".strip(),
-                                      self.albums.covers[g][0]) for g in self.destinations])
+        self.update_targets()
+        if len(self.destinations) > 1:
+            def ready(scores):
+                if self.rank_job is job:
+                    self.rank_job = None
+                    self.destination_scores = scores
+
+            self.rank_job = job = self.pane.tasks.run(
+                partial(face_groups.avatar_destination_scores, self.pane.settings, self.albums, group),
+                ready, lambda error: ready({}))
         self.title.setText(f"{self.pane.avatar_title(group)}  #{group}  ·  "
                            f"{len(self.albums[group][1]):,} {t('worker.unit')}")
+
+    def cancel_ranking(self):
+        job = getattr(self, "rank_job", None)
+        self.rank_job = None
+        if job is not None:
+            job.cancel()
+
+    def update_targets(self):
+        self.targets.images.replace([(f"{self.aliases[g]} #{g} · {len(self.albums[g][1])}".strip(),
+                                      self.albums.covers[g][0]) for g in self.destinations])
 
     def sync(self):
         if self.albums is self.pane.face_groups:
@@ -637,6 +657,18 @@ class AvatarEditor(QWidget):
 
     def show_targets(self):
         if self.destinations:
+            # Freeze the order for the entire drag, including when ranking finishes late.
+            rows = [self.destination_scores[f] for f in self.selected() if f in self.destination_scores]
+
+            def priority(group):
+                scores = [row[group] for row in rows if group in row]
+                return (avatar_matching.unsorted(self.aliases[group]),
+                        -sum(scores) / len(scores) if scores else float("inf"))
+
+            order = sorted(self.groups[1:], key=priority)
+            if order != self.destinations:
+                self.destinations = order
+                self.update_targets()
             self.targets.show()
             self.layout().activate()
             self.targets.doItemsLayout()
@@ -918,6 +950,7 @@ class AvatarEditor(QWidget):
         self.full.setEnabled(True)
 
     def dispose(self):
+        self.cancel_ranking()
         self.hide_targets()
         self.face_viewport.removeEventFilter(self)
         self.face_viewport.setAcceptDrops(self.previous_drops)
