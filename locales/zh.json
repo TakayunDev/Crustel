@@ -264,6 +264,7 @@
   "faces.similar": "相似度",
   "faces.similar_hint": "按与所选人脸的相似度排序。Ctrl+单击可添加分组进行合并。再次点击恢复原排序。",
   "faces.reference": "基准",
+  "faces.feature_count": "特征量 {count} / {total}",
   "faces.no_vectors": "人脸特征不足。请选择人脸分类并重新分析全部图片。",
   "faces.options": "人脸列表和合并警告",
   "faces.minimum": "照片数低于此值时警告",

@@ -264,6 +264,7 @@
   "faces.similar": "類似順",
   "faces.similar_hint": "選択した顔を先頭に、似ている順に並べます。Ctrl＋クリックで追加選択し、顔をまとめられます。もう一度押すと元の並び順に戻ります。",
   "faces.reference": "基準",
+  "faces.feature_count": "特徴量 {count} / {total}",
   "faces.no_vectors": "比較できる顔の特徴量が不足しています。顔分類を選んで全件再解析してください。",
   "faces.options": "顔一覧の表示と統合時の警告",
   "faces.minimum": "警告する写真枚数（この枚数未満）",

@@ -264,6 +264,7 @@
   "faces.similar": "相似度",
   "faces.similar_hint": "依與所選臉孔的相似度排序。Ctrl+點選可加入群組進行合併。再次點選恢復原排序。",
   "faces.reference": "基準",
+  "faces.feature_count": "特徵量 {count} / {total}",
   "faces.no_vectors": "臉孔特徵不足。請選擇臉孔分類並重新分析全部圖片。",
   "faces.options": "臉孔清單與合併警告",
   "faces.minimum": "相片數低於此值時警告",

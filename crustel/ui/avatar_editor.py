@@ -150,7 +150,8 @@ class AvatarEditor(QWidget):
             tab.setAutoExclusive(True)
         self.manual.setChecked(True)
         self.clear = button(t("faces.deselect"), self.reset_selection)
-        layout.addWidget(row(self.manual, self.suggest, None, self.clear))
+        self.coverage = label(muted=True)
+        layout.addWidget(row(self.manual, self.suggest, self.coverage, None, self.clear))
         self.prompt = label(t("faces.choose_reference"), muted=True)
         self.prompt.setWordWrap(True)
         layout.addWidget(self.prompt)
@@ -308,12 +309,14 @@ class AvatarEditor(QWidget):
         self.grid.setEnabled(False)
         self.full.setEnabled(False)
 
-        def ready(scores):
+        def ready(result):
             if self.job is not job:
                 return
             self.job = None
             self.grid.setEnabled(True)
             self.full.setEnabled(True)
+            scores, count = result
+            self.show_coverage(count)
             if anchor not in scores or len(scores) < 2:
                 self.update_count()
                 self.count.setText(t("faces.no_vectors"))
@@ -330,11 +333,15 @@ class AvatarEditor(QWidget):
             self.grid.scrollToTop()
 
         self.job = job = self.pane.tasks.run(
-            partial(face_groups.avatar_scores, self.pane.settings, self.albums, self.group, anchor),
-            ready, lambda error: ready({}))
+            partial(face_groups.avatar_scores, self.pane.settings, self.albums, self.group, anchor, with_count=True),
+            ready, lambda error: ready(({}, 0)))
         self.update_count()
 
+    def show_coverage(self, count):
+        self.coverage.setText(t("faces.feature_count", count=count, total=len(self.choices)))
+
     def load(self, group, *, focus=True):
+        self.coverage.clear()
         self.cancel_job()
         self.cached_vectors = None
         self.albums = albums = self.pane.face_groups
@@ -442,6 +449,7 @@ class AvatarEditor(QWidget):
                 return
             self.job = None
             self.cached_vectors, batches = result
+            self.show_coverage(len(self.cached_vectors[0]) if self.cached_vectors else 0)
             if not batches:
                 self.reset_selection()
                 self.count.setText(t("faces.no_vectors"))

@@ -264,6 +264,7 @@
   "faces.similar": "Similarity",
   "faces.similar_hint": "Sort by similarity to the selected face. Ctrl-click to add groups for merging. Click again to restore the previous order.",
   "faces.reference": "Reference",
+  "faces.feature_count": "Face features {count} / {total}",
   "faces.no_vectors": "Not enough cached face features. Select Faces and rerun full analysis.",
   "faces.options": "Face list and merge warnings",
   "faces.minimum": "Warn below this photo count",

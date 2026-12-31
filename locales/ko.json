@@ -264,6 +264,7 @@
   "faces.similar": "유사도순",
   "faces.similar_hint": "선택한 얼굴과 비슷한 순서로 정렬합니다. Ctrl+클릭으로 그룹을 추가하고 다시 누르면 이전 순서로 돌아갑니다.",
   "faces.reference": "기준",
+  "faces.feature_count": "특징량 {count} / {total}",
   "faces.no_vectors": "얼굴 특징이 부족합니다. 얼굴 분류를 선택하고 전체 재분석을 실행하세요.",
   "faces.options": "얼굴 목록 및 병합 경고",
   "faces.minimum": "이 사진 수 미만이면 경고",

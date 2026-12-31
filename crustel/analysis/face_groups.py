@@ -3,6 +3,7 @@
 
 """Stable per-image and per-face IDs, with incremental grouping across images."""
 
+from collections import Counter
 from contextlib import closing
 from hashlib import sha256
 import os
@@ -357,9 +358,8 @@ def classify(files, directory, model, roots, *, rebuild=False):
             for n, face in enumerate(rows[i]):
                 match = matches[i][n]
                 if match:
-                    if i not in refresh:
-                        db.execute("UPDATE faces SET x0=?,y0=?,x1=?,y1=?,score=? WHERE id=?",
-                                   (*face.box, face.score, match[1]))
+                    db.execute("UPDATE faces SET x0=?,y0=?,x1=?,y1=?,score=? WHERE id=?",
+                               (*face.box, face.score, match[1]))
                 else:
                     db.execute("INSERT INTO faces(image_id,ordinal,x0,y0,x1,y1,score,group_id) "
                                "VALUES (?,?,?,?,?,?,?,?)", (image_id, ordinal, *face.box, face.score, groups[i, n]))
@@ -467,6 +467,42 @@ def albums(settings):
     return result
 
 
+def match_cached_faces(faces, detections):
+    """Match within one photo before filtering groups. Reject ambiguous overlaps."""
+    by_box = {}
+    for face in faces:
+        by_box.setdefault(face.box, []).append(face)
+    counts = Counter(d.box for d in detections)
+    for detection in detections:
+        exact = by_box.get(detection.box)
+        if exact:
+            if len(exact) == counts[detection.box] == 1:
+                yield exact[0], detection
+    if counts.keys() <= by_box.keys():
+        return
+
+    # Exact matches reserve their rows. Include them as competitors so a
+    # nearby detection cannot silently take the place of a missing face.
+    candidates = []
+    face_hits = Counter()
+    box_hits = Counter()
+    for face in faces:
+        x, y, r, b = face.box
+        for detection in detections:
+            left, top, right, bottom = detection.box
+            overlap = max(0, min(r, right) - max(x, left)) * max(0, min(b, bottom) - max(y, top))
+            union = (r - x) * (b - y) + (right - left) * (bottom - top) - overlap
+            if union <= 0 or overlap < 0.50 * union:
+                continue
+            face_hits[face.id] += 1
+            box_hits[detection.box] += 1
+            if overlap >= 0.85 * union and face.box not in counts and detection.box not in by_box:
+                candidates.append((face, detection))
+    for face, detection in candidates:
+        if face_hits[face.id] == box_hits[detection.box] == 1:
+            yield face, detection
+
+
 def _cached_faces(settings, albums, *, group=None):
     """Read existing embeddings only. Match by box, never by photo alone."""
     from crustel.analysis.avatar_features import cache_version, unpack
@@ -488,10 +524,8 @@ def _cached_faces(settings, albums, *, group=None):
                                  ("v2:" + _face_model(settings), str(photo), stamp, size)).fetchone()
             if not row or not row[0]:
                 continue
-            faces = {face.box: face for face in albums.faces[photo] if group is None or face.group == group}
-            for detection in unpack(row[0]):
-                face = faces.pop(detection.box, None)
-                if face is not None:
+            for face, detection in match_cached_faces(albums.faces[photo], unpack(row[0])):
+                if group is None or face.group == group:
                     yield face, detection.vector.astype(np.float32)
 
 
@@ -514,7 +548,6 @@ class MergeCandidate(NamedTuple):
 
 def suggest_merges(settings, albums):
     """Score intact groups against a fixed set of named groups, without inference."""
-    from collections import Counter
     model = _face_model(settings)
     path = database(settings.cache_path())
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
@@ -598,21 +631,24 @@ def delete_faces(settings, group, face=None):
                    "(SELECT 1 FROM members WHERE group_id=?)", (group, group, group))
 
 
-def avatar_scores(settings, albums, group, anchor):
+def avatar_scores(settings, albums, group, anchor, *, with_count=False):
     vectors = {face.id: vector for face, vector in _cached_faces(settings, albums, group=group)}
-    return similarity_scores(vectors, anchor)
+    scores = similarity_scores(vectors, anchor)
+    return (scores, len(vectors)) if with_count else scores
 
 
 def avatar_candidates(settings, albums, group, threshold=0.86, cached=None):
     """Preview clusters without writing anything. Keep unscored faces in the source."""
     if cached is None:
         rows = list(_cached_faces(settings, albums, group=group))
-        if len(rows) < 2:
+        if not rows:
             return None, []
         vectors = np.stack([vector for _, vector in rows])
         vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-8)
         cached = [face.id for face, _ in rows], vectors
     ids, vectors = cached
+    if len(ids) < 2:
+        return cached, []
     labels = assign(vectors, [None] * len(ids), 0, threshold)
     clusters = {}
     for fid, cluster in zip(ids, labels):

@@ -264,6 +264,7 @@
   "faces.similar": "Ähnlichkeit",
   "faces.similar_hint": "Nach Ähnlichkeit zum ausgewählten Gesicht sortieren. Strg-Klick fügt Gruppen hinzu. Erneut klicken für die vorherige Reihenfolge.",
   "faces.reference": "Referenz",
+  "faces.feature_count": "Gesichtsmerkmale {count} / {total}",
   "faces.no_vectors": "Zu wenige Gesichtsmerkmale. Wählen Sie Gesichter und starten Sie eine vollständige Analyse.",
   "faces.options": "Gesichtsliste und Warnungen",
   "faces.minimum": "Warnen bei weniger Fotos als",

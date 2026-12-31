@@ -2653,6 +2653,7 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: dialog.job is None)
         self.assertEqual(len(dialog.batches), 2)
         self.assertEqual(dialog.candidates.images.rowCount(), 2)
+        self.assertEqual(dialog.coverage.text(), t("faces.feature_count", count=3, total=3))
         self.assertFalse(dialog.grid.dragEnabled())
         dialog.candidates.select(0)
         self.assertEqual(dialog.selected(), dialog.batches[0])

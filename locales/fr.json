@@ -264,6 +264,7 @@
   "faces.similar": "Similarité",
   "faces.similar_hint": "Trier selon le visage choisi. Ctrl-clic pour ajouter des groupes. Cliquez à nouveau pour rétablir le tri précédent.",
   "faces.reference": "Référence",
+  "faces.feature_count": "Caractéristiques {count} / {total}",
   "faces.no_vectors": "Données insuffisantes. Sélectionnez Visages et relancez l’analyse complète.",
   "faces.options": "Liste des visages et avertissements",
   "faces.minimum": "Avertir sous ce nombre de photos",
