@@ -221,6 +221,7 @@
   "faces.split": "拆分为其他虚拟形象",
   "faces.edit": "整理虚拟形象",
   "faces.full_photo": "完整照片",
+  "faces.photos": "照片列表",
   "faces.propose": "自动分组建议",
   "faces.apply_proposal": "批量拆分",
   "faces.apply_hint": "保留候选 1，为其他各组创建新的虚拟形象。",

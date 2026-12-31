@@ -221,6 +221,7 @@
   "faces.split": "別アバターに分ける",
   "faces.edit": "アバターを整理",
   "faces.full_photo": "写真全体",
+  "faces.photos": "写真一覧",
   "faces.propose": "自動で候補を作る",
   "faces.apply_proposal": "候補を一括分割",
   "faces.apply_hint": "候補1は元のグループに残し、ほかの候補をそれぞれ新しいアバターに分けます。",

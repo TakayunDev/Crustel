@@ -221,6 +221,7 @@
   "faces.split": "다른 아바타로 분리",
   "faces.edit": "아바타 정리",
   "faces.full_photo": "전체 사진",
+  "faces.photos": "사진 목록",
   "faces.propose": "자동 제안",
   "faces.apply_proposal": "일괄 분리",
   "faces.apply_hint": "첫 그룹은 유지하고 나머지 후보별로 아바타를 만듭니다.",

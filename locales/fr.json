@@ -221,6 +221,7 @@
   "faces.split": "Séparer un avatar",
   "faces.edit": "Organiser les avatars",
   "faces.full_photo": "Photos entières",
+  "faces.photos": "Photos",
   "faces.propose": "Suggérer des groupes",
   "faces.apply_proposal": "Appliquer la répartition",
   "faces.apply_hint": "Conserver le premier groupe et créer un avatar pour chaque autre proposition.",

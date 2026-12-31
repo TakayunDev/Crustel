@@ -221,6 +221,7 @@
   "faces.split": "Split into another avatar",
   "faces.edit": "Organize avatars",
   "faces.full_photo": "Full photos",
+  "faces.photos": "Photos",
   "faces.propose": "Suggest groups",
   "faces.apply_proposal": "Apply all splits",
   "faces.apply_hint": "Keep candidate 1 in the original group and create an avatar for each other candidate.",
