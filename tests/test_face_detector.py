@@ -152,6 +152,50 @@ class ClassifyMigrationTests(TestCase):
                 patch.object(av, "ThreadPoolExecutor", Pool):
             fg.classify(self.files, self.root, "model", (self.root,), **kwargs)
 
+    def test_split_avatar_preserves_name_pin_and_detection_ids(self):
+        a = av.Detection((0, 0, 60, 60), .8, np.array([1., 0.]))
+        b = av.Detection((80, 0, 140, 60), .9, np.array([0., 1.]))
+        self.classify([[a, b], [b]])
+        fg.merge(self.settings, [1, 2], 1)
+        fg.rename(self.settings, 1, "Mina")
+        original = fg.albums(self.settings)
+        first, second = original.faces[self.files[0]]
+        last = original.faces[self.files[1]][0]
+        fg.pin_face(self.settings, 1, second.id)
+        with self.assertRaises(ValueError):
+            fg.split_avatar(self.settings, original, 1, {first.id, second.id, last.id})
+        target = fg.split_avatar(self.settings, original, 1, {second.id, last.id})
+        saved = fg.albums(self.settings)
+        self.assertEqual(saved[1], ("Mina", self.files[:1]))
+        self.assertEqual(saved[target], ("Mina", self.files))
+        self.assertEqual(saved.faces[self.files[0]], [first, second._replace(group=target)])
+        self.assertEqual(saved.pins, {target: second.id})
+        with self.assertRaises(ValueError):
+            fg.split_avatar(self.settings, original, 1, {first.id, last.id})
+        self.assertEqual(fg.albums(self.settings).faces, saved.faces)
+
+    def test_avatar_move_respects_existing_pin_and_rejects_stale_undo(self):
+        a = av.Detection((0, 0, 60, 60), .8, np.array([1., 0.]))
+        b = av.Detection((80, 0, 140, 60), .9, np.array([0., 1.]))
+        self.classify([[a, b], [a]])
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        albums = fg.albums(self.settings)
+        first, second = albums.faces[self.files[0]]
+        fg.pin_face(self.settings, 1, first.id)
+        fg.pin_face(self.settings, 2, second.id)
+        undo = fg.distribute_faces(self.settings, albums, 1, [{first.id}], 2)
+        moved = fg.albums(self.settings)
+        self.assertEqual(moved.faces[self.files[0]], [first._replace(group=2), second])
+        self.assertEqual(moved.pins, {2: second.id})
+        fg.rename(self.settings, 2, "Kai")
+        with self.assertRaises(ValueError):
+            fg.undo_distribution(self.settings, undo)
+        fg.rename(self.settings, 2, "Raf")
+        fg.undo_distribution(self.settings, undo)
+        restored = fg.albums(self.settings)
+        self.assertEqual(restored.faces, albums.faces)
+        self.assertEqual(restored.pins, {1: first.id, 2: second.id})
+
     def test_deleted_detection_is_eligible_again_and_survivors_keep_ids(self):
         a = av.Detection((0, 0, 60, 60), .8, np.array([1., 0., 0.]))
         b = av.Detection((80, 0, 140, 60), .9, np.array([0., 1., 0.]))
