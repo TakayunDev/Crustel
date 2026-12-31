@@ -425,8 +425,10 @@ class AvatarEditor(QWidget):
 
     def queue_proposal(self):
         self.cancel_job()
-        self.reset_selection()
+        # Keep the last completed preview visible while the slider is moving.
         self.recalculate.start(180)
+        self.adjust.setEnabled(False)
+        self.commit.setEnabled(False)
 
     def propose(self):
         self.cancel_job()
@@ -445,8 +447,12 @@ class AvatarEditor(QWidget):
                 self.count.setText(t("faces.no_vectors"))
                 return
             batches[0].update({f.id for _, f in self.choices}.difference(*batches))
+            if self.batches == batches:
+                self.update_count()
+                return
+            index = self.candidates.currentIndex().row() if self.batches else 1
             self.batches = batches
-            self.show_batches(min(1, len(batches) - 1))
+            self.show_batches(min(index, len(batches) - 1))
 
         self.job = job = self.pane.tasks.run(
             partial(face_groups.avatar_candidates, self.pane.settings, self.albums, self.group,

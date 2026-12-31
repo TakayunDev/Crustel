@@ -2658,6 +2658,23 @@ class QtGuiTests(TestCase):
         self.assertEqual(dialog.selected(), dialog.batches[0])
         self.assertIn(t("faces.person_total", before=1, after=2), dialog.summary.text())
         with patch.object(fg, "_cached_faces", side_effect=AssertionError("unexpected disk read")):
+            previous = dialog.candidates.images.items
+            photos = dialog.grid.images.items
+            summary = dialog.summary.text()
+            dialog.detail.setValue(87)
+            self.assertFalse(dialog.preview_bar.isHidden())
+            self.assertFalse(dialog.candidates.isHidden())
+            self.assertFalse(dialog.commit.isEnabled())
+            self.assertEqual(dialog.summary.text(), summary)
+            self.wait_for(lambda: not dialog.recalculate.isActive() and dialog.job is None)
+            self.assertIs(dialog.candidates.images.items, previous)
+            self.assertIs(dialog.grid.images.items, photos)
+            self.assertTrue(dialog.commit.isEnabled())
+            with patch.object(fg, "assign", return_value=[0, 0, 0]):
+                dialog.detail.setValue(60)
+                self.wait_for(lambda: len(dialog.batches) == 1)
+            self.assertFalse(dialog.preview_bar.isHidden())
+            self.assertFalse(dialog.commit.isEnabled())
             dialog.detail.setValue(95)
             dialog.detail.setValue(98)
             self.wait_for(lambda: len(dialog.batches) == 3)
