@@ -2779,6 +2779,99 @@ class QtGuiTests(TestCase):
         pane.rename_group(2, "Kai")
         self.assertNotIn("#1", pane.face_caption(1))
 
+    def test_review_unsorted_avatars_and_undo_multiple_targets(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.avatar_editor import AvatarReview
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((5, 5, 55, 55), .92, np.array([1., 0.]))
+        b = av.Detection((90, 5, 140, 55), .92, np.array([0., 1.]))
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a], [b], [a, b]])):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        albums = fg.albums(self.settings)
+        first, second = albums.faces[self.files[2]]
+        source = fg.split_avatar(self.settings, albums, 1, [first.id])
+        fg.move_face(self.settings, second, source)
+        fg.rename_avatar(self.settings, source, "未分類")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(0)
+        editor = self.viewer.avatar_editor
+        self.assertFalse(editor.reassign.isHidden())
+        received = []
+
+        def review(dialog):
+            received.append(dialog.selected())
+            dialog.check("none")
+            received.append(dialog.confirm.isEnabled())
+            dialog.check("auto")
+            return dialog.DialogCode.Accepted
+
+        with patch.object(AvatarReview, "exec", review):
+            editor.reassign.click()
+            self.wait_for(lambda: editor.job is None and editor.pending is None)
+        self.assertEqual(received, [{1: {first.id}, 2: {second.id}}, False])
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [1, 2])
+        editor.undo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [source, source])
+        self.assertEqual(editor.group, source)
+        editor.redo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [1, 2])
+        self.assertFalse(editor.redo.isEnabled())
+
+    def test_choose_unsorted_faces_for_specific_avatar(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.avatar_editor import AvatarTargetReview
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((5, 5, 55, 55), .92, np.array([1., 0.]))
+        b = av.Detection((90, 5, 140, 55), .92, np.array([0., 1.]))
+        c = av.Detection((160, 5, 210, 55), .92, np.array([.8, .6]))
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a], [b], [a, b, c]])):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2, 3], "Taka")
+        fg.rename_avatar(self.settings, 1, "Egypt 1")
+        fg.rename_avatar(self.settings, 3, "未分類")
+        first, second, third = fg.albums(self.settings).faces[self.files[2]]
+        for face in (first, second):
+            fg.move_face(self.settings, face, 3)
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(0)
+        pane.select_avatar(1)
+        editor = self.viewer.avatar_editor
+        self.assertFalse(editor.for_avatar.isHidden())
+        states = []
+
+        def choose(dialog):
+            dialog.show()
+            self.app.processEvents()
+            states.append(([c.face_id for c in dialog.visible], dialog.confirm.isEnabled()))
+            grid = dialog.preview
+            grid.doItemsLayout()
+            QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=grid.visualRect(grid.images.index(0)).center())
+            dialog.include_review.click()
+            states.append(([c.face_id for c in dialog.visible], dialog.selected()))
+            dialog.clear_selection()
+            dialog.select_auto()
+            states.append(dialog.selected())
+            return dialog.DialogCode.Accepted
+
+        with patch.object(AvatarTargetReview, "exec", choose):
+            editor.for_avatar.click()
+            self.wait_for(lambda: editor.job is None and editor.pending is None)
+        self.assertEqual(states, [([first.id], False), ([first.id, third.id], {1: {first.id}}), {1: {first.id}}])
+        self.assertEqual(editor.group, 1)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [1, 3, 3])
+        editor.undo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [3, 3, 3])
+        self.assertTrue(editor.for_avatar.isHidden())
+
     def test_avatar_editor_proposals_moves_and_history(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         pane = self.win.classifier

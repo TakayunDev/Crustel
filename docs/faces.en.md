@@ -28,12 +28,28 @@ Use **⋯** in the face list to set the merge warning threshold (default: fewer 
 
 The face list groups by person name and also supports searches by avatar name. New groups created by splitting start with a blank avatar name. Merging keeps the destination avatar name. Undoing a merge restores the original names.
 
-Select one person or avatar and click **Organize avatars** at the top of the viewer. You can also open it from the face context menu. Click **Photos** to return. Switch groups by clicking an avatar in the face list in Image Analysis. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
+Select one person or avatar and click **Organize avatars** at the top of the viewer. You can also open it from the face context menu. Click **Photos** to return. Switch groups by clicking an avatar in the face list in Image Analysis. Each confirmed edit is saved immediately. Use **Ctrl+Z** to undo splits, moves and merges and **Ctrl+Y** to redo them before closing the workspace. A new edit clears the redo history.
 
 - **Select similar**. Click a reference face to select matches at 86% similarity or higher. Use **Minimum similarity** to change the cutoff. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
 - Drop onto another avatar of the same person in the face list or in the bottom panel that appears while dragging. Hover near either edge of the panel to scroll. You can also use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
 - **Auto split** uses cached features. Move **Split detail** to the right for stricter matching. Changing the slider rebuilds the preview and replaces manual adjustments. Click a candidate thumbnail, adjust the selection and click **Update candidate**. Removed faces go to group 1, or group 2 if editing group 1. The confirmation button shows how many groups the current avatar will become. For example, splitting one of 19 avatars into four changes the person total from 19 to 22. Nothing is saved until you click **Split into 4 avatars**. Group 1 keeps the original ID and each remaining group becomes a new avatar with the same name.
 - **Full photos** switches the thumbnails. Photos containing multiple faces retain individual crops. Double-click to view the original with the selected face marked.
+
+### Sort unclassified faces
+
+New faces are compared with individual examples, first to identify a person and then an avatar. Uncertain people remain unnamed. If the person is clear but the avatar is ambiguous, the face goes into that person's **Unclassified** group. This label excludes the group from reference examples. Manual moves, splits and merges receive more weight than new automatic assignments.
+
+1. Open **Organize avatars** and click **Sort unclassified**. This appears when the person has both an Unclassified group and another avatar. To review an existing group, set its avatar name to **Unclassified**.
+2. Select a row to compare the source and destination. Double-click a thumbnail to see the original. Suggestions are checked by default. Check additional review rows as needed. Unmatched faces stay in the source group.
+3. Click **Move checked faces**. Use **Ctrl+Z** before closing the editor to undo the batch.
+
+To review one destination, select it in **Organize avatars** and click **Candidates for this avatar**. Only unclassified faces whose best match is this avatar appear. Compare the thumbnails with the reference photos, click the faces you want and choose **Move checked faces**. **Include review items** shows less certain matches. Hiding them also removes them from the selection.
+
+Suggestions require an adjusted similarity of at least 85% and a lead of at least four percentage points. Person identification on new photos requires 88% and the same lead over the next person. These scores measure similarity, not accuracy.
+
+New scans record color and contrast around the neckline, shoulders and chest when the upper body is visible. Clothing helps distinguish avatars of the same person only when both photos have usable clothing features. Existing photos still work with face features alone. Run a full face analysis to add clothing features to older photos.
+
+### Add an avatar to a person
 
 1. Name the first avatar with **F2**.
 2. Hover over another avatar in the face list and press **F3**.
