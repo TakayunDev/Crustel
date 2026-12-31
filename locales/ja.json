@@ -245,6 +245,7 @@
   "faces.avatar_hint": "選んだ人物の名前だけを使い、顔の分類は分けたままにします。",
   "faces.rename_person": "人物名をまとめて変更",
   "faces.person_name": "人物名を変更",
+  "faces.unsorted": "未分類",
   "faces.avatar_name": "アバター名を編集",
   "faces.avatar_name_hint": "人物名は変わりません。空欄でアバター名を解除します。",
   "faces.manage_avatars": "アバター管理",

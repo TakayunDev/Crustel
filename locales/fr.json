@@ -245,6 +245,7 @@
   "faces.avatar_hint": "Reprendre le nom sélectionné en gardant les groupes séparés.",
   "faces.rename_person": "Renommer tous les avatars de cette personne",
   "faces.person_name": "Renommer la personne",
+  "faces.unsorted": "Non classé",
   "faces.avatar_name": "Nom de l’avatar",
   "faces.avatar_name_hint": "Le nom de la personne reste inchangé. Laissez vide pour effacer le nom de l’avatar.",
   "faces.manage_avatars": "Gérer les avatars",

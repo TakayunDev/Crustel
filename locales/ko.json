@@ -245,6 +245,7 @@
   "faces.avatar_hint": "선택한 이름만 사용하고 얼굴 그룹은 따로 유지합니다.",
   "faces.rename_person": "이 사람의 모든 아바타 이름 변경",
   "faces.person_name": "인물 이름 변경",
+  "faces.unsorted": "미분류",
   "faces.avatar_name": "아바타 이름 편집",
   "faces.avatar_name_hint": "인물 이름은 유지됩니다. 비워 두면 아바타 이름이 삭제됩니다.",
   "faces.manage_avatars": "아바타 관리",

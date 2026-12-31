@@ -190,6 +190,7 @@ def _face_database(path):
         "meta": "key value",
         "face_rescans": "image_id",
         "face_pins": "group_id face_id",
+        "face_feedback": "face_id trust",
         "face_decisions": "model source target source_face target_face decision",
     }
     try:

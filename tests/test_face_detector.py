@@ -152,6 +152,56 @@ class ClassifyMigrationTests(TestCase):
                 patch.object(av, "ThreadPoolExecutor", Pool):
             fg.classify(self.files, self.root, "model", (self.root,), **kwargs)
 
+    def test_two_stage_assignment_holds_ambiguous_looks_and_reuses_unsorted(self):
+        from crustel.analysis import avatar_matching as m
+        a = av.Detection((0, 0, 60, 60), .9, np.array([1., 0.]))
+        b = av.Detection((80, 0, 140, 60), .9, np.array([.62, .785]))
+        near = av.Detection((160, 0, 220, 60), .9, np.array([.9, .436]))
+        self.classify([[a], [b]])
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        for g, alias in enumerate(("Red", "Blue"), 1):
+            fg.rename_avatar(self.settings, g, alias)
+        for i in range(2):
+            path = self.root / f"more{i}.png"
+            Image.new("RGB", (320, 240)).save(path)
+            self.files.append(path)
+            self.classify([[a, near]])
+            albums = fg.albums(self.settings)
+            first, second = albums.faces[path]
+            self.assertEqual(first.group, 1)
+            self.assertEqual(second.group, 3)
+            self.assertTrue(m.unsorted(albums.avatar_names[3]))
+            self.assertEqual(albums[3][0], "Raf")
+        with closing(sqlite3.connect(fg.database(self.root))) as db:
+            self.assertEqual(fg._trust(db)[first.id], -1)
+        fg.move_face(self.settings, second, 2)
+        with closing(sqlite3.connect(fg.database(self.root))) as db:
+            self.assertEqual(fg._trust(db)[second.id], 1)
+        self.assertEqual(m.identify({1: "A", 2: "B"}, {1: .97, 2: .96}, {1: .97, 2: .7}), (None, None))
+
+    def test_outfit_is_optional_and_only_breaks_ties_within_a_person(self):
+        from crustel.analysis import avatar_matching as m
+        from io import BytesIO
+        box = (100, 30, 160, 90)
+        red = av.outfit_descriptor(Image.new("RGB", (300, 240), "red"), box, [])
+        blue = av.outfit_descriptor(Image.new("RGB", (300, 240), "blue"), box, [])
+        self.assertIsNone(av.outfit_descriptor(Image.new("RGB", (300, 91)), box, []))
+        self.assertIsNone(av.outfit_descriptor(Image.new("RGB", (300, 240)), box, [(100, 100, 160, 160)]))
+        vector = np.array([1., 0.])
+        face = av.Detection(box, .9, vector, red)
+        np.testing.assert_allclose(av.unpack(av.pack([face]))[0].outfit, red, atol=.001)
+        legacy = BytesIO()
+        np.save(legacy, np.array([face[:3]], dtype=[("box","i4",4),("score","f4"),("vector","f2",2)]))
+        self.assertIsNone(av.unpack(legacy.getvalue())[0].outfit)
+        examples = [m.Example(1, vector, red), m.Example(2, vector, blue)]
+        raw, scores = next(m.rank(examples, [m.Example(0, vector, blue)]))
+        self.assertEqual(m.identify({1:"A", 2:"A"}, raw, raw), ("a", None))
+        self.assertEqual(m.identify({1:"A", 2:"A"}, raw, scores), ("a", 2))
+        self.assertEqual(m.identify({1:"A", 2:"B"}, raw, scores), (None, None))
+        refs = [m.Example(1, vector, trust=-1), m.Example(2, vector, trust=1)]
+        raw, scores = next(m.rank(refs, [m.Example(0, vector)]))
+        self.assertEqual(m.identify({1:"A", 2:"A"}, raw, scores), ("a", 2))
+
     def test_split_avatar_preserves_name_pin_and_detection_ids(self):
         a = av.Detection((0, 0, 60, 60), .8, np.array([1., 0.]))
         b = av.Detection((80, 0, 140, 60), .9, np.array([0., 1.]))
@@ -193,7 +243,14 @@ class ClassifyMigrationTests(TestCase):
         split = fg.distribute_faces(self.settings, restored, 1, [{restored.faces[self.files[1]][0].id}])
         self.assertNotIn(split.targets[0], fg.albums(self.settings).avatar_names)
         fg.rename_avatar(self.settings, split.targets[0], "Sun")
-        fg.undo_distribution(self.settings, split)
+        redo = fg.undo_distribution(self.settings, split, capture_redo=True)
+        fg.redo_avatar_edit(self.settings, split, redo)
+        self.assertEqual(fg.albums(self.settings).avatar_names[split.targets[0]], "Sun")
+        redo = fg.undo_distribution(self.settings, split, capture_redo=True)
+        fg.rename_avatar(self.settings, 1, "Changed")
+        with self.assertRaises(ValueError):
+            fg.redo_avatar_edit(self.settings, split, redo)
+        self.assertEqual(fg.albums(self.settings).avatar_names[1], "Changed")
         fg.rename_avatar(self.settings, 1, "")
         self.assertEqual(fg.albums(self.settings).avatar_names, {2: "Snow"})
         fg.delete_faces(self.settings, 2)

@@ -245,6 +245,7 @@
   "faces.avatar_hint": "Use the selected name and keep the face groups separate.",
   "faces.rename_person": "Rename all avatars of this person",
   "faces.person_name": "Rename person",
+  "faces.unsorted": "Unclassified",
   "faces.avatar_name": "Edit avatar name",
   "faces.avatar_name_hint": "The person’s name stays the same. Leave blank to remove the avatar name.",
   "faces.manage_avatars": "Manage avatars",

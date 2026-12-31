@@ -245,6 +245,7 @@
   "faces.avatar_hint": "只使用所选名称，保留各自的人脸分组。",
   "faces.rename_person": "统一修改人物名称",
   "faces.person_name": "修改人物姓名",
+  "faces.unsorted": "未分类",
   "faces.avatar_name": "编辑虚拟形象名称",
   "faces.avatar_name_hint": "人物姓名保持不变。留空可删除虚拟形象名称。",
   "faces.manage_avatars": "管理虚拟形象",
