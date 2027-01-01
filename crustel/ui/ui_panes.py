@@ -296,6 +296,7 @@ class FaceNameEdit(QLineEdit):
 
 
 class ViewerPane(QGroupBox):
+    outerHistoryRequested = Signal(bool)
     semantic_progress = Signal(object, object)
     semantic_scope = Signal(object, object, int, str)
     similar = Signal(object)
@@ -652,7 +653,10 @@ class ViewerPane(QGroupBox):
             button = event.button()
             if button in (Qt.BackButton, Qt.ForwardButton):
                 if kind != QEvent.MouseButtonRelease:
-                    if button == Qt.BackButton:
+                    forward = button == Qt.ForwardButton
+                    if not (self.forward if forward else self.history):
+                        self.outerHistoryRequested.emit(forward)
+                    elif button == Qt.BackButton:
                         self.navigate_back()
                     else:
                         self.navigate_forward()

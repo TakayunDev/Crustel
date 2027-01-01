@@ -281,6 +281,23 @@ class QtGuiTests(TestCase):
         self.assertTrue(win.menuBar().isVisible())
         self.assertFalse(win.windowFlags() & Qt.FramelessWindowHint)
 
+    def test_home_mouse_back_from_viewer(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("photos"))
+        QTest.qWait(180)
+        QTest.mouseClick(home.gallery_view, Qt.LeftButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: home.active.page.kind == "photo")
+        QTest.mouseClick(self.viewer.photo.viewport(), Qt.BackButton)
+        self.assertEqual(home.active.page.kind, "photos")
+        self.assertTrue(home.gallery_view.isVisible())
+        QTest.mouseClick(home.gallery_view, Qt.ForwardButton)
+        self.assertEqual(home.active.page.kind, "photo")
+        QTest.mouseClick(self.viewer.tags.viewport(), Qt.BackButton)
+        self.assertEqual(home.active.page.kind, "photos")
+
     def test_home_restore_background_tabs_and_window(self):
         from crustel.ui.home import Page
         self.win.layout_action.trigger()
@@ -300,6 +317,9 @@ class QtGuiTests(TestCase):
         window = self.win.extra_windows[0]
         self.assertTrue(window.isVisible())
         self.assertEqual(window.active.page.kind, "photo")
+        from crustel.ui.image_grid import Photo
+        QTest.mouseClick(window.findChild(Photo).viewport(), Qt.BackButton)
+        self.assertEqual(window.active.page.kind, "home")
         window.close()
         self.wait_for(lambda: not self.win.extra_windows)
         home.search.setText("0.png")

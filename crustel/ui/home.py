@@ -777,6 +777,7 @@ class Library(SnapWindow, QWidget):
         elif page.kind == "photo":
             from crustel.ui.image_grid import Photo
             photo = Photo()
+            photo.viewport().installEventFilter(self)
             photo.setMinimumHeight(300)
             photo.show_status()
             photo.backRequested.connect(lambda: self.travel(False))
@@ -951,13 +952,13 @@ class Library(SnapWindow, QWidget):
         self.body.addWidget(grid, 1)
 
     def eventFilter(self, watched, event):
-        if (self.grid and isValid(self.grid) and watched is self.grid.viewport()
-                and event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)):
+        if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
             if event.button() in (Qt.BackButton, Qt.ForwardButton):
                 event.accept()
                 self.travel(event.button() == Qt.ForwardButton)
                 return True
-            if event.button() != Qt.MiddleButton or event.type() != QEvent.MouseButtonPress:
+            if (event.button() != Qt.MiddleButton or event.type() != QEvent.MouseButtonPress
+                    or not self.grid or not isValid(self.grid) or watched is not self.grid.viewport()):
                 return super().eventFilter(watched, event)
             index = self.grid.indexAt(event.position().toPoint())
             if index.isValid():

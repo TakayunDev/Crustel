@@ -287,6 +287,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.tags_loading = False
         self.classifier = ClassifierPane(self.tasks)
         self.viewer = ViewerPane(self.tasks, self.classifier)
+        self.viewer.outerHistoryRequested.connect(self.travel_library)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.analysis_prompt = None
@@ -1223,9 +1224,13 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def travel_library(self, forward):
+        if self.home_enabled:
+            self.library.travel(forward)
+
     def mousePressEvent(self, event):
         if self.home_enabled and event.button() in (Qt.BackButton, Qt.ForwardButton):
-            self.library.travel(event.button() == Qt.ForwardButton)
+            self.travel_library(event.button() == Qt.ForwardButton)
             return
         if event.button() == Qt.BackButton:
             self.viewer.navigate_back()
