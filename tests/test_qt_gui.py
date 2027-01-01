@@ -209,8 +209,7 @@ class QtGuiTests(TestCase):
         bottom = scene.mapTo(home.scroll.viewport(), QPoint(0, scene.height()))
         self.assertLessEqual(bottom.y(), home.scroll.viewport().height())
 
-    def test_home_person_profile(self):
-        from crustel.ui.home import Page
+    def setup_home_people(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         pane = self.win.classifier
         rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
@@ -221,7 +220,55 @@ class QtGuiTests(TestCase):
         pane.load_faces()
         self.wait_for(lambda: len(pane.face_groups) == 3)
         self.win.set_home(True)
-        home = self.win.library
+        return self.win.library
+
+    def test_home_merge_person(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton
+        home = self.setup_home_people()
+        home.navigate(Page("person", 3, section="merge_person"))
+        search = home.findChild(QLineEdit, "mergeSearch")
+        confirm = home.findChild(QPushButton, "mergePerson")
+        self.assertFalse(confirm.isEnabled())
+        search.setText("unknown")
+        self.assertEqual(home.grid.images.rowCount(), 0)
+        search.setText("Sky")
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        self.assertTrue(confirm.isEnabled())
+        confirm.click()
+        self.assertEqual(home.active.page.section, "photos")
+        self.assertEqual(len(home.gallery_view.files), 3)
+        saved = fg.albums(self.settings)
+        self.assertEqual([saved[i][0] for i in (1, 2, 3)], ["Raf"] * 3)
+        self.assertEqual(saved.avatar_names[1], "Sky")
+
+    def test_home_merge_into_unnamed_person(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton
+        home = self.setup_home_people()
+        home.navigate(Page("person", 1, section="merge_person"))
+        confirm = home.findChild(QPushButton, "mergePerson")
+        name = home.findChild(QLineEdit, "mergeName")
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        self.assertTrue(name.isVisible())
+        self.assertFalse(confirm.isEnabled())
+        name.setText("New")
+        self.assertTrue(confirm.isEnabled())
+        home.findChild(QLineEdit, "mergeSearch").setText("3")
+        self.assertFalse(confirm.isEnabled())
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        name.setText("New")
+        confirm.click()
+        self.assertEqual(home.active.page.arg, 3)
+        self.assertEqual(len(home.gallery_view.files), 3)
+        self.assertEqual({name for name, _ in fg.albums(self.settings).values()}, {"New"})
+
+    def test_home_person_profile(self):
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
         home.navigate(Page("people"))
         portrait = home.grid.images.index(0)
         self.assertTrue(portrait.isValid())

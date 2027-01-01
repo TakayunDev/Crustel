@@ -961,7 +961,7 @@ class Library(SnapWindow, QWidget):
                     or not self.grid or not isValid(self.grid) or watched is not self.grid.viewport()):
                 return super().eventFilter(watched, event)
             index = self.grid.indexAt(event.position().toPoint())
-            if index.isValid():
+            if index.isValid() and self.grid_target:
                 self.new_tab(self.grid_target(index.row()), True)
             return True
         return super().eventFilter(watched, event)
@@ -1047,7 +1047,7 @@ class Library(SnapWindow, QWidget):
         span = f"{min(days)}   —   {max(days)}" if days else ""
         from crustel.ui.quick_library import QuickSection
         from PySide6.QtGui import QCursor
-        sections = ("photos", "avatars", "together", "stats")
+        sections = ("photos", "avatars", "together", "stats", "merge_person")
         images = {"cover": cover, "portrait": self.portrait(page.arg)}
         routes = {key: replace(page, section=key, grid_scroll=0) for key in (*sections, "cover")}
         routes.update(photo=Page("photo", files, photo=cover), manage=Page("manage", page.arg),
@@ -1060,6 +1060,7 @@ class Library(SnapWindow, QWidget):
 
         def options():
             menu = QMenu(self)
+            menu.addAction(title("merge_person"), lambda: self.navigate(routes["merge_person"]))
             menu.addAction(t("faces.person_name"), header.rootObject().editName)
             menu.addAction(t("faces.cover"), lambda: self.navigate(routes["portrait"]))
             menu.addAction(title("cover"), lambda: self.navigate(routes["cover"]))
@@ -1075,6 +1076,9 @@ class Library(SnapWindow, QWidget):
         header = self.quick = QuickSection(self, "Profile.qml", data, images, partial(self.quick_action, routes))
         header.rootObject().renamed.connect(partial(self.rename_person, page, ids))
         self.body.addWidget(header)
+        if page.section == "merge_person":
+            self.merge_person_page(page, ids)
+            return
         if page.section == "stats":
             self.stats(files, days, ids)
             return
@@ -1108,6 +1112,106 @@ class Library(SnapWindow, QWidget):
             if page.selected:
                 files = self.paths(set(page.selected).intersection(ids))
         self.gallery(page, self.matching(page, files) if page.filters else files)
+
+    def merge_person_page(self, page, ids):
+        from crustel.analysis import face_groups
+
+        c = self.pane
+        albums = c.face_groups
+        candidates = [group for group in self.people() if page.arg not in group]
+        if not candidates:
+            self.body.addWidget(label(title("no_merge_target")))
+            return
+        counts = {group[0]: len(self.paths(group)) for group in candidates}
+        candidates.sort(key=lambda group: (not albums[group[0]][0], -counts[group[0]]))
+        cards = {g: (f"{c.face_title(g)}  ·  {count:,}", self.portrait(g)) for g, count in counts.items()}
+        search = QLineEdit()
+        search.setObjectName("mergeSearch")
+        search.setPlaceholderText(title("merge_search"))
+        search.setClearButtonEnabled(True)
+        self.body.addWidget(search)
+        grid = self.grid = ImageGrid(self.host.tasks, size=120)
+        grid.setItemDelegate(GalleryDelegate(grid, True))
+        grid.set_thumbnail_layout(QSize(146, 170))
+        grid.setMinimumHeight(200)
+        grid.setSelectionMode(grid.SelectionMode.SingleSelection)
+        grid.viewport().installEventFilter(self)
+        self.grid_target = None
+        summary = label(title("merge_hint"))
+        summary.setTextFormat(Qt.PlainText)
+        summary.setWordWrap(True)
+        name = QLineEdit()
+        name.setObjectName("mergeName")
+        name.setPlaceholderText(t("faces.person_name"))
+        name.hide()
+        confirm = button(title("merge_person"), lambda: apply_merge())
+        confirm.setObjectName("mergePerson")
+        confirm.setEnabled(False)
+        self.body.addWidget(row(summary, name, confirm))
+        self.body.addWidget(grid, 1)
+        visible = []
+        selected = []
+        names = {name_key(n) for n, _ in albums.values() if n}
+
+        def filter_people(text):
+            if albums is not c.face_groups or revision != self.face_revision:
+                self.render()
+                return
+            selected.clear()
+            confirm.setEnabled(False)
+            name.hide()
+            summary.setText(title("merge_hint"))
+            key = name_key(text)
+            visible[:] = [group for group in candidates if not key or any(
+                key in name_key(c.avatar_title(g)) or key == str(g) for g in group)]
+            grid.images.replace([cards[group[0]] for group in visible])
+            grid.scrollToTop()
+
+        def validate():
+            if not selected:
+                return
+            key = name_key(name.text())
+            valid = bool(key) and (name.isHidden() or key not in names)
+            confirm.setEnabled(valid)
+            summary.setText(f"{c.face_title(page.arg)}  →  {name.text().strip() or c.face_title(selected[0])}\n"
+                            + title("merge_hint" if valid else "merge_name"))
+
+        def choose(index):
+            if not index.isValid() or not visible or selected == visible[index.row()]:
+                return
+            selected[:] = visible[index.row()]
+            target_name = albums[selected[0]][0].strip()
+            name.setVisible(not target_name)
+            name.setText(target_name)
+            validate()
+
+        def apply_merge():
+            if not selected or self.active.page is not page:
+                return
+            target = selected[0]
+            if (albums is not c.face_groups or c.face_load_job is not None or not c.run_btn.isEnabled()
+                    or ids != self.members(page.arg) or set(selected) != set(self.members(target))
+                    or self.face_revision != revision):
+                self.render()
+                return
+            value = name.text().strip()
+            try:
+                face_groups.rename_groups(c.settings, [*ids, *selected], value)
+            except Exception as error:
+                summary.setText(str(error))
+                return
+            for group in (*ids, *selected):
+                albums[group] = value, albums[group][1]
+            c.refresh_edited_faces([target])
+            self.active.page = Page("person", target)
+            self.render()
+
+        revision = self.face_revision
+        search.textChanged.connect(filter_people)
+        name.textChanged.connect(validate)
+        grid.selectionModel().currentChanged.connect(choose)
+        grid.clicked.connect(choose)
+        filter_people("")
 
     def rename_person(self, page, ids, value):
         c = self.pane
