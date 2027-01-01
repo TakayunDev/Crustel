@@ -436,6 +436,34 @@ class QtGuiTests(TestCase):
             self.assertEqual(home.tabs.tabText(0), title(key))
             home.back.click()
 
+    def test_home_gallery_sorts_within_day_by_capture_time(self):
+        from crustel.collection.memory_collection import scan_library
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        files = [self.root / f"VRChat_2026-12-03_{clock}_3840x2160.png"
+                 for clock in ("18-30-00.110", "08-00-00.900", "18-30-00.920")]
+        for path in files:
+            Image.new("RGB", (60, 90)).save(path)
+        sort_data = {}
+        info = scan_library(files, self.root, lambda: False, lambda _: None, sort_data=sort_data)
+        self.assertGreater(sort_data[files[2]][0], sort_data[files[0]][0])
+        self.viewer.all_image_files = files
+        self.viewer.collection.info = info
+        self.viewer.sort_data = sort_data
+        self.win.set_home(True)
+        home = self.win.library
+        home.quick.rootObject().action.emit("recent0", 0)
+        self.wait_for(lambda: home.active.page.kind == "photo")
+        newest = [files[2], files[0], files[1]]
+        self.assertEqual(home.active.page.photo, newest[0])
+        self.assertEqual(home.active.page.arg, newest)
+        home.navigate(Page("photos"))
+        self.assertEqual(home.gallery_view.files, newest)
+        home.navigate(Page("photos", order=1))
+        self.assertEqual(home.gallery_view.files, newest[::-1])
+        home.navigate(Page("photos", order=2))
+        self.assertEqual(home.gallery_view.files, sorted(files))
+
     def test_home_gallery_dates_favorite_and_dark_theme(self):
         from datetime import date
         from crustel.ui.home import Page

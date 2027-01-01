@@ -854,12 +854,19 @@ class Library(SnapWindow, QWidget):
     def pending_label(self):
         return title("auto") + "   ·   " + t("home.pending", n=len(self.viewer._pending_images))
 
+    def photo_order_key(self, path):
+        viewer = self.viewer
+        info = viewer.collection.info if viewer.collection else {}
+        day = info[path][0] if path in info else date.min
+        taken = viewer.sort_data.get(path, (0,))[0]
+        return day, taken, path.name.casefold(), path
+
     def home(self, refresh=False):
         from crustel.ui.quick_library import QuickSection
         v, c = self.viewer, self.pane
         lib = v.collection
         info = lib.info if lib else {}
-        recent = sorted(v.all_image_files, key=lambda p: info[p][0] if p in info else date.min, reverse=True)
+        recent = sorted(v.all_image_files, key=self.photo_order_key, reverse=True)
         today = date.today()
         anniversary = [p for p in recent if p in info and info[p][0].year == today.year - 1
                        and (info[p][0].month, info[p][0].day) == (today.month, today.day)]
@@ -1006,12 +1013,11 @@ class Library(SnapWindow, QWidget):
                        lambda i: Page("subset", entries[i][1], section=entries[i][0]))
 
     def gallery(self, page, files):
-        info = self.viewer.collection.info if self.viewer.collection else {}
         files = list(files)
         if page.order == 2:
             files.sort(key=lambda p: p.name.casefold())
         else:
-            files.sort(key=lambda p: info[p][0] if p in info else date.min, reverse=not page.order)
+            files.sort(key=self.photo_order_key, reverse=not page.order)
         order = ThemedComboBox()
         order.addItems([title("newest"), title("oldest"), t("viewer.sort_filename")])
         order.setCurrentIndex(page.order)
