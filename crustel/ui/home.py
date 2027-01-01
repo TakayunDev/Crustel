@@ -20,6 +20,7 @@ from shiboken6 import isValid
 from crustel.core.i18n_manager import t
 from crustel.analysis.face_query import name_key
 from crustel.ui.image_grid import ImageGrid, decode
+from crustel.ui.library_chrome import SnapWindow
 from crustel.ui.qt_support import IconButton, ThemedComboBox, button, label, row
 
 
@@ -157,7 +158,7 @@ class Tabs(QTabBar):
             self.detach.emit(self.currentIndex())
 
 
-class Library(QWidget):
+class Library(SnapWindow, QWidget):
     def __init__(self, host, detached=False):
         super().__init__()
         self.host = host
@@ -472,8 +473,10 @@ class Library(QWidget):
             state.append(self.face_revision)
         if page.kind in ("categories", "results") or page.filters:
             state.append(self.category_revision)
-        if page.kind in ("home", "photos", "person", "results", "subset"):
+        if page.kind in ("home", "photos", "month", "person", "results", "subset"):
             state.extend((v.scan_id, len(v.all_image_files), bool(v.collection and v.collection.ready)))
+        if page.kind == "month":
+            state.append(date.today().replace(day=1))
         if page.query:
             state.append(len(v._tag_index))
         return tuple(state)
@@ -541,6 +544,10 @@ class Library(QWidget):
         if (self.filters.isChecked() or isinstance(self.focusWidget(), QLineEdit)
                 or (focus and focus.inherits("QQuickTextInput"))
                 or QApplication.mouseButtons() or QApplication.activePopupWidget()):
+            return
+        if self.active.page.kind == "home":
+            self.rendered_state = state
+            self.home(refresh=True)
             return
         self.remember()
         self.render()
@@ -656,6 +663,9 @@ class Library(QWidget):
     def matching(self, page, files):
         c, v = self.pane, self.viewer
         lib = v.collection
+        if page.kind == "month":
+            start = date.today().replace(day=1)
+            files = [p for p in files if p in lib.info and lib.info[p][0].replace(day=1) == start]
         if page.filters:
             person, category, folder, day, world = page.filters
             if person is not None:
@@ -813,12 +823,16 @@ class Library(QWidget):
         elif mode in (1, 2):
             self.new_tab(replace(target), mode == 2)
         else:
+            opening_click = (self.quick.last_click if self.active.page.kind == "home"
+                             and target.kind in ("photos", "month") else None)
             self.navigate(replace(target))
+            if opening_click and self.gallery_view:
+                self.gallery_view.opening_click = opening_click
 
     def pending_label(self):
         return title("auto") + "   ·   " + t("home.pending", n=len(self.viewer._pending_images))
 
-    def home(self):
+    def home(self, refresh=False):
         from crustel.ui.quick_library import QuickSection
         v, c = self.viewer, self.pane
         lib = v.collection
@@ -829,10 +843,8 @@ class Library(QWidget):
                        and (info[p][0].month, info[p][0].day) == (today.month, today.day)]
         favorites = [p for p in recent if lib and "photo:" + str(p) in lib.favorites]
         picks = anniversary or favorites or recent
-        month = [p for p in recent if p in info and info[p][0].year == today.year
-                 and info[p][0].month == today.month]
         images = {}
-        routes = {"photos": Page("photos"), "month": Page("subset", month),
+        routes = {"photos": Page("photos"), "month": Page("month"),
                   "room": self.host.show_room, "review": Page("organize", "review"),
                   "setup": self.settings_button.click, "organize": Page("organize")}
 
@@ -895,8 +907,12 @@ class Library(QWidget):
                     tools=[item("organize", self.pending_label()),
                            item("people", t("faces.manage_avatars")), item("review", t("faces.review"))],
                     closedTitle=title("restore"), closed=closed)
+        callback = partial(self.quick_action, routes)
+        if refresh:
+            self.quick.update_home(data, images, callback, self.host.tasks)
+            return
         self.body.setContentsMargins(0, 0, 0, 0)
-        self.quick = QuickSection(self, "Home.qml", data, images, partial(self.quick_action, routes))
+        self.quick = QuickSection(self, "Home.qml", data, images, callback)
         self.body.addWidget(self.quick)
 
     def make_grid(self, page, items, target):

@@ -12,9 +12,10 @@ Item {
     property int heroIndex: 0
     property string pendingLabel: pageData.tools[0].label
     signal action(string key, int mode)
-    implicitHeight: stack.height + 38
+    readonly property int pageHeight: Math.ceil(stack.implicitHeight + 38)
 
     component Heading: Item {
+        id: heading
         property string text
         property string link: ""
         property string route: ""
@@ -29,6 +30,7 @@ Item {
             textFormat: Text.PlainText
         }
         Text {
+            id: linkLabel
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: parent.link + "   ›"
@@ -36,7 +38,18 @@ Item {
             color: root.accent
             font.pixelSize: 14
             font.weight: Font.DemiBold
-            Hit { caption: parent.text; key: parent.parent.route; onSelected: (route, mode) => root.action(route, mode) }
+            font.underline: linkHit.containsMouse
+        }
+        Hit {
+            id: linkHit
+            anchors.fill: undefined
+            anchors.right: parent.right
+            width: linkLabel.implicitWidth + 20
+            height: parent.height
+            visible: heading.link !== ""
+            caption: heading.link
+            key: heading.route
+            onSelected: (route, mode) => root.action(route, mode)
         }
     }
     component Links: Flow {

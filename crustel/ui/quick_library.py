@@ -4,8 +4,9 @@
 """Load local library art on the existing thumbnail pool for the Quick surfaces."""
 from functools import partial
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import Property, Qt, QUrl, QObject, Slot, QSize
+from PySide6.QtCore import Property, Qt, QUrl, QObject, Slot, QSize, QEvent
 from PySide6.QtGui import QGuiApplication, QColor, QPainter, QPainterPath, QPalette
 from PySide6.QtQml import qmlRegisterType
 from PySide6.QtQuick import QQuickPaintedItem
@@ -67,8 +68,16 @@ def check_components():
 
 
 class QuickSection(QQuickWidget):
+    last_click = None
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.last_click = (event.globalPosition(), monotonic())
+        super().mouseReleaseEvent(event)
+
     def __init__(self, library, source, data, images, callback):
         super().__init__(library.body.parentWidget())
+        self.home_scroll = library.scroll if source == "Home.qml" else None
         self.setResizeMode(QQuickWidget.SizeRootObjectToView)
         self.setMinimumWidth(0)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -85,17 +94,43 @@ class QuickSection(QQuickWidget):
         root.action.connect(self.dispatch, Qt.QueuedConnection)
         if source == "Gallery.qml":
             return
-        root.implicitHeightChanged.connect(self.sync_height)
+        if self.home_scroll is not None:
+            # Resize after Qt Quick has laid out the new width, outside resizeEvent.
+            root.pageHeightChanged.connect(self.sync_height, Qt.QueuedConnection)
+        else:
+            root.implicitHeightChanged.connect(self.sync_height)
         self.sync_height()
         self.jobs = []
         self.load_art(root, images, library.host.tasks)
         self.destroyed.connect(partial(cancel_jobs, self.jobs))
 
+    def update_home(self, data, images, callback, tasks):
+        # Keep the scroll container and Quick render target alive while indexing.
+        cancel_jobs(self.jobs)
+        self.jobs.clear()
+        root = self.rootObject()
+        if root.property("heroIndex") >= len(data["heroes"]):
+            root.setProperty("heroIndex", 0)
+        self._callback = callback
+        self.rootContext().setContextProperty("pageData", data)
+        self.load_art(root, images, tasks)
+
     def sizeHint(self):
         return QSize(500, self.minimumHeight())
 
+    @Slot()
     def sync_height(self):
-        self.setFixedHeight(round(self.rootObject().implicitHeight()))
+        root = self.rootObject()
+        height = root.property("pageHeight") if self.home_scroll is not None else round(root.implicitHeight())
+        if self.minimumHeight() != height:
+            self.setFixedHeight(height)
+
+    def wheelEvent(self, event):
+        if self.home_scroll is not None:
+            QGuiApplication.sendEvent(self.home_scroll.viewport(), event)
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     @Slot(str, int)
     def dispatch(self, key, mode):
@@ -126,6 +161,21 @@ def cancel_jobs(jobs, *_):
 
 
 class QuickGallery(QuickSection):
+    opening_click = None
+
+    def event(self, event):
+        # A double click can span two different Quick widgets after navigation.
+        if (self.opening_click and event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
+                and event.button() == Qt.LeftButton):
+            pos, started = self.opening_click
+            self.opening_click = None
+            hints = QGuiApplication.styleHints()
+            if ((monotonic() - started) * 1000 < hints.mouseDoubleClickInterval()
+                    and (event.globalPosition() - pos).manhattanLength() <= hints.mouseDoubleClickDistance()):
+                event.accept()
+                return True
+        return super().event(event)
+
     def __init__(self, library, page, files, callback):
         from crustel.core.i18n_manager import t
         self.files = files

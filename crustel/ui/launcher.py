@@ -24,6 +24,7 @@ from crustel.core.viewer_limits import PROFILES, RANGES, ViewerLimits, resolve_l
 from crustel.core.runtime import MANIFEST, Runtimes, recommended
 from crustel.ui.runtime_setup import configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
+from crustel.ui.library_chrome import SnapWindow
 from crustel.collection.discoveries import level
 from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
@@ -269,7 +270,7 @@ class SettingsDialog(QDialog, FolderControls):
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
-class SingleWindowLauncher(QMainWindow):
+class SingleWindowLauncher(SnapWindow, QMainWindow):
     DEFAULT_COLUMNS = (860, 455)
     DEFAULT_PANELS = (500, 250)
 
@@ -397,7 +398,7 @@ class SingleWindowLauncher(QMainWindow):
             return
         self.home_enabled = enabled
         visible = self.isVisible()
-        geometry = self.geometry()
+        geometry = self.normalGeometry() if self.isMaximized() else self.geometry()
         state = self.windowState()
         self.setWindowFlag(Qt.FramelessWindowHint, enabled)
         self.setGeometry(geometry)

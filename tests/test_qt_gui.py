@@ -73,6 +73,23 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_home_window_respects_monitor_work_area(self):
+        from PySide6.QtCore import QRect
+        from crustel.ui.library_chrome import fit_window
+        bounds = QRect(-1920, 40, 1920, 1040)
+        self.assertEqual(fit_window(QRect(-1920, 0, 1920, 1080), bounds), bounds)
+        self.assertEqual(fit_window(QRect(-1400, 500, 1200, 800), bounds),
+                         QRect(-1400, 280, 1200, 800))
+        self.win.set_home(True)
+        self.app.processEvents()
+        rect = self.win.geometry()
+        with (patch.object(self.win, "isMaximized", return_value=True),
+              patch.object(self.win.screen(), "availableGeometry", return_value=rect.adjusted(0, 0, 0, -48))):
+            self.win.library.frame.fit_to_screen()
+            self.assertEqual(self.win.contentsMargins().bottom(), 48)
+        self.win.library.frame.fit_to_screen()
+        self.assertEqual(self.win.contentsMargins().bottom(), 0)
+
     def test_home_layout_and_tabs(self):
         from crustel.ui.home import Page
         win = self.win
@@ -158,6 +175,39 @@ class QtGuiTests(TestCase):
             home.tick()
             home.tick()
             self.assertEqual(build.call_count, 3)
+
+    def test_home_scroll_after_startup_updates(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QWheelEvent
+        self.wait_for(lambda: self.viewer.collection.ready)
+        files = self.viewer.all_image_files
+        self.viewer.all_image_files = []
+        self.win.resize(1000, 600)
+        self.win.set_home(True)
+        home = self.win.library
+        home.timer.stop()
+        home.home_button.setFocus()
+        scene = home.quick
+        bar = home.scroll.verticalScrollBar()
+        for batch in (files[:1], files[:2], files):
+            self.viewer.all_image_files = batch
+            home.library_loaded()
+            home.tick()
+            home.tick()
+            QTest.qWait(100)
+            self.assertIs(home.quick, scene)
+        self.assertGreater(bar.maximum(), 0)
+        self.assertEqual(scene.height(), scene.rootObject().property("pageHeight"))
+        for _ in range(40):
+            point = scene.mapFrom(home.scroll.viewport(), QPoint(120, 100))
+            wheel = QWheelEvent(QPointF(point), QPointF(scene.mapToGlobal(point)), QPoint(), QPoint(0, -120),
+                                Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+            self.app.sendEvent(scene, wheel)
+            if bar.value() == bar.maximum():
+                break
+        self.assertEqual(bar.value(), bar.maximum())
+        bottom = scene.mapTo(home.scroll.viewport(), QPoint(0, scene.height()))
+        self.assertLessEqual(bottom.y(), home.scroll.viewport().height())
 
     def test_home_person_profile(self):
         from crustel.ui.home import Page
@@ -262,6 +312,44 @@ class QtGuiTests(TestCase):
         self.assertEqual(home.gallery_view.files[0], self.files[1])
         self.win.layout_action.trigger()
         self.assertFalse(self.win.home_enabled)
+
+    def test_home_photo_links_stay_in_gallery(self):
+        from datetime import date, timedelta
+        from PySide6.QtCore import QPointF
+        from crustel.ui.home import title
+
+        def children(item):
+            for child in item.childItems():
+                yield child
+                yield from children(child)
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        today = date.today()
+        previous = today.replace(day=1) - timedelta(days=1)
+        files = [self.root / f"shot{i}.png" for i in range(60)]
+        self.viewer.all_image_files = files
+        for i, path in enumerate(files):
+            self.viewer.collection.info[path] = (today if i < 50 else previous, "", "")
+        self.win.set_home(True)
+        home = self.win.library
+        for key, count in (("photos", 60), ("month", 50)):
+            QTest.qWait(100)
+            scene = home.quick
+            link = next(item for item in children(scene.rootObject())
+                        if item.property("caption") == title(key))
+            point = link.mapToScene(QPointF(link.width()/2, link.height()/2)).toPoint()
+            home.scroll.ensureVisible(point.x(), point.y())
+            position = scene.mapToGlobal(point)
+            QTest.mouseClick(scene, Qt.LeftButton, pos=point)
+            self.wait_for(lambda: home.active.page.kind == key)
+            gallery = home.gallery_view
+            self.assertCountEqual(gallery.files, files[:count])
+            QTest.qWait(120)
+            QTest.mouseClick(gallery, Qt.LeftButton, pos=gallery.mapFromGlobal(position))
+            self.app.processEvents()
+            self.assertEqual(home.active.page.kind, key)
+            self.assertEqual(home.tabs.tabText(0), title(key))
+            home.back.click()
 
     def test_home_gallery_dates_favorite_and_dark_theme(self):
         from datetime import date

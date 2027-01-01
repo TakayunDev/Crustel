@@ -2,13 +2,39 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tab strip and resize handles for the library window."""
-from PySide6.QtCore import Qt, QEvent
-from PySide6.QtGui import QPalette
+from PySide6.QtCore import Qt, QEvent, QMargins, QRect, QTimer
+from PySide6.QtGui import QGuiApplication, QPalette
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QSizePolicy
 
 from crustel.core.i18n_manager import t
 from crustel.ui.analysis_panes import CaptionButton
 from crustel.ui.qt_support import button, label
+
+
+class SnapWindow:
+    """Keep the native sizing style required by Windows Snap with a custom title bar."""
+
+    def enable_snap(self):
+        if QGuiApplication.platformName() != "windows" or not self.windowFlags() & Qt.FramelessWindowHint:
+            return
+        from ctypes import windll, wintypes
+        hwnd = wintypes.HWND(int(self.winId()))
+        user = windll.user32
+        GWL_STYLE, WS_THICKFRAME, WS_MAXIMIZEBOX = -16, 0x40000, 0x10000
+        style = user.GetWindowLongW(hwnd, GWL_STYLE)
+        resizable = style | WS_THICKFRAME | WS_MAXIMIZEBOX
+        if style != resizable:
+            user.SetWindowLongW(hwnd, GWL_STYLE, resizable)
+            # SWP_FRAMECHANGED without moving, resizing, activating or changing Z order.
+            user.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x37)
+
+    def nativeEvent(self, event_type, message):
+        if event_type == b"windows_generic_MSG" and self.windowFlags() & Qt.FramelessWindowHint:
+            from ctypes.wintypes import MSG
+            msg = MSG.from_address(int(message))
+            if msg.message == 0x0083 and msg.wParam:  # WM_NCCALCSIZE: custom client area
+                return True, 0
+        return super().nativeEvent(event_type, message)
 
 
 class TitleStrip(QWidget):
@@ -70,6 +96,7 @@ class TitleStrip(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self.owner.enable_snap()
             self.owner.windowHandle().startSystemMove()
 
     def mouseDoubleClickEvent(self, event):
@@ -77,9 +104,20 @@ class TitleStrip(QWidget):
             self.toggle()
 
 
+def fit_window(rect, bounds):
+    rect = QRect(rect.topLeft(), rect.size().boundedTo(bounds.size()))
+    rect.moveLeft(max(bounds.left(), min(rect.left(), bounds.right() - rect.width() + 1)))
+    rect.moveTop(max(bounds.top(), min(rect.top(), bounds.bottom() - rect.height() + 1)))
+    return rect
+
+
 class ResizeFrame(QWidget):
     def __init__(self, owner):
         super().__init__(owner)
+        self.display = None
+        self.fit_timer = QTimer(self)
+        self.fit_timer.setSingleShot(True)
+        self.fit_timer.timeout.connect(self.fit_to_screen)
         self.setMouseTracking(True)
         owner.installEventFilter(self)
         self.setGeometry(owner.rect())
@@ -90,7 +128,40 @@ class ResizeFrame(QWidget):
         self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(5, 5, -5, -5)))
         self.raise_()
 
+    def schedule_fit(self, *_):
+        self.fit_timer.start(0)
+
+    def fit_to_screen(self):
+        owner = self.parentWidget()
+        screen = owner.screen()
+        if not screen or not owner.isVisible() or owner.isMinimized():
+            return
+        owner.enable_snap()
+        if screen != self.display:
+            from shiboken6 import isValid
+            if self.display and isValid(self.display):
+                self.display.availableGeometryChanged.disconnect(self.schedule_fit)
+            self.display = screen
+            screen.availableGeometryChanged.connect(self.schedule_fit)
+        bounds = screen.availableGeometry()
+        rect = owner.geometry()
+        margins = QMargins()
+        if owner.windowFlags() & Qt.FramelessWindowHint and not owner.isFullScreen():
+            if owner.isMaximized():
+                # Resizing a maximized QWidget would discard its native restore state.
+                visible = rect.intersected(bounds)
+                if visible.isValid():
+                    margins = QMargins(visible.left() - rect.left(), visible.top() - rect.top(),
+                                       rect.right() - visible.right(), rect.bottom() - visible.bottom())
+            elif not bounds.contains(rect):
+                owner.setGeometry(fit_window(rect, bounds))
+        if owner.contentsMargins() != margins:
+            owner.setContentsMargins(margins)
+
     def eventFilter(self, obj, event):
+        if (event.type() in (QEvent.Show, QEvent.WindowStateChange, QEvent.ScreenChangeInternal)
+                or (event.type() in (QEvent.Resize, QEvent.Move) and obj.isMaximized())):
+            self.schedule_fit()
         if event.type() in (QEvent.Resize, QEvent.Show, QEvent.WindowStateChange):
             self.setGeometry(obj.rect())
             self.refresh()
