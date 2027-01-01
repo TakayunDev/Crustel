@@ -445,7 +445,9 @@ class ViewerPane(QGroupBox):
         self.category_title = label(muted=True)
         self.category_label = label()
         self.category_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.category_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.category_label.setTextFormat(Qt.RichText)
+        self.category_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.category_label.linkActivated.connect(self.open_current_category)
         self.classifier.categories_changed.connect(self.refresh_category)
 
         self.details = QWidget()
@@ -1936,6 +1938,10 @@ class ViewerPane(QGroupBox):
             self.layout_tags()
             self.tags.verticalScrollBar().setValue(scroll)
 
+    def open_current_category(self):
+        if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
+            self.classifier.open_category(self.image_files[self.current_idx])
+
     def refresh_category(self):
         if isinstance(self.folder, tuple) and not self._result_tags:
             title = self.classifier.category_path(self.folder)
@@ -1946,7 +1952,7 @@ class ViewerPane(QGroupBox):
             location = self.classifier.locations.get(self.image_files[self.current_idx])
         text = self.classifier.category_path(location[:2]) if location else ""
         self.category_title.setVisible(bool(text))
-        self.category_label.setText(text)
+        self.category_label.setText(f'<a href="category">{escape(text)}</a>' if text else "")
         self.category_label.setToolTip(text)
         self.category_label.setVisible(bool(text))
 

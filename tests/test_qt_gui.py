@@ -448,7 +448,7 @@ class QtGuiTests(TestCase):
         self.assertIn("月の光", pane.filters.item(1).text())
         self.assertIn("夜空", pane.location.text())
         self.assertEqual(self.viewer.crumb.text(), "夜空 / 月の光")
-        self.assertEqual(self.viewer.category_label.text(), self.viewer.crumb.text())
+        self.assertIn(self.viewer.crumb.text(), self.viewer.category_label.text())
         pane.category_query.setText("SUB2")
         self.assertFalse(pane.keys)
         pane.go_up()
@@ -1580,6 +1580,10 @@ class QtGuiTests(TestCase):
         self.assertTrue(view.category_label.isHidden())
         self.wait_for(view.category_label.isVisible)
         self.assertIn("nature / sky", view.category_label.text())
+        label = view.category_label
+        QTest.mouseClick(label, Qt.LeftButton, pos=QPoint(5, label.height() // 2))
+        self.assertEqual(view.folder, ("nature", "sky"))
+        self.assertEqual((view.mode, view.current_idx), ("grid", 1))
 
     def test_same_world_from_grid_photo_and_search(self):
         view = self.viewer
