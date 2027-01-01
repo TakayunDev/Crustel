@@ -1,0 +1,180 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Load local library art on the existing thumbnail pool for the Quick surfaces."""
+from functools import partial
+from pathlib import Path
+
+from PySide6.QtCore import Property, Qt, QUrl, QObject, Slot, QSize
+from PySide6.QtGui import QGuiApplication, QColor, QPainter, QPainterPath, QPalette
+from PySide6.QtQml import qmlRegisterType
+from PySide6.QtQuick import QQuickPaintedItem
+from PySide6.QtQuickWidgets import QQuickWidget
+from shiboken6 import isValid
+
+from crustel.ui.image_grid import decode
+
+
+class Artwork(QQuickPaintedItem):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.image = None
+        self._radius = 0
+        self.setAntialiasing(True)
+
+    @Property(float)
+    def radius(self):
+        return self._radius
+
+    @radius.setter
+    def radius(self, value):
+        self._radius = value
+        self.update()
+
+    def receive(self, image):
+        if isValid(self) and image is not None:
+            self.image = image
+            self.update()
+            self.setProperty("ready", True)
+
+    def paint(self, painter):
+        if self.image is None or not self.width() or not self.height():
+            return
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        rect = self.boundingRect()
+        mask = QPainterPath()
+        mask.addRoundedRect(rect, self.radius, self.radius)
+        painter.setClipPath(mask)
+        target = self.image.size().scaled(rect.size().toSize(), Qt.KeepAspectRatioByExpanding)
+        destination = rect.toRect()
+        destination.setSize(target)
+        destination.moveCenter(rect.center().toPoint())
+        painter.drawImage(destination, self.image)
+
+
+qmlRegisterType(Artwork, "Crustel", 1, 0, "Artwork")
+QML_DIR = Path(__file__).resolve().parents[2] / "assets" / "qml"
+
+
+def check_components():
+    """Verify both the bundled QML files and their Qt imports on the release runner."""
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    engine = QQmlEngine()
+    for filename in ("Home.qml", "Profile.qml", "Faces.qml", "Gallery.qml"):
+        component = QQmlComponent(engine, QUrl.fromLocalFile(str(QML_DIR / filename)))
+        if not component.isReady():
+            raise RuntimeError(component.errorString())
+
+
+class QuickSection(QQuickWidget):
+    def __init__(self, library, source, data, images, callback):
+        super().__init__(library.body.parentWidget())
+        self.setResizeMode(QQuickWidget.SizeRootObjectToView)
+        self.setMinimumWidth(0)
+        self.setFocusPolicy(Qt.StrongFocus)
+        if source == "Gallery.qml":
+            self.rootContext().setContextProperty("gallerySource", self)
+        self.rootContext().setContextProperty("pageData", data)
+        self.setSource(QUrl.fromLocalFile(str(QML_DIR / source)))
+        root = self.rootObject()
+        if not root:
+            raise RuntimeError("\n".join(error.toString() for error in self.errors()))
+        self.refresh_palette()
+        # Let Qt Quick finish delivering the pointer event before changing pages.
+        self._callback = callback
+        root.action.connect(self.dispatch, Qt.QueuedConnection)
+        if source == "Gallery.qml":
+            return
+        root.implicitHeightChanged.connect(self.sync_height)
+        self.sync_height()
+        self.jobs = []
+        self.load_art(root, images, library.host.tasks)
+        self.destroyed.connect(partial(cancel_jobs, self.jobs))
+
+    def sizeHint(self):
+        return QSize(500, self.minimumHeight())
+
+    def sync_height(self):
+        self.setFixedHeight(round(self.rootObject().implicitHeight()))
+
+    @Slot(str, int)
+    def dispatch(self, key, mode):
+        if self.isVisible():
+            self._callback(key, mode)
+
+    def refresh_palette(self):
+        dark = QGuiApplication.palette().color(QPalette.Window).lightness() < 128
+        self.rootObject().setProperty("dark", dark)
+        self.setClearColor(QColor("#10121a" if dark else "#f7f8fc"))
+
+    def load_art(self, item, images, tasks):
+        if isinstance(item, Artwork):
+            path = images.get(item.property("artKey"))
+            if path:
+                limit = item.property("resolution")
+                job = tasks.run(partial(decode, path, limit), item.receive, lambda error: None,
+                                executor=tasks.thumbnails)
+                if job:
+                    self.jobs.append(job)
+        for child in item.childItems():
+            self.load_art(child, images, tasks)
+
+
+def cancel_jobs(jobs, *_):
+    for job in jobs:
+        job.cancel()
+
+
+class QuickGallery(QuickSection):
+    def __init__(self, library, page, files, callback):
+        from crustel.core.i18n_manager import t
+        self.files = files
+        self.library = library
+        self.days = []
+        info = library.viewer.collection.info
+        if page.order != 2:
+            last = None
+            for index, path in enumerate(files):
+                day = info[path][0] if path in info else None
+                if not index or day != last:
+                    self.days.append((index, str(day) if day else ""))
+                    last = day
+        else:
+            self.days.append((0, ""))
+        super().__init__(library, "Gallery.qml", dict(zoom=page.zoom, favorite=t("memory.favorites")),
+                         {}, callback)
+        self.setMinimumHeight(270)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.rootObject().setProperty("initialPosition", float(page.grid_scroll))
+
+    @Slot(int, result="QVariantList")
+    def rows(self, columns):
+        result = []
+        for i, (start, day) in enumerate(self.days):
+            end = self.days[i+1][0] if i+1 < len(self.days) else len(self.files)
+            for n in range(start, end, columns):
+                result.append(dict(start=n, count=min(columns, end - n), day=day if n == start else ""))
+        return result
+
+    @Slot(QObject, int)
+    def request(self, item, number):
+        if item is None or not 0 <= number < len(self.files):
+            return
+        tasks = self.library.host.tasks
+        path = self.files[number]
+        job = tasks.run(partial(decode, path, 480), item.receive, lambda error: None, executor=tasks.thumbnails)
+        if job:
+            item.destroyed.connect(lambda *_: job.cancel())
+
+    @Slot(int, result=str)
+    def name(self, number):
+        return self.files[number].name
+
+    @Slot(int, result=bool)
+    def liked(self, number):
+        return "photo:" + str(self.files[number]) in self.library.viewer.collection.favorites
+
+    @Slot(int, result=bool)
+    def favorite(self, number):
+        self.library.viewer._toggle_favorite_key("photo:" + str(self.files[number]))
+        return self.liked(number)

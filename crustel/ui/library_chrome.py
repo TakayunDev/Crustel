@@ -1,0 +1,158 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tab strip and resize handles for the library window."""
+from PySide6.QtCore import Qt, QEvent
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QWidget, QHBoxLayout, QSizePolicy
+
+from crustel.core.i18n_manager import t
+from crustel.ui.analysis_panes import CaptionButton
+from crustel.ui.qt_support import button, label
+
+
+class TitleStrip(QWidget):
+    def __init__(self, owner, tabs, add):
+        super().__init__()
+        self.owner = owner
+        self.setFixedHeight(42)
+        self.setObjectName("titleStrip")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 0, 2, 0)
+        layout.setSpacing(2)
+        mark = label()
+        mark.setPixmap(owner.windowIcon().pixmap(24, 24))
+        layout.addWidget(mark)
+        logo = label("Crustel")
+        logo.setStyleSheet("font-size:17px; font-weight:700; padding:0 16px 0 6px;")
+        layout.addWidget(logo)
+        tabs.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        layout.addWidget(tabs)
+        plus = button("＋", add)
+        plus.setFixedSize(34, 34)
+        plus.setToolTip("Ctrl+T")
+        layout.addWidget(plus)
+        layout.addSpacing(32)
+        layout.addStretch()
+        self.controls = []
+        for key, action in (("minimize", owner.showMinimized), ("maximize", self.toggle), ("close", owner.close)):
+            control = CaptionButton(self, key, action)
+            self.controls.append(control)
+            layout.addWidget(control)
+            control.show()
+        self.refresh()
+        owner.installEventFilter(self)
+
+    @property
+    def caption_fg(self):
+        return self.palette().color(QPalette.WindowText)
+
+    def isMaximized(self):
+        return self.owner.isMaximized()
+
+    def refresh(self):
+        for btn, key in zip(self.controls, ("common.minimize", "common.restore" if self.isMaximized()
+                                           else "common.maximize", "tutorial.close")):
+            btn.setToolTip(t(key))
+            btn.setAccessibleName(t(key))
+            btn.update()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.WindowStateChange:
+            self.refresh()
+        return False
+
+    def toggle(self):
+        if self.owner.isMaximized():
+            self.owner.showNormal()
+        else:
+            self.owner.showMaximized()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.owner.windowHandle().startSystemMove()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.toggle()
+
+
+class ResizeFrame(QWidget):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.setMouseTracking(True)
+        owner.installEventFilter(self)
+        self.setGeometry(owner.rect())
+        self.refresh()
+
+    def refresh(self):
+        from PySide6.QtGui import QRegion
+        self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(5, 5, -5, -5)))
+        self.raise_()
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Resize, QEvent.Show, QEvent.WindowStateChange):
+            self.setGeometry(obj.rect())
+            self.refresh()
+            self.setVisible(not obj.isMaximized() and bool(obj.windowFlags() & Qt.FramelessWindowHint))
+        return False
+
+    def edges(self, event):
+        p = event.position()
+        edge = Qt.Edge(0)
+        if p.x() < 8:
+            edge |= Qt.LeftEdge
+        elif p.x() > self.width() - 8:
+            edge |= Qt.RightEdge
+        if p.y() < 8:
+            edge |= Qt.TopEdge
+        elif p.y() > self.height() - 8:
+            edge |= Qt.BottomEdge
+        return edge
+
+    def mouseMoveEvent(self, event):
+        edge = self.edges(event)
+        if edge in (Qt.LeftEdge, Qt.RightEdge):
+            self.setCursor(Qt.SizeHorCursor)
+        elif edge in (Qt.TopEdge, Qt.BottomEdge):
+            self.setCursor(Qt.SizeVerCursor)
+        elif edge in (Qt.TopEdge | Qt.LeftEdge, Qt.BottomEdge | Qt.RightEdge):
+            self.setCursor(Qt.SizeFDiagCursor)
+        else:
+            self.setCursor(Qt.SizeBDiagCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.window().windowHandle().startSystemResize(self.edges(event))
+
+
+def library_style(dark):
+    bg, surface, line, fg, hover, accent = (
+        ("#10121a", "#1b1e2b", "#303449", "#f1f3f9", "#2b3046", "#9da5ff") if dark else
+        ("#f7f8fc", "#ffffff", "#e3e6f2", "#182033", "#eaedfb", "#524bd4"))
+    return f"""
+    #library, #library QWidget#libraryPage, #library QScrollArea {{background:{bg};}}
+    #library QLabel {{background:transparent; color:{fg};}}
+    #library QLabel[section="true"] {{font-size:20px; font-weight:600;}}
+    #library QPushButton {{background:transparent; color:{fg}; border:0; padding:7px 12px; border-radius:10px;}}
+    #library QPushButton:hover {{background:{hover}; color:{accent};}}
+    #library QPushButton:disabled {{color:#9096b0;}}
+    #library QPushButton:checked, #library QPushButton[primary="true"] {{background:#5853db; color:white;}}
+    #library QPushButton#captionClose:hover {{background:#c42b1c;}}
+    #library QTabBar::tab {{padding:8px 16px; border:0; color:{fg}; margin:0 2px; border-radius:10px; background:transparent;}}
+    #library QTabBar::tab:hover {{background:{hover};}}
+    #library QTabBar::tab:selected {{background:{surface}; color:{accent}; font-weight:600;}}
+    #library QPushButton#tabClose {{padding:0; font-size:17px;}}
+    #library QComboBox, #library QLineEdit {{background:{surface}; color:{fg}; border:1px solid {line};
+        border-radius:10px; padding:7px 12px;}}
+    #library QComboBox {{padding-right:28px;}}
+    #library QLineEdit#globalSearch {{border-radius:22px; font-size:15px; padding:0 14px;}}
+    #library QLineEdit#globalSearch:focus {{border:1px solid {accent};}}
+    #library QScrollBar:vertical {{width:7px; background:transparent; margin:0;}}
+    #library QScrollBar::handle:vertical {{background:transparent; border-radius:3px; min-height:32px;}}
+    #library QScrollArea:hover QScrollBar::handle:vertical,
+    #library QListView:hover QScrollBar::handle:vertical,
+    #library QScrollBar::handle:vertical:hover {{background:#9197ae;}}
+    #library QScrollBar::sub-line:vertical, #library QScrollBar::add-line:vertical {{height:0;}}
+    #library QScrollBar::add-page:vertical, #library QScrollBar::sub-page:vertical {{background:none;}}
+    """

@@ -86,7 +86,16 @@ class IconButton(QPushButton):
             p.setRenderHint(QPainter.Antialiasing)
             p.translate(15, 15)
             p.setPen(QPen(self.palette().buttonText().color(), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            if self.symbol == "search":
+            if self.symbol == "home":
+                p.drawPolyline([QPoint(x, y) for x, y in [(-9, 0), (0, -8), (9, 0)]])
+                p.drawPolyline([QPoint(x, y) for x, y in [(-7, -1), (-7, 8), (-2, 8), (-2, 2),
+                                                          (2, 2), (2, 8), (7, 8), (7, -1)]])
+            elif self.symbol == "filter":
+                for y, x in ((-5, -3), (5, 3)):
+                    p.drawLine(-9, y, x - 3, y)
+                    p.drawLine(x + 3, y, 9, y)
+                    p.drawEllipse(QPoint(x, y), 3, 3)
+            elif self.symbol == "search":
                 p.drawEllipse(-8, -8, 12, 12)
                 p.drawLine(3, 3, 8, 8)
             elif self.symbol in ("rotate_left", "rotate_right"):

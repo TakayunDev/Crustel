@@ -12,7 +12,8 @@ import sys
 from dataclasses import replace
 
 from PySide6.QtCore import QByteArray, QEvent, QLocale, QSettings, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QCursor, QIcon
+from PySide6.QtGui import QActionGroup, QCursor, QIcon, QShortcut
+from shiboken6 import isValid
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
@@ -238,6 +239,8 @@ class SettingsDialog(QDialog, FolderControls):
         self.download_btn.setText(t("settings.downloading"))
 
         def finish(error=None):
+            if not isValid(self):
+                return
             self.downloading = False
             self.setEnabled(True)
             self.download_btn.setText(t("settings.redownload"))
@@ -287,6 +290,8 @@ class SingleWindowLauncher(QMainWindow):
         self.tutorial = Tutorial(self, self.edit_settings)
         self.analysis_prompt = None
         self.viewer.images_loaded.connect(self.clean_library)
+        self.viewer.images_loaded.connect(self.library_loaded)
+        self.viewer.imageTrashed.connect(self.forget_photo)
         self.viewer.imageTrashed.connect(self.clean_library)
         self.classifier.classified.connect(self.clean_library)
         self.viewer.images_loaded.connect(self.check_new_images)
@@ -295,14 +300,20 @@ class SingleWindowLauncher(QMainWindow):
         self.image_timer.timeout.connect(self.poll_images)
         self.image_timer.start(5000)
         self.tutorial.finished.connect(self.check_new_images)
-        self.viewer.similar.connect(self.picker.search)
+        self.viewer.similar.connect(self.find_similar)
         self.picker.openResults.connect(
             lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
         self.classifier.selected.connect(self.viewer.show_category)
         self.classifier.classified.connect(self.reload_tags)
         self.classifier.tags_updated.connect(self.viewer.add_tags)
         self.classifier.preview_discarded.connect(self.reload_tags)
+        self.library = None
+        self.home_enabled = False
+        self.extra_windows = []
         self.create_menus()
+        self.layout_action = self.file_menu.addAction("")
+        self.layout_action.setCheckable(True)
+        self.layout_action.triggered.connect(self.set_home)
         self.lang = ThemedComboBox()
         for code, name in LANGUAGE_NAMES.items():
             self.lang.addItem(name, code)
@@ -316,7 +327,10 @@ class SingleWindowLauncher(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         box = QVBoxLayout(central)
-        box.addWidget(row(label("Crustel", heading=True), self.info, self.room_btn, self.reload_btn, self.lang))
+        self.home_button = button("", lambda: self.set_home(True))
+        self.pro_header = row(label("Crustel", heading=True), self.info, self.home_button,
+                              self.room_btn, self.reload_btn, self.lang)
+        box.addWidget(self.pro_header)
         self.horizontal = horizontal = QSplitter()
         self.sidebar = vertical = QSplitter(Qt.Vertical)
         for splitter in (horizontal, vertical):
@@ -338,8 +352,185 @@ class SingleWindowLauncher(QMainWindow):
         self.refresh_language()
         self.reload()
         self.restore_layout()
+        if self.layout_store.value("interface/home", False, type=bool):
+            self.set_home(True)
         if first_run:
             QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def find_similar(self, path):
+        if self.home_enabled and self.library.active.page.kind != "similar":
+            self.library.similar(path)
+        else:
+            self.picker.search(path)
+
+    def viewer_state(self):
+        v = self.viewer
+        return (v.scan_id, v.snapshot(), list(v.history), list(v.forward), v.grid.zoom_level,
+                v.grid.verticalScrollBar().value())
+
+    def library_loaded(self):
+        if self.home_enabled:
+            self.pro_viewer = self.viewer_state()
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.library_loaded()
+
+    def forget_photo(self, path):
+        if self.home_enabled:
+            self.pro_viewer = self.viewer_state()
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.forget_photo(path)
+
+    def restore_viewer(self, state):
+        v = self.viewer
+        if state and v.scan_id == state[0]:
+            _, snapshot, history, forward, zoom, position = state
+            v.history, v.forward = list(history), list(forward)
+            v.apply(snapshot)
+            v.grid.restore_zoom(zoom)
+            v.grid.keep_scroll(position)
+
+    def set_home(self, enabled):
+        from crustel.ui.home import Library
+        if enabled == self.home_enabled:
+            return
+        self.home_enabled = enabled
+        visible = self.isVisible()
+        geometry = self.geometry()
+        state = self.windowState()
+        self.setWindowFlag(Qt.FramelessWindowHint, enabled)
+        self.setGeometry(geometry)
+        self.setWindowState(state)
+        self.menuBar().setVisible(not enabled)
+        margin = 0 if enabled else self.style().pixelMetric(self.style().PixelMetric.PM_LayoutLeftMargin)
+        self.centralWidget().layout().setContentsMargins(margin, margin, margin, margin)
+        self.layout_store.setValue("interface/home", enabled)
+        self.layout_action.setChecked(enabled)
+        self.pro_header.setVisible(not enabled)
+        for shortcut in self.viewer.findChildren(QShortcut):
+            if shortcut.key().toString() in ("Alt+Left", "Alt+Right"):
+                shortcut.setEnabled(not enabled)
+        if enabled:
+            self.pro_viewer = self.viewer_state()
+            self.pro_split = self.horizontal.saveState(), self.sidebar.saveState()
+            if self.library is None:
+                self.library = Library(self)
+                self.centralWidget().layout().insertWidget(1, self.library)
+            self.library.show()
+            self.library.frame.setVisible(not self.isMaximized())
+            self.library.render()
+            self.library.tick()
+        else:
+            self.library.remember()
+            self.library.hide()
+            self.library.frame.hide()
+            if self.viewer.avatar_editor is not None and self.library.active.page.kind == "manage":
+                self.viewer.close_avatar_editor()
+            self.horizontal.show()
+            self.viewer.show()
+            self.sidebar.setVisible(bool(self.sidebar.count()))
+            for pane in self.panels:
+                if not pane.isWindow():
+                    pane.show()
+            self.horizontal.restoreState(self.pro_split[0])
+            self.sidebar.restoreState(self.pro_split[1])
+            self.restore_viewer(self.pro_viewer)
+        if visible:
+            self.show()
+        self.layout_store.sync()
+
+    def open_library_window(self, page):
+        from crustel.ui.home import Library
+        window = Library(self, detached=True)
+        window.setAttribute(Qt.WA_DeleteOnClose)
+        window.setWindowTitle("Crustel")
+        window.setWindowIcon(self.windowIcon())
+        self.extra_windows.append(window)
+        window.destroyed.connect(lambda: self.extra_windows.remove(window))
+        window.resize(self.size())
+        window.show()
+        window.navigate(page)
+
+    def open_work_page(self, page):
+        self.set_home(True)
+        self.library.navigate(page)
+        self.raise_()
+        self.activateWindow()
+
+    def show_workspace(self, page):
+        self.horizontal.setVisible(page is not None)
+        if page is None:
+            return
+        v, c = self.viewer, self.classifier
+        kind = page.kind
+        panel = self.picker if kind == "similar" else c if kind in ("organize", "manage") else None
+        for pane in self.panels:
+            if not pane.isWindow():
+                pane.setVisible(pane is panel)
+            elif pane is panel:
+                pane.raise_()
+        self.sidebar.setVisible(panel is not None and not panel.isWindow())
+        if kind != "manage" and v.avatar_editor is not None:
+            v.close_avatar_editor()
+        if page.viewer and page.viewer[0] == v.scan_id and kind != "manage":
+            self.restore_viewer(page.viewer)
+            if kind == "similar" and page.picker and self.picker.run_btn.isEnabled():
+                entry, text, scroll = page.picker
+                if entry is None:
+                    entry = next((item for item in reversed(self.picker.history) if str(item.source) == text), None)
+                index = next((i for i, item in enumerate(self.picker.history) if item is entry), -1)
+                if index >= 0:
+                    self.picker.restore_search(index)
+                else:
+                    self.picker.present(entry)
+                self.picker.query.setText(text)
+                self.picker.grid.keep_scroll(scroll)
+            return
+        v.history.clear()
+        v.forward.clear()
+        if kind == "photo":
+            files = page.arg
+            if page.photo in files:
+                v.apply(("single", None, files, files.index(page.photo), {}, ()))
+        elif kind == "similar":
+            if page.arg:
+                self.picker.search(page.arg)
+            else:
+                self.picker.query.setFocus()
+        elif kind == "sentence" and page.query:
+            v.semantic_mode.setChecked(True)
+            v.tag_input.setText(page.query)
+            v.search_sentence(page.query)
+        elif kind == "organize":
+            if page.arg == "review" and c.review_btn.isEnabled() and c.face_pages.currentIndex() == 0:
+                c.suggest_merges(review=True)
+        elif kind == "manage" and page.arg in c.face_groups:
+            group = page.arg
+            if c.face_load_job is not None or not c.run_btn.isEnabled() or c.face_pages.currentIndex():
+                return
+            c.faces.setChecked(True)
+            c.avatar_parent = group
+            c.similar_faces.setChecked(False)
+            c.refresh_edited_faces([group], navigating=True)
+            if group not in c.face_keys:
+                return
+            c.select_avatar(group)
+            if page.section == "cover":
+                c.pick_cover(c.face_keys.index(group))
+            elif page.section == "merge":
+                c.add_to_group(group)
+            elif page.section == "similar":
+                c.leave_avatars()
+                c.similar_faces.setChecked(True)
+                c.sort_faces()
+            else:
+                c.split_avatar(c.face_keys.index(group))
+        elif kind == "folders":
+            v.show_folders()
+        elif kind in ("favorites", "worlds", "memories", "awards"):
+            v.show_shelf(kind)
+
 
     def fit_face_grid(self):
         grid = self.classifier.face_strip
@@ -418,8 +609,10 @@ class SingleWindowLauncher(QMainWindow):
         for key, grid in self.thumbnail_grids.items():
             store.setValue(key, grid.zoom_level)
         # Detaching a pane removes its slot from the splitter.
-        store.setValue("columns", self.horizontal.saveState() if self.sidebar.count() else self.column_state)
-        store.setValue("panels", self.sidebar.saveState() if self.sidebar.count() == 2 else self.panel_state)
+        store.setValue("interface/home", self.home_enabled)
+        store.setValue("columns", self.pro_split[0] if self.home_enabled else
+                       self.horizontal.saveState() if self.sidebar.count() else self.column_state)
+        store.setValue("panels", self.pro_split[1] if self.home_enabled else self.sidebar.saveState() if self.sidebar.count() == 2 else self.panel_state)
         for key, pane in (("picker", self.picker), ("classifier", self.classifier)):
             if pane.isWindow():
                 store.setValue(key, pane.saveGeometry())
@@ -428,6 +621,8 @@ class SingleWindowLauncher(QMainWindow):
         store.sync()
 
     def reset_layout(self):
+        if self.home_enabled:
+            self.set_home(False)
         self.layout_store.clear()
         self.classifier.face_strip.grid_height = 0
         self.classifier.toggle_face_grid()
@@ -740,6 +935,9 @@ class SingleWindowLauncher(QMainWindow):
                 theme = "dark" if dark else "light"
         self._frame_theme = theme
         apply_theme(app, theme)
+        for window in [getattr(self, "library", None), *getattr(self, "extra_windows", ())]:
+            if window:
+                window.refresh_palette()
         if self.isVisible():
             apply_window_frame(self, theme)
 
@@ -775,6 +973,11 @@ class SingleWindowLauncher(QMainWindow):
         self.help_menu.setTitle(t("menu.help"))
         for key, action in self.actions_by_key.items():
             action.setText(t(key))
+        self.layout_action.setText(t("home.layout"))
+        self.home_button.setText(t("home.home"))
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.refresh_language()
         self.reload_btn.setText(t("common.reload"))
         self.refresh_level()
         self.update_info()
@@ -804,6 +1007,9 @@ class SingleWindowLauncher(QMainWindow):
         self.info.setToolTip("\n".join((summary, *self.settings.extra_img_dirs)))
 
     def edit_settings(self):
+        if self.home_enabled and not self.tutorial.isVisible():
+            self.library.open_settings()
+            return
         owner = self.tutorial if self.tutorial.isVisible() else self
         dialog = SettingsDialog(owner, self.settings, self)
         if dialog.exec() == QDialog.Accepted:
@@ -1016,6 +1222,9 @@ class SingleWindowLauncher(QMainWindow):
         dialog.deleteLater()
 
     def mousePressEvent(self, event):
+        if self.home_enabled and event.button() in (Qt.BackButton, Qt.ForwardButton):
+            self.library.travel(event.button() == Qt.ForwardButton)
+            return
         if event.button() == Qt.BackButton:
             self.viewer.navigate_back()
         elif event.button() == Qt.ForwardButton:
@@ -1025,6 +1234,8 @@ class SingleWindowLauncher(QMainWindow):
 
     def closeEvent(self, event):
         self.image_timer.stop()
+        for window in list(self.extra_windows):
+            window.close()
         self.save_layout()
         for pane in self.panels:
             if pane.isWindow():
@@ -1090,7 +1301,9 @@ def main():
         import shiboken6
         from PySide6.QtCore import qVersion
         from crustel.analysis.worker import _restore_redirected_stdio
+        from crustel.ui.quick_library import check_components
         _restore_redirected_stdio()
+        check_components()
         if sys.stdout:
             print(json.dumps({"PySide6": PySide6.__file__, "shiboken6": shiboken6.__file__,
                               "Qt": qVersion(), "platform": app.platformName()}))

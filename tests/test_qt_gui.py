@@ -73,6 +73,188 @@ class QtGuiTests(TestCase):
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
 
+    def test_home_layout_and_tabs(self):
+        from crustel.ui.home import Page
+        win = self.win
+        self.wait_for(lambda: self.viewer.collection.ready and bool(win.classifier.groups))
+        win.home_button.click()
+        home = win.library
+        self.assertTrue(home.isVisible())
+        self.assertFalse(win.horizontal.isVisible())
+        self.assertEqual(home.tabs.count(), 1)
+        home.navigate(Page("photos"))
+        self.assertEqual(len(home.gallery_view.files), 3)
+        home.search.setText("1.png")
+        home.submit(True)
+        self.assertEqual(len(home.gallery_view.files), 1)
+        QTest.qWait(160)
+        QTest.mouseClick(home.gallery_view, Qt.LeftButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: self.viewer.mode == "single")
+        self.assertEqual(self.viewer.mode, "single")
+        self.assertEqual(self.viewer.image_files, [self.files[1]])
+        self.assertTrue(home.search.isVisible())
+        with patch.object(win.picker, "search") as search:
+            self.viewer.find()
+            search.assert_called_once_with(self.files[1])
+            self.assertTrue(win.picker.isVisible())
+            home.back.click()
+        home.back.click()
+        self.assertEqual(home.search.text(), "1.png")
+        home.close_tab(2)
+        home.reopen()
+        self.assertEqual(home.search.text(), "1.png")
+        for kind in ("people", "categories", "similar", "organize", "favorites", "worlds", "folders"):
+            home.navigate(Page(kind))
+            self.app.processEvents()
+            self.assertTrue(home.search.isVisible())
+        home.navigate(Page("photos"))
+        home.filters.click()
+        self.assertTrue(home.filter_bar.isVisible())
+        home.criteria[1].setCurrentIndex(1)
+        home.submit()
+        self.assertEqual(len(home.gallery_view.files), 3)
+        win.set_home(False)
+        self.assertTrue(win.horizontal.isVisible())
+        self.assertTrue(win.classifier.isVisible())
+        self.assertTrue(win.picker.isVisible())
+        self.assertEqual(self.viewer.mode, "grid")
+        self.assertFalse(win.layout_store.value("interface/home", type=bool))
+
+    def test_home_person_profile(self):
+        from crustel.ui.home import Page
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        fg.rename_avatar(self.settings, 1, "Sky")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("person", 1))
+        self.assertEqual(home.members(1), [2, 1])
+        self.assertEqual(len(home.gallery_view.files), 2)
+        home.navigate(Page("person", 1, selected=(2,)))
+        self.assertEqual(len(home.gallery_view.files), 1)
+        for section in ("stats", "together", "cover", "avatars"):
+            home.navigate(Page("person", 1, section=section))
+            self.app.processEvents()
+        home.navigate(Page("manage", 1))
+        self.assertIsNotNone(self.viewer.avatar_editor)
+        self.win.set_home(False)
+
+    def test_home_quick_chrome_settings_and_profile_navigation(self):
+        from crustel.ui.launcher import SettingsDialog
+        from crustel.ui.quick_library import Artwork
+        win = self.win
+        self.wait_for(lambda: self.viewer.collection.ready)
+        win.set_home(True)
+        home = win.library
+        self.assertTrue(win.windowFlags() & Qt.FramelessWindowHint)
+        self.assertFalse(win.menuBar().isVisible())
+        def loaded(item):
+            if isinstance(item, Artwork):
+                return item.image is not None
+            return any(loaded(child) for child in item.childItems())
+        self.wait_for(lambda: loaded(home.quick.rootObject()))
+        scene = home.quick
+        QTest.mouseClick(scene, Qt.LeftButton, pos=QPoint(100, 105))
+        self.assertEqual(home.active.page.kind, "home")
+        self.assertIs(scene.window(), self.win)
+        self.wait_for(lambda: home.active.page.kind == "photo")
+        self.assertEqual(home.active.page.kind, "photo")
+        home.settings_button.click()
+        self.assertEqual(home.active.page.kind, "settings")
+        form = home.findChild(SettingsDialog)
+        self.assertFalse(form.isWindow())
+        self.assertTrue(form.isVisible())
+        form.reject()
+        self.assertEqual(home.active.page.kind, "photo")
+        home.more_button.click()
+        menu = self.app.activePopupWidget()
+        self.assertEqual(menu.actions()[0].text(), t("home.pro"))
+        menu.close()
+        menu.actions()[0].trigger()
+        self.assertTrue(win.menuBar().isVisible())
+        self.assertFalse(win.windowFlags() & Qt.FramelessWindowHint)
+
+    def test_home_restore_background_tabs_and_window(self):
+        from crustel.ui.home import Page
+        self.win.layout_action.trigger()
+        home = self.win.library
+        self.assertTrue(self.win.layout_store.value("interface/home", type=bool))
+        home.new_tab(Page("photos"))
+        grid = home.gallery_view
+        QTest.qWait(160)
+        QTest.mouseClick(grid, Qt.MiddleButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: home.tabs.count() == 3)
+        self.assertEqual(home.tabs.count(), 3)
+        self.assertIs(home.gallery_view, grid)
+        home.tabs.setCurrentIndex(2)
+        self.assertEqual(self.viewer.mode, "single")
+        home.detach(2)
+        self.assertEqual(home.tabs.count(), 2)
+        window = self.win.extra_windows[0]
+        self.assertTrue(window.isVisible())
+        self.assertEqual(window.active.page.kind, "photo")
+        window.close()
+        self.wait_for(lambda: not self.win.extra_windows)
+        home.search.setText("0.png")
+        home.submit()
+        home.search.setText("1.png")
+        home.submit()
+        home.travel(False)
+        self.assertEqual(home.gallery_view.files[0], self.files[0])
+        home.travel(True)
+        self.assertEqual(home.gallery_view.files[0], self.files[1])
+        self.win.layout_action.trigger()
+        self.assertFalse(self.win.home_enabled)
+
+    def test_home_gallery_dates_favorite_and_dark_theme(self):
+        from datetime import date
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        info = self.viewer.collection.info
+        for i, path in enumerate(self.files):
+            info[path] = date(2026, 12, 1 + i), "", ""
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("photos"))
+        QTest.qWait(180)
+        gallery = home.gallery_view
+        self.assertEqual(gallery.files, self.files[::-1])
+        self.assertEqual([row["day"] for row in gallery.rows(5)],
+                         ["2026-12-03", "2026-12-02", "2026-12-01"])
+        x = int(gallery.rootObject().property("cell")) - 24
+        QTest.mouseClick(gallery, Qt.LeftButton, pos=QPoint(x, 65))
+        self.assertIn("photo:" + str(self.files[2]), self.viewer.collection.favorites)
+        self.addCleanup(self.win.apply_current_theme)
+        self.win.apply_current_theme(override="dark")
+        self.assertTrue(gallery.rootObject().property("dark"))
+        self.assertTrue(home.search.palette().text().color().lightness() > 128)
+        home.navigate(Page("photos", order=1))
+        self.assertEqual(home.gallery_view.files, self.files)
+
+    def test_home_gallery_restores_first_visible_photo(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("subset", self.files * 300))
+        QTest.qWait(180)
+        root = home.gallery_view.rootObject()
+        root.restore(240.35)
+        QTest.qWait(100)
+        anchor = root.anchor()
+        self.assertGreater(anchor, 200)
+        home.new_tab(Page("people"))
+        home.close_tab(home.tabs.currentIndex())
+        QTest.qWait(180)
+        self.assertAlmostEqual(home.gallery_view.rootObject().anchor(), anchor, delta=0.02)
+
+
     def test_viewer_sort_preserves_selection_and_search_ranking(self):
         view = self.viewer
         self.wait_for(lambda: view.collection.ready)

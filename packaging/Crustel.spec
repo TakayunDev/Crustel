@@ -107,24 +107,22 @@ a.datas = list(filter(shared, a.datas))
 a.datas.append(("runtimes.json", str(project_dir / "build/runtimes.json"), "DATA"))
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name='Crustel',
-    icon=str(project_dir / 'assets' / 'crustel.ico'),
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-)
+from scripts.portable_icon import build_icon
+
+portable_icon = project_dir / "build/portable.ico"
+build_icon(portable_icon)
+
+
+def launcher(name, icon):
+    return EXE(pyz, a.scripts, [], exclude_binaries=True, name=name, icon=str(icon),
+               debug=False, bootloader_ignore_signals=False, strip=False, upx=True,
+               console=False, disable_windowed_traceback=False, argv_emulation=False,
+               target_arch=None, codesign_identity=None, entitlements_file=None)
+
+
+portable = launcher("CrustelPortable", portable_icon)
+shutil.copyfile(portable.name, project_dir / "build/portable.exe")
+exe = launcher("Crustel", project_dir / "assets/crustel.ico")
 coll = COLLECT(
     exe,
     a.binaries,

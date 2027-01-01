@@ -17,7 +17,7 @@ def source_urls(version):
         raise ValueError(f"Unexpected Qt version: {version}")
     series = version.rsplit(".", 1)[0]
     host = "https://download.qt.io"
-    for component in ("qtbase", "qtimageformats", "qtsvg", "qttranslations"):
+    for component in ("qtbase", "qtdeclarative", "qtimageformats", "qtsvg", "qttranslations"):
         name = f"{component}-everywhere-src-{version}.tar.xz"
         yield [f"{host}/{tree}/qt/{series}/{version}/submodules/{name}"
                for tree in ("official_releases", "archive")]

@@ -1,0 +1,1135 @@
+# SPDX-FileCopyrightText: 2026 Crustel contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tabbed photo library. Only the active page owns thumbnail widgets."""
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field, replace
+from datetime import date
+from functools import partial
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QEvent, QSize, QTimer, Signal, QSignalBlocker
+from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
+                           QPen, QShortcut)
+from PySide6.QtWidgets import (
+    QApplication, QCompleter, QFrame, QGridLayout, QStyledItemDelegate, QStyle, QLineEdit,
+    QMenu, QPushButton, QScrollArea, QSizePolicy, QTabBar, QVBoxLayout, QWidget,
+)
+from shiboken6 import isValid
+
+from crustel.core.i18n_manager import t
+from crustel.analysis.face_query import name_key
+from crustel.ui.image_grid import ImageGrid, decode
+from crustel.ui.qt_support import IconButton, ThemedComboBox, button, label, row
+
+
+def title(key):
+    return t("home." + key)
+
+
+@dataclass
+class Page:
+    kind: str = "home"
+    arg: object = None
+    query: str = ""
+    filters: tuple = ()
+    section: str = "photos"
+    selected: tuple = ()
+    friends: tuple = ()
+    order: int = 0
+    scroll: int = 0
+    grid_scroll: float = 0
+    zoom: int = 0
+    photo: object = None
+    viewer: object = None
+    picker: object = None
+    draft: str | None = None
+
+
+@dataclass
+class Tab:
+    page: Page = field(default_factory=Page)
+    past: list = field(default_factory=list)
+    future: list = field(default_factory=list)
+
+
+class SearchBox(QLineEdit):
+    dropped = Signal(object)
+    submitted = Signal(bool)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.submitted.emit(bool(event.modifiers() & Qt.AltModifier))
+            return
+        super().keyPressEvent(event)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            path = event.mimeData().urls()[0].toLocalFile()
+            if path:
+                self.dropped.emit(Path(path))
+                event.acceptProposedAction()
+        else:
+            super().dropEvent(event)
+
+
+class AvatarChart(QWidget):
+    colors = ("#217e88", "#6184cf", "#c8784b", "#836bbc", "#33965e", "#bb5978")
+
+    def __init__(self, values):
+        super().__init__()
+        self.values = values
+        self.setFixedSize(164, 164)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        start = 0
+        total = sum(self.values) or 1
+        for i, value in enumerate(self.values):
+            span = round(value * 5760 / total)
+            p.setBrush(QColor(self.colors[i % len(self.colors)]))
+            p.drawPie(self.rect().adjusted(4, 4, -4, -4), 1440 - start, -span)
+            start += span
+        p.end()
+
+
+class GalleryDelegate(QStyledItemDelegate):
+    def __init__(self, grid, portraits):
+        super().__init__(grid)
+        self.portraits = portraits
+
+    def sizeHint(self, option, index):
+        return self.parent().gridSize()
+
+    def paint(self, painter, option, index):
+        model = index.model()
+        model.request(index)
+        text, path = model.items[index.row()]
+        icon = model.icons.get(path)
+        painter.save()
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        rect = option.rect.adjusted(6, 6, -6, -30)
+        if self.portraits:
+            side = min(rect.width(), rect.height()) - 8
+            rect.setLeft(rect.center().x() - side // 2)
+            rect.setSize(QSize(side, side))
+        shape = QPainterPath()
+        if self.portraits:
+            shape.addEllipse(rect)
+        else:
+            shape.addRoundedRect(rect, 12, 12)
+        painter.fillPath(shape, option.palette.alternateBase())
+        if icon and not icon.isNull():
+            painter.setClipPath(shape)
+            pixmap = icon.pixmap(self.parent().iconSize())
+            scaled = pixmap.scaled(rect.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            painter.drawPixmap(rect.center() - scaled.rect().center(), scaled)
+            painter.setClipping(False)
+        if option.state & (QStyle.State_MouseOver | QStyle.State_Selected):
+            painter.setPen(QPen(QColor("#38aca5"), 3))
+            painter.drawPath(shape)
+        painter.setPen(option.palette.text().color())
+        caption = option.rect.adjusted(5, option.rect.height() - 28, -5, -2)
+        painter.drawText(caption, Qt.AlignCenter, option.fontMetrics.elidedText(text, Qt.ElideRight, caption.width()))
+        painter.restore()
+
+
+
+class Tabs(QTabBar):
+    detach = Signal(int)
+
+    def mouseReleaseEvent(self, event):
+        index = self.tabAt(event.position().toPoint())
+        if event.button() == Qt.MiddleButton and index > 0:
+            self.tabCloseRequested.emit(index)
+            return
+        outside = not self.rect().adjusted(-30, -45, 30, 45).contains(event.position().toPoint())
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.LeftButton and outside and self.currentIndex() > 0:
+            self.detach.emit(self.currentIndex())
+
+
+class Library(QWidget):
+    def __init__(self, host, detached=False):
+        super().__init__()
+        self.host = host
+        self.roots = tuple(host.settings.image_roots)
+        self.detached = detached
+        self.viewer, self.pane = host.viewer, host.classifier
+        self.closed = []
+        self.active = None
+        self.gallery_view = None
+        self.grid = None
+        self.work = False
+        self.setObjectName("library")
+        from crustel.ui.library_chrome import ResizeFrame, TitleStrip
+        if detached:
+            self.setWindowIcon(host.windowIcon())
+            self.setWindowFlag(Qt.FramelessWindowHint)
+        self.frame = ResizeFrame(self if detached else host)
+        self.refresh_palette()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        self.tabs = Tabs()
+        self.tabs.setExpanding(False)
+        self.tabs.setDrawBase(False)
+        self.tabs.setMovable(True)
+        self.tabs.setSelectionBehaviorOnRemove(QTabBar.SelectPreviousTab)
+        self.tabs.setTabsClosable(False)
+        self.tabs.setElideMode(Qt.ElideRight)
+        self.tabs.currentChanged.connect(self.activate)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.tabMoved.connect(self.keep_home)
+        self.tabs.detach.connect(self.detach)
+        self.tabs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tabs.customContextMenuRequested.connect(self.tab_menu)
+        self.title_strip = TitleStrip(self if detached else host, self.tabs, self.new_tab)
+        box.addWidget(self.title_strip)
+        self.search = SearchBox()
+        self.search.setObjectName("globalSearch")
+        self.search.setFixedHeight(44)
+        self.search.setMinimumWidth(150)
+        self.search.setAccessibleName(title("search"))
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText(title("search"))
+        self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.search.submitted.connect(self.submit)
+        self.search.dropped.connect(self.similar)
+        self.completion = QCompleter(self)
+        self.completion.setCaseSensitivity(Qt.CaseInsensitive)
+        self.completion.setFilterMode(Qt.MatchContains)
+        self.search.setCompleter(self.completion)
+        self.completion.activated[str].connect(self.complete)
+        self.back = IconButton("back", lambda: self.travel(False))
+        self.forward = IconButton("forward", lambda: self.travel(True))
+        self.back.setToolTip("Alt+←")
+        self.forward.setToolTip("Alt+→")
+        self.filters = IconButton("filter", self.toggle_filters)
+        self.filters.setCheckable(True)
+        self.home_button = IconButton("home", lambda: self.navigate(Page()))
+        self.similar_button = IconButton("view", lambda: self.open(Page("similar")))
+        self.settings_button = IconButton("settings", self.open_settings)
+        self.more_button = IconButton("more", self.more_menu)
+        toolbar = row(self.back, self.forward, self.home_button, self.search, self.similar_button,
+                      self.filters, self.settings_button, self.more_button)
+        toolbar.layout().setContentsMargins(22, 2, 22, 6)
+        box.addWidget(toolbar)
+        self.criteria = [ThemedComboBox() for _ in range(5)]
+        for control in self.criteria:
+            control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.clear_button = button(title("clear"), self.clear_filters)
+        self.apply_button = button(title("apply"), lambda: self.submit(False), True)
+        self.filter_bar = row(*self.criteria, self.clear_button, self.apply_button)
+        box.addWidget(self.filter_bar)
+        self.filter_bar.hide()
+        self.chip_bar = QWidget()
+        box.addWidget(self.chip_bar)
+        self.chip_layout = QGridLayout(self.chip_bar)
+        self.chip_layout.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        container = QWidget()
+        self.page_layout = QVBoxLayout(container)
+        self.page_layout.setContentsMargins(0, 0, 0, 0)
+        self.scroll.setWidget(container)
+        box.addWidget(self.scroll, 1)
+        self.status = label(muted=True)
+        self.status.hide()
+        box.addWidget(self.status)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(500)
+        self.signature = None
+        self.pane.categories_changed.connect(self.invalidate)
+        self.pane.faces_changed.connect(self.invalidate)
+        self.suggestions = {}
+        for key, action in (("Ctrl+T", self.new_tab), ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex())),
+                            ("Ctrl+Shift+T", self.reopen), ("Ctrl+Tab", lambda: self.cycle(1)),
+                            ("Ctrl+Shift+Tab", lambda: self.cycle(-1)), ("Ctrl+F", self.focus_search),
+                            ("Alt+Left", lambda: self.travel(False)), ("Alt+Right", lambda: self.travel(True))):
+            QShortcut(QKeySequence(key), self, activated=action)
+        self.new_tab()
+        self.refresh_language()
+
+    def refresh_palette(self):
+        from crustel.ui.library_chrome import library_style
+        from crustel.ui.quick_library import QuickSection
+        self.setStyleSheet(library_style(QApplication.palette().window().color().lightness() < 128))
+        for section in self.findChildren(QuickSection):
+            section.refresh_palette()
+
+    def more_menu(self):
+        host = self.host
+        menu = QMenu(self)
+        if not self.detached:
+            menu.addAction(title("pro"), lambda: host.set_home(False))
+            menu.addSeparator()
+        menu.addMenu(host.file_menu)
+        menu.addMenu(host.theme_menu)
+        language = menu.addMenu(host.lang.currentText())
+        for i in range(host.lang.count()):
+            item = language.addAction(host.lang.itemText(i))
+            item.setCheckable(True)
+            item.setChecked(i == host.lang.currentIndex())
+            item.triggered.connect(lambda checked=False, index=i: host.lang.setCurrentIndex(index))
+            item.triggered.connect(lambda checked=False, index=i: host.change_language(index))
+        menu.addMenu(host.help_menu)
+        if self.closed:
+            menu.addAction(title("restore"), self.reopen)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
+
+    def open_settings(self):
+        if self.active.page.kind != "settings":
+            self.open(Page("settings"))
+
+    def settings_page(self, page):
+        from crustel.ui.launcher import SettingsDialog
+        self.heading(t("settings.title"))
+        form = SettingsDialog(self, self.host.settings, self.host)
+        form.setWindowFlags(Qt.Widget)
+        form.layout().setVerticalSpacing(14)
+        form.layout().setHorizontalSpacing(28)
+        self.body.addWidget(form)
+
+        def finish(result):
+            if result:
+                self.host.apply_settings(form.values())
+            if self.active.page is page:
+                if self.active.past:
+                    self.travel(False)
+                else:
+                    self.close_tab(self.tabs.currentIndex())
+
+        form.finished.connect(finish)
+
+    def refresh_language(self):
+        self.title_strip.refresh()
+        for control, key in ((self.home_button, "home.home"), (self.similar_button, "home.similar"),
+                             (self.filters, "home.filter"), (self.settings_button, "common.settings"),
+                             (self.more_button, "menu.file")):
+            control.describe(key)
+        self.clear_button.setText(title("clear"))
+        self.apply_button.setText(title("apply"))
+        self.search.setPlaceholderText(title("search"))
+        self.search.setAccessibleName(title("search"))
+        for i in range(self.tabs.count()):
+            self.tabs.setTabText(i, self.caption(self.tabs.tabData(i).page))
+        self.invalidate()
+
+    def focus_search(self):
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def cycle(self, step):
+        self.tabs.setCurrentIndex((self.tabs.currentIndex() + step) % self.tabs.count())
+
+    def keep_home(self, old, new):
+        if old == 0 or new == 0:
+            with QSignalBlocker(self.tabs):
+                self.tabs.moveTab(new, old)
+
+    def new_tab(self, page=None, background=False, tab=None):
+        tab = tab or Tab(page or Page())
+        with QSignalBlocker(self.tabs):
+            i = self.tabs.addTab(self.caption(tab.page))
+            self.tabs.setTabData(i, tab)
+            if i:
+                close = button("×", lambda: self.close_tab(self.tabs.tabAt(close.pos() + close.rect().center())))
+                close.setObjectName("tabClose")
+                close.setFixedSize(21, 21)
+                close.setToolTip(t("tutorial.close"))
+                self.tabs.setTabButton(i, QTabBar.RightSide, close)
+        if not background:
+            self.tabs.setCurrentIndex(i)
+            if self.active is not tab:
+                self.activate(i)
+
+    def close_tab(self, i):
+        if i <= 0:
+            return
+        if self.active is self.tabs.tabData(i):
+            self.remember()
+        self.closed = (self.closed + [self.tabs.tabData(i)])[-10:]
+        self.tabs.removeTab(i)
+
+    def reopen(self):
+        if self.closed:
+            self.new_tab(tab=self.closed.pop())
+
+    def tab_menu(self, pos):
+        i = self.tabs.tabAt(pos)
+        if i < 0:
+            return
+        menu = QMenu(self)
+        menu.addAction(title("new"), lambda: self.new_tab(replace(self.tabs.tabData(i).page)))
+        menu.addAction(title("window"), lambda: self.detach(i))
+        if self.closed:
+            menu.addAction(title("restore"), self.reopen)
+        menu.popup(self.tabs.mapToGlobal(pos))
+        menu.aboutToHide.connect(menu.deleteLater)
+
+    def detach(self, i):
+        if i < 0:
+            return
+        self.remember()
+        self.host.open_library_window(replace(self.tabs.tabData(i).page))
+        if i:
+            self.close_tab(i)
+
+    def activate(self, i):
+        if i < 0:
+            return
+        tab = self.tabs.tabData(i)
+        if tab is self.active:
+            return
+        self.remember()
+        self.active = tab
+        self.render()
+
+    def remember(self):
+        if not self.active:
+            return
+        page = self.active.page
+        page.draft = self.search.text()
+        page.scroll = self.scroll.verticalScrollBar().value()
+        if self.gallery_view:
+            root = self.gallery_view.rootObject()
+            page.grid_scroll = root.anchor()
+            page.zoom = root.property("zoom")
+        if self.grid:
+            page.grid_scroll = self.grid.verticalScrollBar().value()
+            page.zoom = self.grid.zoom_level
+        if self.work:
+            page.viewer = self.host.viewer_state()
+            if page.kind == "similar":
+                picker = self.host.picker
+                page.picker = picker.current, picker.query.text(), picker.grid.verticalScrollBar().value()
+
+    def travel(self, forward):
+        tab = self.active
+        source, dest = (tab.future, tab.past) if forward else (tab.past, tab.future)
+        if source:
+            self.remember()
+            dest.append(tab.page)
+            tab.page = source.pop()
+            self.render()
+
+    def open(self, page):
+        mods = QApplication.keyboardModifiers()
+        if mods & Qt.ShiftModifier:
+            self.host.open_library_window(page)
+        elif mods & Qt.ControlModifier:
+            self.new_tab(page)
+        else:
+            self.navigate(page)
+
+    def navigate(self, page):
+        if self.tabs.currentIndex() == 0 and page.kind != "home":
+            self.new_tab(page)
+            return
+        self.remember()
+        if page.kind == "results":
+            self.active.page.draft = None
+        self.active.past = (self.active.past + [self.active.page])[-40:]
+        self.active.future.clear()
+        self.active.page = page
+        self.render()
+
+    def caption(self, page):
+        if page.kind == "settings":
+            return t("settings.title")
+        if page.kind == "person":
+            return self.pane.face_title(page.arg) if page.arg in self.pane.face_groups else title("people")
+        if page.kind == "subset" and page.section != "photos":
+            return page.section
+        if page.kind == "results":
+            return page.query or title("photos")
+        if page.kind == "photo":
+            return page.photo.name
+        if page.kind in ("favorites", "worlds", "memories", "awards"):
+            return t("memory." + page.kind)
+        return title(page.kind)
+
+
+    def invalidate(self):
+        self.signature = None
+
+    def pages(self):
+        for tab in [*(self.tabs.tabData(i) for i in range(self.tabs.count())), *self.closed]:
+            yield from tab.past
+            yield tab.page
+            yield from tab.future
+
+    def library_loaded(self):
+        self.invalidate()
+        roots = tuple(self.host.settings.image_roots)
+        if roots != self.roots:
+            self.roots = roots
+            with QSignalBlocker(self.tabs):
+                while self.tabs.count() > 1:
+                    self.tabs.removeTab(1)
+                self.active = Tab()
+                self.tabs.setTabData(0, self.active)
+            self.closed.clear()
+        else:
+            allowed = set(self.viewer.all_image_files)
+            for page in self.pages():
+                page.viewer = page.picker = None
+                if page.kind in ("photo", "subset"):
+                    page.arg = [path for path in page.arg if path in allowed]
+                    if page.photo and page.photo not in allowed:
+                        page.kind, page.photo = "photos", None
+        if self.isVisible():
+            self.render()
+
+    def forget_photo(self, path):
+        for page in self.pages():
+            page.viewer = None
+            if page.kind in ("photo", "subset") and path in page.arg:
+                page.arg = [p for p in page.arg if p != path]
+                if path == page.photo:
+                    page.kind, page.photo = "photos", None
+        if self.isVisible():
+            self.render()
+
+    def tick(self):
+        if not self.isVisible():
+            return
+        v, c = self.viewer, self.pane
+        self.status.setVisible(not c.run_btn.isEnabled())
+        self.status.setText(("  ·  ".join((c.status.text(), c.remaining.text())) if not c.run_btn.isEnabled()
+                             else t("viewer.folder_count", count=len(v.all_image_files))))
+        signature = (v.scan_id, len(v.all_image_files), bool(v.collection and v.collection.ready),
+                     id(c.face_groups), len(c.face_groups), id(c.groups), len(v._tag_index),
+                     self.host.settings.lang)
+        if self.signature != signature:
+            self.signature = signature
+            self.update_suggestions()
+            if (not self.work and self.active.page.kind != "settings"
+                    and (self.search.hasFocus() or not isinstance(QApplication.focusWidget(), QLineEdit))):
+                self.remember()
+                self.render()
+
+    def people(self):
+        groups = defaultdict(list)
+        for g, (name, paths) in self.pane.face_groups.items():
+            if paths:
+                groups[name_key(name) or g].append(g)
+        return list(groups.values())
+
+    def members(self, group):
+        albums = self.pane.face_groups
+        if group not in albums:
+            return []
+        key = name_key(albums[group][0])
+        if not key:
+            return [group]
+        return sorted((g for g in albums if name_key(albums[g][0]) == key),
+                      key=self.pane.has_custom_avatar_name)
+
+    def paths(self, ids):
+        return list(dict.fromkeys(p for g in ids for p in self.pane.face_groups.get(g, ("", ()))[1]))
+
+    def portrait(self, group):
+        from crustel.ui.face_covers import representative
+        return representative(self.host.settings, self.pane.face_groups, group)
+
+    def update_suggestions(self):
+        c = self.pane
+        self.suggestions = {c.face_title(ids[0]): Page("person", ids[0]) for ids in self.people()}
+        for g in c.face_groups:
+            if c.avatar_name(g):
+                self.suggestions[c.avatar_title(g)] = Page("person", g, selected=(g,))
+        for top, subs in c.groups.items():
+            for sub in subs:
+                text = c.category_path((top, sub))
+                self.suggestions[text] = Page("results", query=text)
+        from PySide6.QtCore import QStringListModel
+        if not isinstance(self.completion.model(), QStringListModel):
+            self.completion.setModel(QStringListModel(self.completion))
+        self.completion.model().setStringList(list(self.suggestions) + self.viewer.tag_names.stringList())
+
+    def complete(self, text):
+        if self.filters.isChecked():
+            self.search.setText(text)
+            self.submit()
+        else:
+            self.open(replace(self.suggestions.get(text, Page("results")), query=text))
+
+    def toggle_filters(self):
+        if not self.filters.isChecked():
+            self.filter_bar.hide()
+            return
+        lib = self.viewer.collection
+        days = sorted({str(v[0]) for v in lib.info.values()}, reverse=True) if lib else []
+        choices = [
+            (title("people"), [(self.pane.face_title(ids[0]), ids[0]) for ids in self.people()]),
+            (t("viewer.category"), [(self.pane.category_label(k), k) for k in self.pane.groups]),
+            (title("folders"), [(str(k), k) for k in self.viewer.groups]),
+            (title("day"), [(d, d) for d in days]),
+            (title("world"), [(lib.world_name(k), k) for k in lib.worlds] if lib else []),
+        ]
+        for i, (control, (name, items)) in enumerate(zip(self.criteria, choices)):
+            control.clear()
+            control.addItem(name)
+            for text, value in items:
+                control.addItem(text, value)
+            if self.active.page.filters:
+                control.setCurrentIndex(max(0, control.findData(self.active.page.filters[i])))
+        self.filter_bar.show()
+
+    def clear_filters(self):
+        for control in self.criteria:
+            control.setCurrentIndex(0)
+        if self.active.page.filters:
+            self.navigate(replace(self.active.page, filters=(), grid_scroll=0))
+
+    def filter_chips(self, page):
+        while self.chip_layout.count():
+            self.chip_layout.takeAt(0).widget().deleteLater()
+
+        def remove(i):
+            values = list(page.filters)
+            values[i] = None
+            self.navigate(replace(page, filters=tuple(values) if any(values) else (), grid_scroll=0))
+
+        for i, value in enumerate(page.filters):
+            if value is not None:
+                chip = button(self.criteria[i].currentText() + "   ×", partial(remove, i))
+                chip.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+                self.chip_layout.addWidget(chip, 0, i)
+        self.chip_bar.setVisible(bool(page.filters))
+
+    def submit(self, new=False):
+        text = self.search.text().strip()
+        filters = tuple(c.currentData() for c in self.criteria) if self.filters.isChecked() else ()
+        if not any(filters):
+            filters = ()
+        page = Page("results", query=text, filters=filters)
+        if filters and self.active.page.kind == "person":
+            page = replace(self.active.page, filters=filters, draft=text, query=text, section="photos", grid_scroll=0)
+        if not filters and text in self.suggestions:
+            page = replace(self.suggestions[text], query=text)
+        if new:
+            self.new_tab(page)
+        else:
+            self.navigate(page)
+
+    def similar(self, path):
+        self.open(Page("similar", path))
+
+    def matching(self, page, files):
+        c, v = self.pane, self.viewer
+        lib = v.collection
+        if page.filters:
+            person, category, folder, day, world = page.filters
+            if person is not None:
+                allowed = set(self.paths(self.members(person)))
+                files = [p for p in files if p in allowed]
+            if category is not None:
+                allowed = {p for paths in c.groups.get(category, {}).values() for p in paths}
+                files = [p for p in files if p in allowed]
+            if folder is not None:
+                allowed = set(v.groups.get(folder, []))
+                files = [p for p in files if p in allowed]
+            if day or world:
+                files = [p for p in files if p in lib.info and (not day or str(lib.info[p][0]) == day)
+                         and (not world or lib.info[p][1] == world)]
+        words = page.query.casefold().split()
+        if not words:
+            return files
+        labels = defaultdict(list)
+        for g, (_, paths) in c.face_groups.items():
+            text = c.avatar_title(g).casefold()
+            if any(w in text for w in words):
+                for p in paths:
+                    labels[p].append(text)
+        categories = {(top, sub): c.category_path((top, sub)) for top, subs in c.groups.items() for sub in subs}
+
+        def matches(p):
+            tags = v._tag_index.get(p.absolute(), {})
+            values = [str(p), categories.get(c.locations.get(p, ())[:2], ""),
+                      *labels.get(p, ()), *tags.keys()]
+            if lib and p in lib.info:
+                values.extend(map(str, lib.info[p]))
+            text = " ".join(values).casefold()
+            return all(w in text for w in words)
+
+        return [p for p in files if matches(p)]
+
+    def link(self, caption, page):
+        control = QPushButton(caption)
+        control.clicked.connect(lambda: self.open(replace(page)))
+        control.setContextMenuPolicy(Qt.CustomContextMenu)
+
+        def options(pos):
+            menu = QMenu(control)
+            menu.addAction(title("new"), lambda: self.new_tab(replace(page)))
+            menu.addAction(title("window"), lambda: self.host.open_library_window(replace(page)))
+            menu.popup(control.mapToGlobal(pos))
+            menu.aboutToHide.connect(menu.deleteLater)
+
+        control.customContextMenuRequested.connect(options)
+        return control
+
+    def heading(self, text, *controls):
+        self.body.addWidget(row(label(text, section=True), None, *controls))
+
+    def render(self):
+        page = self.active.page
+        self.tabs.setTabText(self.tabs.currentIndex(), self.caption(page))
+        self.back.setEnabled(bool(self.active.past))
+        self.forward.setEnabled(bool(self.active.future))
+        self.search.setText(page.draft if page.draft is not None else page.query)
+        self.filters.setChecked(bool(page.filters))
+        self.toggle_filters()
+        self.filter_chips(page)
+        if page.filters:
+            self.filters.setChecked(False)
+            self.filter_bar.hide()
+        if self.grid and isValid(self.grid):
+            self.grid.images.replace([])
+        self.gallery_view = None
+        self.grid = None
+        self.work = page.kind in ("photo", "similar", "organize", "manage", "sentence",
+                                  "favorites", "memories", "worlds", "awards", "folders")
+        if self.detached and self.work:
+            self.work = False
+            if page.kind != "photo":
+                self.host.open_work_page(replace(page))
+                self.active.page = Page()
+                self.render()
+                return
+        self.scroll.setVisible(not self.work)
+        if not self.detached:
+            self.host.show_workspace(page if self.work else None)
+        # Keep the retiring Quick scene attached to its window until deletion.
+        if self.page_layout.count():
+            old = self.page_layout.takeAt(0).widget()
+            old.hide()
+            old.deleteLater()
+        if self.work:
+            return
+        content = QWidget(self.scroll.widget())
+        content.setObjectName("libraryPage")
+        self.body = QVBoxLayout(content)
+        self.body.setContentsMargins(36, 10, 36, 24)
+        self.body.setSpacing(12)
+        if page.kind == "home":
+            self.home()
+        elif page.kind == "settings":
+            self.settings_page(page)
+        elif page.kind == "people":
+            self.people_page()
+        elif page.kind == "person":
+            if self.members(page.arg):
+                self.profile(page)
+            else:
+                self.body.addWidget(label(t("viewer.no_images")))
+        elif page.kind == "categories":
+            self.categories()
+        elif page.kind == "photo":
+            from crustel.ui.image_grid import Photo
+            photo = Photo()
+            photo.setMinimumHeight(300)
+            photo.show_status()
+            photo.backRequested.connect(lambda: self.travel(False))
+            photo.closeRequested.connect(lambda: self.travel(False))
+            self.body.addWidget(photo, 1)
+
+            def loaded(image):
+                if isValid(photo):
+                    if image is None:
+                        photo.show_status(failed=True)
+                    else:
+                        photo.show_image(image, self.viewer.visible_faces(page.photo))
+
+            self.host.tasks.run(partial(decode, page.photo, 4096), loaded, lambda error: loaded(None))
+            self.body.addWidget(button(title("photos"), lambda: self.host.open_work_page(page)))
+        else:
+            files = self.matching(page, page.arg if page.kind == "subset" else self.viewer.all_image_files)
+            self.heading(self.caption(page), *([self.link(title("sentence"), Page("sentence", query=page.query))]
+                                               if page.query else []))
+            self.gallery(page, files)
+        if not self.grid and not self.gallery_view:
+            self.body.addStretch(1)
+        self.page_layout.addWidget(content)
+        content.show()
+        QTimer.singleShot(0, self, lambda: self.scroll.verticalScrollBar().setValue(page.scroll)
+                          if self.active.page is page else None)
+
+    def quick_action(self, actions, key, mode):
+        target = actions.get(key)
+        if callable(target):
+            target()
+            return
+        if not target:
+            return
+        if mode == 4:
+            from PySide6.QtGui import QCursor
+            menu = QMenu(self)
+            menu.addAction(title("new"), lambda: self.new_tab(replace(target)))
+            menu.addAction(title("window"), lambda: self.host.open_library_window(replace(target)))
+            menu.popup(QCursor.pos())
+            menu.aboutToHide.connect(menu.deleteLater)
+        elif mode == 3:
+            self.host.open_library_window(replace(target))
+        elif mode in (1, 2):
+            self.new_tab(replace(target), mode == 2)
+        else:
+            self.navigate(replace(target))
+
+    def home(self):
+        from crustel.ui.quick_library import QuickSection
+        v, c = self.viewer, self.pane
+        lib = v.collection
+        info = lib.info if lib else {}
+        recent = sorted(v.all_image_files, key=lambda p: info[p][0] if p in info else date.min, reverse=True)
+        today = date.today()
+        anniversary = [p for p in recent if p in info and info[p][0].year == today.year - 1
+                       and (info[p][0].month, info[p][0].day) == (today.month, today.day)]
+        favorites = [p for p in recent if lib and "photo:" + str(p) in lib.favorites]
+        picks = anniversary or favorites or recent
+        month = [p for p in recent if p in info and info[p][0].year == today.year
+                 and info[p][0].month == today.month]
+        images = {}
+        routes = {"photos": Page("photos"), "month": Page("subset", month),
+                  "room": self.host.show_room, "review": Page("organize", "review"),
+                  "setup": self.settings_button.click, "organize": Page("organize")}
+
+        def item(key, text):
+            return {"id": key, "label": text}
+
+        heroes = []
+        for i in range(min(4, len(picks))):
+            photo = picks[(today.toordinal() + i) % len(picks)]
+            key = f"hero{i}"
+            images[key] = photo
+            routes[key] = Page("photo", picks, photo=photo)
+            heroes.append(dict(item(key, title("year" if anniversary else "today")),
+                               date=str(info[photo][0]) if photo in info else photo.name, cta=title("photo")))
+        if not heroes:
+            text = t("viewer.no_images") if self.host.settings.image_roots else t("settings.no_folder")
+            heroes.append(dict(item("setup", text), date="Crustel", cta=t("common.settings")))
+
+        rank = {p: i for i, p in enumerate(recent)}
+        groups = self.people()
+        groups.sort(key=lambda ids: min((rank.get(p, len(rank)) for p in self.paths(ids)), default=len(rank)))
+        people = []
+        for ids in groups[:14]:
+            g = ids[0]
+            key = f"person{g}"
+            people.append(item(key, c.face_title(g)))
+            images[key] = self.portrait(g)
+            routes[key] = Page("person", g)
+        tiles = []
+        for i, (key, tint) in enumerate(zip(("people", "categories", "worlds", "similar"),
+                                            ("#635bac", "#237989", "#415ba1", "#9b517d"))):
+            routes[key] = Page(key)
+            hint = t("memory.world_count", n=len(lib.worlds)) if key == "worlds" else title(key + "_hint")
+            tiles.append(dict(item(key, self.caption(routes[key])), detail=hint, tint=tint))
+            if recent:
+                images[key] = recent[(len(recent) * i) // 4]
+        if people:
+            images["people"] = images[people[0]["id"]]
+        if lib.worlds:
+            images["worlds"] = next((paths[0] for paths in lib.worlds.values() if paths), images.get("worlds"))
+        links = []
+        for key in ("favorites", "memories", "folders", "awards"):
+            routes[key] = Page(key)
+            links.append(item(key, self.caption(routes[key])))
+        links.append(item("room", t("hunt.room")))
+        photos = []
+        for i, photo in enumerate(recent[:6]):
+            key = f"recent{i}"
+            photos.append(item(key, photo.name))
+            images[key] = photo
+            routes[key] = Page("photo", recent, photo=photo)
+        closed = []
+        for i, tab in enumerate(reversed(self.closed[-4:])):
+            key = f"restore{i}"
+            closed.append(item(key, self.caption(tab.page)))
+            routes[key] = partial(self.new_tab, replace(tab.page))
+        data = dict(heroes=heroes, people=people, peopleTitle=title("recent_people"), peopleLink=title("people"),
+                    explore=title("explore"), all=title("photos"), actions=tiles, links=links, recent=photos,
+                    recentTitle=title("recent"), month=title("month"), organize=title("organize"),
+                    tools=[item("organize", title("auto") + "   ·   " + t("home.pending", n=len(v._pending_images))),
+                           item("people", t("faces.manage_avatars")), item("review", t("faces.review"))],
+                    closedTitle=title("restore"), closed=closed)
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.quick = QuickSection(self, "Home.qml", data, images, partial(self.quick_action, routes))
+        self.body.addWidget(self.quick)
+
+    def make_grid(self, page, items, target):
+        if not items:
+            self.body.addWidget(label(t("viewer.no_images"), muted=True))
+            return
+        grid = self.grid = ImageGrid(self.host.tasks, size=146)
+        portraits = page.kind == "people" or page.section == "avatars"
+        grid.setItemDelegate(GalleryDelegate(grid, portraits))
+        grid.set_thumbnail_layout(QSize(174, 198 if portraits else 151))
+        grid.setMinimumHeight(310)
+        grid.setStyleSheet("QListView {background:transparent; border:0;}")
+        grid.images.replace(items)
+        grid.restore_zoom(page.zoom)
+        grid.keep_scroll(page.grid_scroll)
+        grid.clicked.connect(lambda index: self.open(target(index.row())))
+        grid.entered.connect(lambda index: grid.setCursor(Qt.PointingHandCursor))
+        QShortcut(QKeySequence("Return"), grid, context=Qt.WidgetShortcut,
+                  activated=lambda: grid.clicked.emit(grid.currentIndex()) if grid.currentIndex().isValid() else None)
+        grid.setContextMenuPolicy(Qt.CustomContextMenu)
+
+        def menu_at(pos):
+            index = grid.indexAt(pos)
+            if not index.isValid():
+                return
+            entry = target(index.row())
+            menu = QMenu(grid)
+            menu.addAction(title("new"), lambda: self.new_tab(entry))
+            menu.addAction(title("window"), lambda: self.host.open_library_window(entry))
+            menu.popup(grid.viewport().mapToGlobal(pos))
+            menu.aboutToHide.connect(menu.deleteLater)
+
+        grid.customContextMenuRequested.connect(menu_at)
+        grid.viewport().installEventFilter(self)
+        self.grid_target = target
+        self.body.addWidget(grid, 1)
+
+    def eventFilter(self, watched, event):
+        if (self.grid and isValid(self.grid) and watched is self.grid.viewport() and event.type() == QEvent.MouseButtonPress
+                and event.button() == Qt.MiddleButton):
+            index = self.grid.indexAt(event.position().toPoint())
+            if index.isValid():
+                self.new_tab(self.grid_target(index.row()), True)
+            return True
+        return super().eventFilter(watched, event)
+
+    def people_page(self):
+        groups = self.people()
+        c = self.pane
+        entries = [(ids[0], len(self.paths(ids))) for ids in groups]
+        entries.sort(key=lambda pair: (not c.face_groups[pair[0]][0], -pair[1]))
+        self.heading(title("people"), self.link(t("faces.merge"), Page("organize")),
+                     self.link(t("faces.review"), Page("organize", "review")))
+        self.make_grid(self.active.page, [(f"{c.face_title(g)}  ·  {count:,}", self.portrait(g))
+                                         for g, count in entries], lambda i: Page("person", entries[i][0]))
+
+    def categories(self):
+        c = self.pane
+        self.heading(title("categories"), self.link(title("auto"), Page("organize")))
+        entries = [(c.category_path((top, sub)), paths) for top, subs in c.groups.items()
+                   for sub, paths in subs.items() if paths]
+        self.make_grid(self.active.page, [(f"{text}  ·  {len(paths):,}", paths[0]) for text, paths in entries],
+                       lambda i: Page("subset", entries[i][1], section=entries[i][0]))
+
+    def gallery(self, page, files):
+        info = self.viewer.collection.info if self.viewer.collection else {}
+        files = list(files)
+        if page.order == 2:
+            files.sort(key=lambda p: p.name.casefold())
+        else:
+            files.sort(key=lambda p: info[p][0] if p in info else date.min, reverse=not page.order)
+        order = ThemedComboBox()
+        order.addItems([title("newest"), title("oldest"), t("viewer.sort_filename")])
+        order.setCurrentIndex(page.order)
+        order.activated.connect(lambda i: self.navigate(replace(page, order=i, grid_scroll=0)))
+        self.heading(t("viewer.folder_count", count=len(files)), order)
+        if not files:
+            self.body.addWidget(label(t("viewer.no_images"), muted=True))
+            return
+        from crustel.ui.quick_library import QuickGallery
+
+        def activate(key, mode):
+            path = files[int(key)]
+            if page.section == "cover" and mode == 0:
+                self.save_cover(page, path)
+                return
+            target = Page("photo", files, photo=path)
+            if mode == 4:
+                from PySide6.QtGui import QCursor
+                menu = QMenu(self)
+                menu.addAction(title("new"), lambda: self.new_tab(target))
+                menu.addAction(title("window"), lambda: self.host.open_library_window(target))
+                menu.addAction(title("similar"), lambda: self.similar(path))
+                menu.addAction(t("memory.favorites"), lambda: self.viewer._toggle_favorite_key("photo:" + str(path)))
+                if page.kind == "person":
+                    menu.addAction(title("cover"), lambda: self.save_cover(page, path))
+                menu.aboutToHide.connect(menu.deleteLater)
+                menu.popup(QCursor.pos())
+            else:
+                self.quick_action({key: target}, key, mode)
+
+        self.gallery_view = QuickGallery(self, page, files, activate)
+        if page.kind == "person":
+            header = self.quick.rootObject()
+            self.gallery_view.rootObject().compact.connect(lambda value: header.setProperty("compact", value)
+                                                           if isValid(header) else None)
+        self.body.addWidget(self.gallery_view, 1)
+
+    def cover_key(self, group):
+        return f"profiles/{self.host.settings.db_path()}/{group}"
+
+    def save_cover(self, page, photo):
+        page.section = "photos"
+        self.host.layout_store.setValue(self.cover_key(page.arg), str(photo))
+        self.render()
+
+    def profile(self, page):
+        c, lib = self.pane, self.viewer.collection
+        ids = self.members(page.arg)
+        files = self.paths(ids)
+        days = Counter(lib.info[p][0] for p in files if p in lib.info)
+        cover = Path(self.host.layout_store.value(self.cover_key(page.arg), ""))
+        if cover not in files:
+            cover = next((p for p in files if "photo:" + str(p) in lib.favorites), files[0])
+        span = f"{min(days)}   —   {max(days)}" if days else ""
+        from crustel.ui.quick_library import QuickSection
+        from PySide6.QtGui import QCursor
+        sections = ("photos", "avatars", "together", "stats")
+        images = {"cover": cover, "portrait": self.portrait(page.arg)}
+        routes = {key: replace(page, section=key, grid_scroll=0) for key in (*sections, "cover")}
+        routes.update(photo=Page("photo", files, photo=cover), manage=Page("manage", page.arg),
+                      portrait=Page("manage", page.arg, section="cover"))
+        data = dict(title=c.face_title(page.arg), name=c.face_groups[page.arg][0],
+                    details="    ·    ".join(filter(None, (t("viewer.folder_count", count=len(files)),
+                                                          t("home.avatar_count", n=len(ids)), span))),
+                    change=title("cover"), icon=t("faces.cover"), manage=t("faces.edit"),
+                    sections=[dict(id=k, label=title(k), checked=k == page.section) for k in sections])
+
+        def options():
+            menu = QMenu(self)
+            menu.addAction(t("faces.person_name"), header.rootObject().editName)
+            menu.addAction(t("faces.cover"), lambda: self.navigate(routes["portrait"]))
+            menu.addAction(title("cover"), lambda: self.navigate(routes["cover"]))
+            menu.addAction(t("faces.merge"), lambda: self.open(Page("manage", page.arg, section="merge")))
+            menu.addAction(t("faces.similar"), lambda: self.open(Page("manage", page.arg, section="similar")))
+            menu.addAction(t("faces.review"), lambda: self.open(Page("organize", "review")))
+            menu.addAction(title("new"), lambda: self.new_tab(replace(page)))
+            menu.addAction(t("faces.delete_group") + f"  #{page.arg}", lambda: c.delete_face(page.arg))
+            menu.popup(QCursor.pos())
+            menu.aboutToHide.connect(menu.deleteLater)
+
+        routes["more"] = options
+        header = self.quick = QuickSection(self, "Profile.qml", data, images, partial(self.quick_action, routes))
+        header.rootObject().renamed.connect(partial(self.rename_person, page, ids))
+        self.body.addWidget(header)
+        if page.section == "stats":
+            self.stats(files, days, ids)
+            return
+        if page.section == "cover":
+            self.heading(title("cover"))
+            self.gallery(page, files)
+            return
+        if page.section == "together":
+            allowed = set(files)
+            others = []
+            for group in self.people():
+                if page.arg not in group:
+                    shared = allowed.intersection(self.paths(group))
+                    if shared:
+                        others.append((group[0], shared))
+            others.sort(key=lambda pair: -len(pair[1]))
+            self.chips(page, [(g, c.face_title(g), len(paths)) for g, paths in others], True)
+            for g, paths in others:
+                if g in page.friends:
+                    allowed.intersection_update(paths)
+            if not page.friends:
+                allowed = set().union(*(shared for _, shared in others))
+            files = [p for p in files if p in allowed]
+        elif page.section == "avatars":
+            self.heading(t("faces.manage_avatars"), self.link(t("faces.edit"), Page("manage", page.arg)))
+            self.make_grid(page, [(f"{c.avatar_name(g) or c.face_title(g)}  ·  {len(c.face_groups[g][1])}",
+                                   self.portrait(g)) for g in ids], lambda i: Page("manage", ids[i]))
+            return
+        else:
+            self.chips(page, [(g, c.avatar_name(g) or c.face_title(g), len(c.face_groups[g][1])) for g in ids])
+            if page.selected:
+                files = self.paths(set(page.selected).intersection(ids))
+        self.gallery(page, self.matching(page, files) if page.filters else files)
+
+    def rename_person(self, page, ids, value):
+        c = self.pane
+        if not c.run_btn.isEnabled() or ids != self.members(page.arg):
+            return
+        if len(ids) == 1:
+            c.rename_group(ids[0], value)
+        else:
+            from crustel.analysis import face_groups
+            try:
+                face_groups.rename_groups(c.settings, ids, value.strip())
+            except Exception as error:
+                c.face_error(error)
+                return
+            c.load_faces()
+        self.signature = None
+        self.render()
+
+    def chips(self, page, entries, friends=False):
+        from crustel.ui.quick_library import QuickSection
+        selected = page.friends if friends else page.selected
+        albums = self.pane.face_groups
+        items = [dict(id="all", label=t("common.all"), count="", checked=not selected,
+                      editable=False, all=True)]
+        images = {}
+        routes = {"all": replace(page, **{"friends" if friends else "selected": ()}, grid_scroll=0)}
+        for group, text, count in entries:
+            key = f"group{group}"
+            images[key] = self.portrait(group)
+            items.append(dict(id=key, group=group, editable=not friends, label=text,
+                              checked=group in selected, all=False, alias=self.pane.avatar_name(group),
+                              count=t("viewer.folder_count", count=count)))
+            values = list(selected)
+            if group in values:
+                values.remove(group)
+            else:
+                values.append(group)
+            routes[key] = replace(page, **{"friends" if friends else "selected": tuple(values)}, grid_scroll=0)
+        bar = QuickSection(self, "Faces.qml", {"entries": items}, images, partial(self.quick_action, routes))
+        if not friends:
+            bar.rootObject().renamed.connect(partial(self.rename_avatar, albums))
+        self.body.addWidget(bar)
+
+    def rename_avatar(self, albums, group, text):
+        self.pane.save_avatar_name(albums, group, text.strip())
+        self.render()
+
+    def stats(self, files, days, ids):
+        lib = self.viewer.collection
+        worlds = Counter(lib.info[p][1] for p in files if p in lib.info and lib.info[p][1])
+        self.heading(t("memory.days", n=len(days)), label(t("viewer.folder_count", count=len(files))))
+        if worlds:
+            self.body.addWidget(label(title("world") + "    " + lib.world_name(worlds.most_common(1)[0][0])))
+        months = Counter()
+        for day, count in days.items():
+            months[day.strftime("%Y-%m")] += count
+        from PySide6.QtWidgets import QProgressBar
+        self.heading(title("avatars"))
+        counts = [len(self.pane.face_groups[g][1]) for g in ids]
+        chart = AvatarChart(counts)
+        legend = QWidget()
+        entries = QVBoxLayout(legend)
+        total = sum(counts) or 1
+        for i, (group, count) in enumerate(zip(ids, counts)):
+            dot = label("●")
+            dot.setStyleSheet(f"color: {chart.colors[i % len(chart.colors)]}")
+            name = self.pane.avatar_name(group) or self.pane.face_title(group)
+            entries.addWidget(row(dot, label(name), None, label(f"{count:,}   ·   {count/total:.1%}")))
+        self.body.addWidget(row(chart, legend))
+        self.heading(title("month_count"))
+        peak = max(months.values(), default=1)
+        for month, count in sorted(months.items(), reverse=True):
+            bar = QProgressBar()
+            bar.setRange(0, peak)
+            bar.setValue(count)
+            bar.setFormat(f"{count:,}")
+            self.body.addWidget(row(label(month), bar))

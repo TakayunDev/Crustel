@@ -8,6 +8,7 @@ from random import shuffle
 from threading import Event
 from time import monotonic
 
+from shiboken6 import isValid
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import (QAbstractListModel, QEvent, QItemSelection, QItemSelectionModel,
@@ -258,7 +259,7 @@ class ImageList(QAbstractListModel):
                 del self.pending[path]
 
     def _loaded(self, items, size, number, path, image):
-        if self.items is not items or self.size != size:
+        if not isValid(self) or self.items is not items or self.size != size:
             return
         self.pending.pop(path, None)
         self.icons[path] = QIcon(QPixmap.fromImage(image)) if image else QIcon()
