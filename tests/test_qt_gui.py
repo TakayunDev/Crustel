@@ -280,13 +280,31 @@ class QtGuiTests(TestCase):
         home.navigate(Page("person", 1))
         self.assertEqual(home.members(1), [2, 1])
         self.assertEqual(len(home.gallery_view.files), 2)
-        home.navigate(Page("person", 1, selected=(2,)))
+        header, strip = home.quick, home.strip
+        strip.rootObject().action.emit("group2", 0)
+        self.wait_for(lambda: home.active.page.selected == (2,))
         self.assertEqual(len(home.gallery_view.files), 1)
+        strip.rootObject().action.emit("group1", 0)
+        self.wait_for(lambda: len(home.gallery_view.files) == 2)
+        home.travel(False)
+        self.assertEqual(len(home.gallery_view.files), 1)
+        self.assertIs(home.strip, strip)
+        self.assertIs(home.quick, header)
         for section in ("stats", "together", "cover", "avatars"):
             home.navigate(Page("person", 1, section=section))
             self.app.processEvents()
-        home.navigate(Page("manage", 1))
-        self.assertIsNotNone(self.viewer.avatar_editor)
+            self.assertIs(home.quick, header)
+        header.rootObject().action.emit("manage", 0)
+        self.wait_for(lambda: home.avatar_editor is not None)
+        self.assertIs(home.quick, header)
+        self.assertFalse(self.win.horizontal.isVisible())
+        selector = home.avatar_editor.selector
+        selector.activated.emit(selector.findData(2))
+        self.assertEqual(home.avatar_editor.group, 2)
+        home.avatar_editor.photos.click()
+        self.wait_for(lambda: home.avatar_editor is None)
+        self.assertIs(home.quick, header)
+        self.assertEqual(len(home.gallery_view.files), 2)
         self.win.set_home(False)
 
     def test_home_quick_chrome_settings_and_profile_navigation(self):
@@ -3384,6 +3402,57 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [3, 3, 3])
         self.assertTrue(editor.for_avatar.isHidden())
+
+    def test_home_gallery_avatar_editor(self):
+        from crustel.ui.home import Page
+        from crustel.core.i18n_manager import t
+        home = self.setup_home_people()
+        home.navigate(Page("photos"))
+        QTest.qWait(180)
+        gallery = home.gallery_view
+        group = home.pane.face_groups.faces[gallery.files[0]][0].group
+        QTest.mouseClick(gallery, Qt.RightButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: self.app.activePopupWidget() is not None)
+        menu = self.app.activePopupWidget()
+        action = next(a for a in menu.actions() if a.text() == t("faces.edit"))
+        menu.close()
+        action.trigger()
+        self.assertEqual(home.avatar_editor.group, group)
+        self.assertFalse(self.win.horizontal.isVisible())
+        home.back.click()
+        self.assertIsNone(home.avatar_editor)
+        self.assertEqual(home.active.page.kind, "photos")
+
+    def test_home_avatar_merge_and_auto_classify(self):
+        from crustel.ui.home import Page
+        from crustel.ui.image_grid import ImageGrid
+        home = self.setup_home_people()
+        home.navigate(Page("person", 1, section="merge_avatars"))
+        editor = home.avatar_editor
+        self.assertFalse(self.win.horizontal.isVisible())
+        self.assertEqual(editor.face_pages.currentIndex(), 1)
+        page = editor.face_pages.currentWidget().findChild(FacePage)
+        grid = page.findChild(ImageGrid)
+        self.assertEqual(grid.images.rowCount(), 1)
+        grid.selectAll()
+        page.accept()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(editor.groups, [1])
+        self.assertEqual(len(editor.choices), 2)
+        self.assertEqual(editor.pane.avatar_name(1), "Sky")
+        self.assertIn(3, editor.albums)
+        editor.undo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(editor.groups, [1, 2])
+        editor.redo.click()
+        self.wait_for(lambda: editor.pending is None)
+        home.tick()
+        home.tick()
+        self.assertIs(home.avatar_editor, editor)
+        home.navigate(Page("person", 1, section="auto"))
+        editor = home.avatar_editor
+        self.wait_for(lambda: editor.job is None)
+        self.assertEqual(len(editor.batches), 2)
 
     def test_avatar_editor_proposals_moves_and_history(self):
         from crustel.analysis import avatar_features as av, face_groups as fg

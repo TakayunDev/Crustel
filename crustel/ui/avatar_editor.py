@@ -17,7 +17,7 @@ from crustel.analysis.face_query import name_key
 from crustel.core.i18n_manager import t
 from crustel.ui.image_grid import ImageGrid, ImageList, Photo, decode
 from crustel.ui.face_pages import FacePage, face_workspace
-from crustel.ui.qt_support import button, label, row
+from crustel.ui.qt_support import ThemedComboBox, button, label, row
 
 
 def preview_photo(parent, tasks, title, path, faces):
@@ -300,8 +300,9 @@ class AvatarReview(FacePage):
 
 class AvatarEditor(QWidget):
     finished = Signal()
+    groupChanged = Signal(int)
 
-    def __init__(self, pane, group):
+    def __init__(self, pane, group, *, embedded=False):
         super().__init__()
         self.pane = pane
         self.job = None
@@ -344,7 +345,13 @@ class AvatarEditor(QWidget):
         editing.setChecked(True)
         modes = row(self.photos, editing)
         modes.layout().setSpacing(2)
-        layout.addWidget(row(self.title, self.name_field, modes, self.full, self.undo, self.redo))
+        self.selector = ThemedComboBox() if embedded else None
+        if embedded:
+            self.selector.setAccessibleName(t("faces.manage_avatars"))
+            self.selector.activated.connect(lambda i: self.follow_selection(self.selector.itemData(i)))
+            editing.hide()
+        layout.addWidget(row(*([self.selector] if embedded else []), self.title, self.name_field,
+                             modes, self.full, self.undo, self.redo))
         self.hint = label(t("faces.edit_hint"), muted=True)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
@@ -370,6 +377,7 @@ class AvatarEditor(QWidget):
         self.grid.dragFinished.connect(self.hide_targets)
         self.manual = button(t("faces.select_similar"), self.manual_mode)
         self.suggest = button(t("faces.auto_split"), self.propose)
+        self.merge = button(t("faces.merge_avatars"), self.merge_avatars)
         for tab in (self.manual, self.suggest):
             tab.setCheckable(True)
             tab.setAutoExclusive(True)
@@ -380,7 +388,7 @@ class AvatarEditor(QWidget):
         self.for_avatar = button(t("faces.for_avatar"), lambda: self.review_unsorted(self.group))
         self.reassign = button(t("faces.reassign"), self.review_unsorted)
         self.rename_avatar.setToolTip(t("faces.avatar_name") + " (F2)")
-        layout.addWidget(row(self.manual, self.suggest, self.coverage, None, self.for_avatar, self.reassign))
+        layout.addWidget(row(self.manual, self.suggest, self.merge, self.coverage, None, self.for_avatar, self.reassign))
         self.prompt = label(t("faces.choose_reference"), muted=True)
         self.prompt.setWordWrap(True)
         layout.addWidget(self.prompt)
@@ -428,9 +436,12 @@ class AvatarEditor(QWidget):
         self.confirm = button("＋ " + t("faces.split"), self.save, True)
         self.move = button(t("faces.move_to"), self.choose_target)
         layout.addWidget(row(self.count, self.clear, None, self.rename_avatar, self.move, self.confirm))
-        self.face_viewport = pane.face_strip.viewport()
-        self.previous_drops = self.face_viewport.acceptDrops()
-        for widget in (self.targets.viewport(), self.confirm, self.face_viewport):
+        self.face_viewport = None if embedded else pane.face_strip.viewport()
+        drops = [self.targets.viewport(), self.confirm]
+        if self.face_viewport is not None:
+            self.previous_drops = self.face_viewport.acceptDrops()
+            drops.append(self.face_viewport)
+        for widget in drops:
             widget.setAcceptDrops(True)
             widget.installEventFilter(self)
         self.grid.selectionModel().selectionChanged.connect(self.update_count)
@@ -451,7 +462,8 @@ class AvatarEditor(QWidget):
         self.name_field.installEventFilter(self)
         self.load(group)
         pane.faces_changed.connect(self.sync)
-        pane.avatar_selected.connect(self.follow_selection)
+        if not embedded:
+            pane.avatar_selected.connect(self.follow_selection)
         pane.face_load_failed.connect(self.finished.emit)
 
     def keyPressEvent(self, event):
@@ -513,6 +525,7 @@ class AvatarEditor(QWidget):
         self.undo.setEnabled(bool(self.history) and self.job is None)
         self.redo.setEnabled(bool(self.future) and self.job is None)
         can_review = self.job is None and not self.recalculate.isActive()
+        self.merge.setEnabled(can_review and len(self.groups) > 1)
         self.reassign.setEnabled(can_review)
         self.for_avatar.setEnabled(can_review)
 
@@ -626,6 +639,7 @@ class AvatarEditor(QWidget):
         self.update_controls()
         self.populate({})
         self.grid.scrollToTop()
+        self.groupChanged.emit(group)
         if focus:
             self.grid.setFocus()
 
@@ -634,6 +648,12 @@ class AvatarEditor(QWidget):
         self.destination_scores = {}
         group = self.group
         self.aliases = {g: self.pane.avatar_name(g) for g in self.groups}
+        if self.selector is not None:
+            self.selector.clear()
+            for g in sorted(self.groups, key=lambda g: (self.pane.has_custom_avatar_name(g), g)):
+                self.selector.addItem(f"{self.aliases[g] or self.pane.face_title(g)}  #{g}", g)
+            self.selector.setCurrentIndex(self.selector.findData(group))
+            self.selector.setVisible(len(self.groups) > 1)
         self.unsorted = next((g for g in self.groups if avatar_matching.unsorted(self.aliases[g])), None)
         # A person may still have one original group without an avatar name.
         unnamed = [g for g, alias in self.aliases.items() if not alias.strip()]
@@ -876,6 +896,56 @@ class AvatarEditor(QWidget):
         self.job = job = self.pane.tasks.run(
             partial(face_groups.suggest_avatars, self.pane.settings, albums, source), ready, ready)
 
+    def merge_avatars(self):
+        if not self.can_edit() or len(self.groups) < 2:
+            return
+        target, albums = self.group, self.albums
+        others = self.groups[1:]
+        page = FacePage(self)
+        page.setWindowTitle(t("faces.merge_avatars"))
+        layout = QVBoxLayout(page)
+        destination = label(f"{t('faces.suggest_target')}   {self.pane.avatar_title(target)}  #{target}")
+        destination.setTextFormat(Qt.PlainText)
+        layout.addWidget(destination)
+        hint = label(t("faces.merge_avatar_hint"), muted=True)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        grid = ImageGrid(self.pane.tasks, size=128, multiple=True)
+        grid.setSelectionMode(QAbstractItemView.MultiSelection)
+        grid.setMinimumHeight(180)
+        grid.images.replace([(f"{self.pane.avatar_title(g)}  #{g} · {len(albums[g][1])}",
+                              albums.covers[g][0]) for g in others])
+        layout.addWidget(grid, 1)
+        confirm = button(t("faces.merge_avatars"), page.accept, True)
+        confirm.setEnabled(False)
+        count = label()
+
+        def update():
+            n = len(grid.selectedIndexes())
+            confirm.setEnabled(n > 0)
+            count.setText(t("faces.selected_count", count=n))
+
+        grid.selectionModel().selectionChanged.connect(update)
+        update()
+        layout.addWidget(row(count, None, button(t("common.cancel"), page.reject), confirm))
+
+        def finish(result):
+            chosen = [others[index.row()] for index in grid.selectedIndexes()]
+            grid.images.replace([])
+            if (not result or not chosen or not self.can_edit() or self.albums is not albums
+                    or self.group != target or not set(chosen).issubset(self.groups[1:])
+                    or any(g not in albums or name_key(albums[g][0]) != name_key(albums[target][0])
+                           for g in chosen)):
+                return
+            try:
+                undo = face_groups.merge(self.pane.settings, [target, *chosen], target)
+            except Exception as error:
+                self.pane.face_error(error)
+                return
+            self.record_edit(target, undo, target)
+
+        page.present(finish)
+
     def choose_target(self):
         menu = QMenu(self)
         for group in self.groups[1:]:
@@ -1005,9 +1075,10 @@ class AvatarEditor(QWidget):
     def dispose(self):
         self.cancel_ranking()
         self.hide_targets()
-        self.face_viewport.removeEventFilter(self)
-        self.face_viewport.setAcceptDrops(self.previous_drops)
-        self.pane.avatar_selected.disconnect(self.follow_selection)
+        if self.face_viewport is not None:
+            self.face_viewport.removeEventFilter(self)
+            self.face_viewport.setAcceptDrops(self.previous_drops)
+            self.pane.avatar_selected.disconnect(self.follow_selection)
         self.pane.faces_changed.disconnect(self.sync)
         self.pane.face_load_failed.disconnect(self.finished.emit)
         self.cancel_job()

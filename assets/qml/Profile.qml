@@ -6,6 +6,7 @@ Item {
     id: root
     property bool dark: false
     property bool compact: false
+    property string section: pageData.section
     readonly property color ink: dark ? "#f1f3f9" : "#182033"
     readonly property color muted: dark ? "#abb4cd" : "#596580"
     readonly property color accent: dark ? "#a3acff" : "#534bd2"
@@ -139,13 +140,13 @@ Item {
                     id: tabText
                     text: modelData.label
                     anchors.centerIn: parent
-                    color: modelData.checked || tabTap.containsMouse ? root.accent : root.muted
+                    color: modelData.id === root.section || tabTap.containsMouse ? root.accent : root.muted
                     font.pixelSize: 15; font.weight: Font.DemiBold
                 }
                 Rectangle {
                     anchors.bottom: parent.bottom
                     width: parent.width; height: 3; radius: 1.5; color: root.accent
-                    visible: modelData.checked
+                    visible: modelData.id === root.section
                 }
                 Hit { id: tabTap; key: modelData.id; caption: tabText.text
                       onSelected: (route, mode) => root.action(route, mode) }

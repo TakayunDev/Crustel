@@ -5,6 +5,7 @@ import QtQuick
 Item {
     id: root
     property bool dark: false
+    property var selection: []
     readonly property color ink: dark ? "#f1f3f9" : "#182033"
     readonly property color muted: dark ? "#abb4cd" : "#596580"
     readonly property color accent: dark ? "#a3acff" : "#534bd2"
@@ -32,13 +33,14 @@ Item {
                 model: pageData.entries
                 delegate: Item {
                     required property var modelData
+                    readonly property bool checked: modelData.all ? !root.selection.length : root.selection.includes(modelData.group)
                     width: 106
                     height: 118
                     Rectangle {
                         id: ring
                         anchors.horizontalCenter: parent.horizontalCenter
                         y: 4; radius: 34; width: 68; height: 68
-                        border.color: modelData.checked ? root.accent : "transparent"
+                        border.color: parent.checked ? root.accent : "transparent"
                         border.width: 3
                         color: "transparent"
                         scale: tap.containsMouse ? 1.05 : 1
@@ -60,7 +62,7 @@ Item {
                         text: modelData.label
                         textFormat: Text.PlainText
                         font.pixelSize: 14; font.weight: Font.DemiBold
-                        color: modelData.checked || edit.containsMouse ? root.accent : root.ink
+                        color: parent.checked || edit.containsMouse ? root.accent : root.ink
                         elide: Text.ElideRight
                         Hit {
                             id: edit; caption: modelData.label
