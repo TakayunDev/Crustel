@@ -209,6 +209,13 @@ def library_style(dark):
     #library QPushButton:hover {{background:{hover}; color:{accent};}}
     #library QPushButton:disabled {{color:#9096b0;}}
     #library QPushButton:checked, #library QPushButton[primary="true"] {{background:#5853db; color:white;}}
+    #library QPushButton#mergePerson {{font-size:15px; font-weight:700; padding:8px 20px;
+        border:2px solid transparent; border-radius:12px;}}
+    #library QPushButton#mergePerson:disabled {{background:{hover}; color:{"#bcc2db" if dark else "#59617a"};
+        border-color:{line};}}
+    #library QPushButton#mergePerson:enabled:hover {{background:#4841c7;}}
+    #library QPushButton#mergePerson:enabled:pressed {{background:#3730a3;}}
+    #library QPushButton#mergePerson:focus {{border-color:{"#d4d7ff" if dark else "#292375"};}}
     #library QPushButton#captionClose:hover {{background:#c42b1c;}}
     #library QTabBar::tab {{padding:8px 16px; border:0; color:{fg}; margin:0 2px; border-radius:10px; background:transparent;}}
     #library QTabBar::tab:hover {{background:{hover};}}

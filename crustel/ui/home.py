@@ -13,19 +13,29 @@ from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
                            QPen, QShortcut)
 from PySide6.QtWidgets import (
     QApplication, QCompleter, QFrame, QGridLayout, QStyledItemDelegate, QStyle, QLineEdit,
-    QMenu, QPushButton, QScrollArea, QSizePolicy, QTabBar, QVBoxLayout, QWidget,
+    QFileDialog, QMenu, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabBar, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
 from crustel.core.i18n_manager import t
 from crustel.analysis.face_query import name_key
-from crustel.ui.image_grid import ImageGrid, decode
+from crustel.ui.image_grid import FaceList, ImageGrid, decode
 from crustel.ui.library_chrome import SnapWindow
 from crustel.ui.qt_support import IconButton, ThemedComboBox, button, label, row
 
 
 def title(key):
     return t("home." + key)
+
+
+@dataclass
+class SimilarSearch:
+    text: str
+    preset: int
+    mode: int
+    limit: int
+    result: object = None
+    status: str = ""
 
 
 @dataclass
@@ -43,7 +53,7 @@ class Page:
     zoom: int = 0
     photo: object = None
     viewer: object = None
-    picker: object = None
+    picker: SimilarSearch | None = None
     draft: str | None = None
 
 
@@ -102,6 +112,35 @@ class AvatarChart(QWidget):
         p.end()
 
 
+class PortraitList(FaceList):
+    def request(self, index):
+        text, source = self.items[index.row()]
+        if callable(source):
+            self.items[index.row()] = text, source()
+        super().request(index)
+
+    def ensure_resolution(self, size):
+        # Share the face strip's cached 160px crops at every grid width.
+        super().ensure_resolution(min(size, 160))
+
+    def data(self, index, role=Qt.DisplayRole):
+        if role == Qt.ToolTipRole:
+            return None
+        return super().data(index, role)
+
+
+class PortraitGrid(ImageGrid):
+    model_class = PortraitList
+    organizing = False
+
+    def __init__(self, tasks):
+        super().__init__(tasks, size=160)
+        self.images.editable = False
+
+    def row_height(self):
+        return self.gridSize().height()
+
+
 class GalleryDelegate(QStyledItemDelegate):
     def __init__(self, grid, portraits):
         super().__init__(grid)
@@ -115,13 +154,16 @@ class GalleryDelegate(QStyledItemDelegate):
         model.request(index)
         text, path = model.items[index.row()]
         icon = model.icons.get(path)
+        if self.portraits and icon is None:
+            icon = model.previews.get(path)
         painter.save()
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         rect = option.rect.adjusted(6, 6, -6, -30)
         if self.portraits:
             side = min(rect.width(), rect.height()) - 8
-            rect.setLeft(rect.center().x() - side // 2)
+            center = rect.center()
             rect.setSize(QSize(side, side))
+            rect.moveCenter(center)
         shape = QPainterPath()
         if self.portraits:
             shape.addEllipse(rect)
@@ -130,9 +172,12 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.fillPath(shape, option.palette.alternateBase())
         if icon and not icon.isNull():
             painter.setClipPath(shape)
-            pixmap = icon.pixmap(self.parent().iconSize())
-            scaled = pixmap.scaled(rect.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            painter.drawPixmap(rect.center() - scaled.rect().center(), scaled)
+            pixmap = icon.pixmap(model.size, model.size)
+            source = pixmap.rect()
+            crop = rect.size().scaled(source.size(), Qt.KeepAspectRatio)
+            source.setSize(crop)
+            source.moveCenter(pixmap.rect().center())
+            painter.drawPixmap(rect, pixmap, source)
             painter.setClipping(False)
         if option.state & (QStyle.State_MouseOver | QStyle.State_Selected):
             painter.setPen(QPen(QColor("#38aca5"), 3))
@@ -167,6 +212,8 @@ class Library(SnapWindow, QWidget):
         self.viewer, self.pane = host.viewer, host.classifier
         self.closed = []
         self.active = None
+        self.pending_search = None
+        host.picker.state_changed.connect(self.search_state_changed)
         self.avatar_editor = None
         self.gallery_view = None
         self.grid = None
@@ -276,8 +323,10 @@ class Library(SnapWindow, QWidget):
         if not self.detached:
             menu.addAction(title("pro"), lambda: host.set_home(False))
             menu.addSeparator()
-        menu.addMenu(host.file_menu)
-        menu.addMenu(host.theme_menu)
+        # Share only the actions. PySide ties menus passed to addMenu to
+        # this temporary popup's lifetime, even with a permanent menu bar.
+        menu.addAction(host.file_menu.menuAction())
+        menu.addAction(host.theme_menu.menuAction())
         language = menu.addMenu(host.lang.currentText())
         for i in range(host.lang.count()):
             item = language.addAction(host.lang.itemText(i))
@@ -285,7 +334,7 @@ class Library(SnapWindow, QWidget):
             item.setChecked(i == host.lang.currentIndex())
             item.triggered.connect(lambda checked=False, index=i: host.lang.setCurrentIndex(index))
             item.triggered.connect(lambda checked=False, index=i: host.change_language(index))
-        menu.addMenu(host.help_menu)
+        menu.addAction(host.help_menu.menuAction())
         if self.closed:
             menu.addAction(title("restore"), self.reopen)
         menu.aboutToHide.connect(menu.deleteLater)
@@ -414,9 +463,6 @@ class Library(SnapWindow, QWidget):
             page.zoom = self.grid.zoom_level
         if self.work:
             page.viewer = self.host.viewer_state()
-            if page.kind == "similar":
-                picker = self.host.picker
-                page.picker = picker.current, picker.query.text(), picker.grid.verticalScrollBar().value()
 
     def travel(self, forward):
         tab = self.active
@@ -503,17 +549,23 @@ class Library(SnapWindow, QWidget):
         else:
             allowed = set(self.viewer.all_image_files)
             for page in self.pages():
-                page.viewer = page.picker = None
+                page.viewer = None
+                if page.picker and page.picker.result:
+                    entry = page.picker.result
+                    entry.items = [(raw, path) for raw, path in entry.items if path in allowed]
                 if page.kind in ("photo", "subset"):
                     page.arg = [path for path in page.arg if path in allowed]
                     if page.photo and page.photo not in allowed:
                         page.kind, page.photo = "photos", None
-        if self.isVisible() and (changed_roots or self.work):
+        if self.isVisible() and (changed_roots or self.work or self.active.page.kind == "similar"):
             self.render()
 
     def forget_photo(self, path):
         for page in self.pages():
             page.viewer = None
+            if page.picker and page.picker.result:
+                entry = page.picker.result
+                entry.items = [(raw, p) for raw, p in entry.items if p != path]
             if page.kind in ("photo", "subset") and path in page.arg:
                 page.arg = [p for p in page.arg if p != path]
                 if path == page.photo:
@@ -532,6 +584,8 @@ class Library(SnapWindow, QWidget):
         if self.suggestion_state != suggestions and not self.completion.popup().isVisible():
             self.suggestion_state = suggestions
             self.update_suggestions()
+        if self.active.page.kind == "similar" and self.pending_search is self.active.page.picker and self.pending_search:
+            self.similar_status.setText(self.host.picker.status.text())
         if self.work or self.avatar_editor is not None or self.active.page.kind == "settings":
             return
         if self.active.page.kind == "home":
@@ -661,6 +715,96 @@ class Library(SnapWindow, QWidget):
     def similar(self, path):
         self.open(Page("similar", path))
 
+    def search_state_changed(self):
+        picker = self.host.picker
+        idle = picker.run_btn.isEnabled()
+        page = self.active.page if self.active else None
+        if idle and self.pending_search:
+            state, self.pending_search = self.pending_search, None
+            state.result = picker.current
+            state.status = picker.status.text()
+            if page and page.picker is state and self.host.home_enabled:
+                self.render()
+                return
+        if page and page.kind == "similar" and page.picker:
+            self.similar_run.setEnabled(idle)
+            self.similar_stop.setVisible(not idle and self.pending_search is page.picker)
+
+    def similar_page(self, page):
+        from crustel.ui.analysis_panes import PRESETS
+        from crustel.ui.similarity_cards import score
+        picker = self.host.picker
+        auto = page.picker is None and page.arg is not None
+        if page.picker is None:
+            page.picker = SimilarSearch(str(page.arg or ""), picker.preset_box.currentIndex(),
+                                        picker.mode_box.currentIndex(), picker.limit.value())
+        state = page.picker
+        self.heading(title("similar"))
+        query = SearchBox()
+        query.setObjectName("similarQuery")
+        query.setPlaceholderText(t("picker.enter_query_msg"))
+        query.setText(state.text)
+        query.textChanged.connect(lambda text: setattr(state, "text", text))
+        query.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        preset, mode = ThemedComboBox(), ThemedComboBox()
+        for control, source, field in ((preset, picker.preset_box, "preset"), (mode, picker.mode_box, "mode")):
+            control.addItems([source.itemText(i) for i in range(source.count())])
+            control.setCurrentIndex(getattr(state, field))
+            control.currentIndexChanged.connect(lambda value, key=field: setattr(state, key, value))
+        limit = QSpinBox()
+        limit.setRange(picker.limit.minimum(), picker.limit.maximum())
+        limit.setValue(state.limit)
+        limit.valueChanged.connect(lambda value: setattr(state, "limit", value))
+        status = self.similar_status = label(state.status or t("home.similar_hint"), muted=True)
+        status.setWordWrap(True)
+        status.setTextFormat(Qt.PlainText)
+
+        def run():
+            if not picker.run_btn.isEnabled() or self.active.page is not page:
+                return
+            text = state.text.strip().strip('"')
+            if not text:
+                query.setFocus()
+                status.setText(t("picker.enter_query_msg"))
+                return
+            picker.preset_box.setCurrentIndex(state.preset)
+            picker.weight.setValue(tuple(PRESETS.values())[state.preset])
+            picker.mode_box.setCurrentIndex(state.mode)
+            picker.limit.setValue(state.limit)
+            page.grid_scroll = 0
+            page.arg = text
+            self.pending_search = state
+            picker.search(Path(text))
+            if picker.run_btn.isEnabled():
+                self.pending_search = None
+            status.setText(picker.status.text())
+
+        def choose(path):
+            if path:
+                query.setText(str(path))
+                run()
+
+        def browse():
+            path, _ = QFileDialog.getOpenFileName(self, t("picker.choose_dialog_title"),
+                self.host.settings.img_dir, t("picker.file_type_images") + " (*.png *.jpg *.jpeg *.webp)")
+            choose(path)
+
+        query.submitted.connect(lambda _: run())
+        query.dropped.connect(choose)
+        self.similar_run = button(t("picker.run"), run, True)
+        self.similar_stop = button(t("classifier.stop"), picker.stop_btn.click)
+        self.body.addWidget(row(query, button(t("common.browse"), browse), self.similar_run, self.similar_stop))
+        self.body.addWidget(row(preset, mode, label(t("picker.top_label")), limit, None))
+        self.body.addWidget(status)
+        self.similar_run.setEnabled(picker.run_btn.isEnabled())
+        self.similar_stop.setVisible(self.pending_search is state)
+        if state.result and state.result.items:
+            files = [path for _, path in state.result.items]
+            self.make_grid(page, [(f"{score(raw):.2f}%  {path.name}", path) for raw, path in state.result.items],
+                           lambda i: Page("photo", files, photo=files[i]))
+        if auto:
+            run()
+
     def matching(self, page, files):
         c, v = self.pane, self.viewer
         lib = v.collection
@@ -758,7 +902,7 @@ class Library(SnapWindow, QWidget):
             if not self.grid and not self.gallery_view and not self.avatar_editor:
                 self.body.addStretch(1)
             return
-        self.work = page.kind in ("photo", "similar", "organize", "manage", "sentence",
+        self.work = page.kind in ("photo", "organize", "manage", "sentence",
                                   "favorites", "memories", "worlds", "awards", "folders")
         if self.detached and self.work:
             self.work = False
@@ -784,6 +928,8 @@ class Library(SnapWindow, QWidget):
         self.body.setSpacing(12)
         if page.kind == "home":
             self.home()
+        elif page.kind == "similar":
+            self.similar_page(page)
         elif page.kind == "settings":
             self.settings_page(page)
         elif page.kind == "people":
@@ -948,8 +1094,8 @@ class Library(SnapWindow, QWidget):
         if not items:
             self.body.addWidget(label(t("viewer.no_images"), muted=True))
             return
-        grid = self.grid = ImageGrid(self.host.tasks, size=146)
         portraits = page.kind == "people" or page.section == "avatars"
+        grid = self.grid = PortraitGrid(self.host.tasks) if portraits else ImageGrid(self.host.tasks, size=146)
         grid.setItemDelegate(GalleryDelegate(grid, portraits))
         grid.set_thumbnail_layout(QSize(174, 198 if portraits else 151))
         grid.setMinimumHeight(310)
@@ -969,6 +1115,8 @@ class Library(SnapWindow, QWidget):
                 return
             entry = target(index.row())
             menu = QMenu(grid)
+            if page.kind == "similar":
+                menu.addAction(t("picker.ctx_find_similar"), lambda: self.similar(entry.photo))
             menu.addAction(title("new"), lambda: self.new_tab(entry))
             menu.addAction(title("window"), lambda: self.host.open_library_window(entry))
             menu.popup(grid.viewport().mapToGlobal(pos))
@@ -1001,7 +1149,7 @@ class Library(SnapWindow, QWidget):
         entries.sort(key=lambda pair: (not c.face_groups[pair[0]][0], -pair[1]))
         self.heading(title("people"), self.link(t("faces.merge"), Page("organize")),
                      self.link(t("faces.review"), Page("organize", "review")))
-        self.make_grid(self.active.page, [(f"{c.face_title(g)}  ·  {count:,}", self.portrait(g))
+        self.make_grid(self.active.page, [(f"{c.face_title(g)}  ·  {count:,}", partial(self.portrait, g))
                                          for g, count in entries], lambda i: Page("person", entries[i][0]))
 
     def categories(self):
@@ -1221,13 +1369,13 @@ class Library(SnapWindow, QWidget):
             return
         counts = {group[0]: len(self.paths(group)) for group in candidates}
         candidates.sort(key=lambda group: (not albums[group[0]][0], -counts[group[0]]))
-        cards = {g: (f"{c.face_title(g)}  ·  {count:,}", self.portrait(g)) for g, count in counts.items()}
+        cards = {g: (f"{c.face_title(g)}  ·  {count:,}", partial(self.portrait, g)) for g, count in counts.items()}
         search = QLineEdit()
         search.setObjectName("mergeSearch")
         search.setPlaceholderText(title("merge_search"))
         search.setClearButtonEnabled(True)
         self.body.addWidget(search)
-        grid = self.grid = ImageGrid(self.host.tasks, size=120)
+        grid = self.grid = PortraitGrid(self.host.tasks)
         grid.setItemDelegate(GalleryDelegate(grid, True))
         grid.set_thumbnail_layout(QSize(146, 170))
         grid.setMinimumHeight(200)
@@ -1241,8 +1389,10 @@ class Library(SnapWindow, QWidget):
         name.setObjectName("mergeName")
         name.setPlaceholderText(t("faces.person_name"))
         name.hide()
-        confirm = button(title("merge_person"), lambda: apply_merge())
+        confirm = button(title("merge_person"), lambda: apply_merge(), primary=True)
         confirm.setObjectName("mergePerson")
+        confirm.setMinimumSize(144, 44)
+        confirm.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         confirm.setEnabled(False)
         self.body.addWidget(row(summary, name, confirm))
         self.body.addWidget(grid, 1)

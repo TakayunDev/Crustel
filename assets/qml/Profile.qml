@@ -124,29 +124,42 @@ Item {
         }
     }
     Rectangle { y: tabs.y + tabs.height - 1; height: 1; width: parent.width; color: root.dark ? "#35394a" : "#e2e5f1" }
-    Row {
+    Flow {
         id: tabs
         x: 10
         y: details.y + details.height + 10
-        height: 46
+        width: parent.width - 20
         spacing: Math.max(10, Math.min(34, root.width / 35))
         Repeater {
             model: pageData.sections
             delegate: Item {
                 required property var modelData
-                width: tabText.width + 10
-                height: tabs.height
+                readonly property bool merge: modelData.id === "merge_person"
+                readonly property bool selected: modelData.id === root.section
+                width: tabText.width + (merge ? 32 : 10)
+                height: 46
+                Rectangle {
+                    visible: parent.merge
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: 36
+                    radius: 18
+                    border.color: root.accent
+                    color: parent.selected || tabTap.containsMouse ? root.accent
+                          : (root.dark ? "#282b48" : "#eeedff")
+                }
                 Text {
                     id: tabText
                     text: modelData.label
                     anchors.centerIn: parent
-                    color: modelData.id === root.section || tabTap.containsMouse ? root.accent : root.muted
+                    color: parent.merge ? (parent.selected || tabTap.containsMouse ? root.background : root.accent)
+                                        : (parent.selected || tabTap.containsMouse ? root.accent : root.muted)
                     font.pixelSize: 15; font.weight: Font.DemiBold
                 }
                 Rectangle {
                     anchors.bottom: parent.bottom
                     width: parent.width; height: 3; radius: 1.5; color: root.accent
-                    visible: modelData.id === root.section
+                    visible: parent.selected && !parent.merge
                 }
                 Hit { id: tabTap; key: modelData.id; caption: tabText.text
                       onSelected: (route, mode) => root.action(route, mode) }

@@ -12,7 +12,7 @@ import sys
 from dataclasses import replace
 
 from PySide6.QtCore import QByteArray, QEvent, QLocale, QSettings, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QCursor, QIcon, QShortcut
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QShortcut
 from shiboken6 import isValid
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
@@ -313,9 +313,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.home_enabled = False
         self.extra_windows = []
         self.create_menus()
-        self.layout_action = self.file_menu.addAction("")
-        self.layout_action.setCheckable(True)
-        self.layout_action.triggered.connect(self.set_home)
+        self.layout_action = None
         self.lang = ThemedComboBox()
         for code, name in LANGUAGE_NAMES.items():
             self.lang.addItem(name, code)
@@ -360,7 +358,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             QTimer.singleShot(0, self.tutorial.show_first_run)
 
     def find_similar(self, path):
-        if self.home_enabled and self.library.active.page.kind != "similar":
+        if self.home_enabled:
             self.library.similar(path)
         else:
             self.picker.search(path)
@@ -393,6 +391,16 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             v.grid.restore_zoom(zoom)
             v.grid.keep_scroll(position)
 
+    def sync_layout_action(self):
+        if self.layout_action is None or not isValid(self.layout_action):
+            self.layout_action = QAction(self)
+            self.layout_action.setCheckable(True)
+            self.layout_action.triggered.connect(self.set_home)
+        if self.layout_action not in self.file_menu.actions():
+            self.file_menu.addAction(self.layout_action)
+        self.layout_action.setText(t("home.layout"))
+        self.layout_action.setChecked(self.home_enabled)
+
     def set_home(self, enabled):
         from crustel.ui.home import Library
         if enabled == self.home_enabled:
@@ -408,7 +416,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         margin = 0 if enabled else self.style().pixelMetric(self.style().PixelMetric.PM_LayoutLeftMargin)
         self.centralWidget().layout().setContentsMargins(margin, margin, margin, margin)
         self.layout_store.setValue("interface/home", enabled)
-        self.layout_action.setChecked(enabled)
+        self.sync_layout_action()
         self.pro_header.setVisible(not enabled)
         for shortcut in self.viewer.findChildren(QShortcut):
             if shortcut.key().toString() in ("Alt+Left", "Alt+Right"):
@@ -467,7 +475,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             return
         v, c = self.viewer, self.classifier
         kind = page.kind
-        panel = self.picker if kind == "similar" else c if kind in ("organize", "manage") else None
+        panel = c if kind in ("organize", "manage") else None
         for pane in self.panels:
             if not pane.isWindow():
                 pane.setVisible(pane is panel)
@@ -478,17 +486,6 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             v.close_avatar_editor()
         if page.viewer and page.viewer[0] == v.scan_id and kind != "manage":
             self.restore_viewer(page.viewer)
-            if kind == "similar" and page.picker and self.picker.run_btn.isEnabled():
-                entry, text, scroll = page.picker
-                if entry is None:
-                    entry = next((item for item in reversed(self.picker.history) if str(item.source) == text), None)
-                index = next((i for i, item in enumerate(self.picker.history) if item is entry), -1)
-                if index >= 0:
-                    self.picker.restore_search(index)
-                else:
-                    self.picker.present(entry)
-                self.picker.query.setText(text)
-                self.picker.grid.keep_scroll(scroll)
             return
         v.history.clear()
         v.forward.clear()
@@ -496,11 +493,6 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             files = page.arg
             if page.photo in files:
                 v.apply(("single", None, files, files.index(page.photo), {}, ()))
-        elif kind == "similar":
-            if page.arg:
-                self.picker.search(page.arg)
-            else:
-                self.picker.query.setFocus()
         elif kind == "sentence" and page.query:
             v.semantic_mode.setChecked(True)
             v.tag_input.setText(page.query)
@@ -976,7 +968,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.help_menu.setTitle(t("menu.help"))
         for key, action in self.actions_by_key.items():
             action.setText(t(key))
-        self.layout_action.setText(t("home.layout"))
+        self.sync_layout_action()
         self.home_button.setText(t("home.home"))
         for window in [self.library, *self.extra_windows]:
             if window:

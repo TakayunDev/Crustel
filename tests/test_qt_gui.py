@@ -90,6 +90,58 @@ class QtGuiTests(TestCase):
         self.win.library.frame.fit_to_screen()
         self.assertEqual(self.win.contentsMargins().bottom(), 0)
 
+    def test_home_more_menu_preserves_professional_menus(self):
+        from shiboken6 import isValid
+        win = self.win
+        win.set_home(True)
+        menus = (win.file_menu, win.theme_menu, win.help_menu)
+        for _ in range(3):
+            win.library.more_button.click()
+            popup = QApplication.activePopupWidget()
+            for menu in menus:
+                self.assertIn(menu.menuAction(), popup.actions())
+            QTest.mouseClick(popup, Qt.LeftButton, pos=popup.actionGeometry(popup.actions()[0]).center())
+            self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertFalse(isValid(popup))
+            self.assertFalse(win.home_enabled)
+            for menu in menus:
+                self.assertTrue(isValid(menu))
+                self.assertIn(menu.menuAction(), win.menuBar().actions())
+            win.refresh_language()
+            win.home_button.click()
+            self.assertTrue(win.home_enabled)
+            self.assertTrue(win.layout_action.isChecked())
+
+    def test_home_layout_action_recreated(self):
+        from shiboken6 import delete
+        win = self.win
+        win.set_home(True)
+        win.set_home(False)
+        delete(win.layout_action)
+        win.home_button.click()
+        self.assertTrue(win.home_enabled)
+        self.assertTrue(win.layout_action.isChecked())
+        self.assertIn(win.layout_action, win.file_menu.actions())
+        win.layout_action.trigger()
+        self.assertFalse(win.home_enabled)
+
+    def test_home_similarity(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("similar"))
+        hits = [("[95%]", self.files[2]), ("[80%]", self.files[1])]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", return_value=(hits, 0, "")) as run:
+            home.findChild(QLineEdit, "similarQuery").dropped.emit(self.files[0])
+            self.wait_for(lambda: home.grid is not None and home.active.page.picker.result is not None)
+            self.assertEqual([path for _, path in home.grid.images.items], self.files[:0:-1])
+            home.grid.clicked.emit(home.grid.images.index(0))
+            self.assertEqual(home.active.page.kind, "photo")
+            home.back.click()
+            self.assertEqual(home.active.page.kind, "similar")
+            self.assertEqual(run.call_count, 1)
+
     def test_home_layout_and_tabs(self):
         from crustel.ui.home import Page
         win = self.win
@@ -115,7 +167,8 @@ class QtGuiTests(TestCase):
         with patch.object(win.picker, "search") as search:
             self.viewer.find()
             search.assert_called_once_with(self.files[1])
-            self.assertTrue(win.picker.isVisible())
+            self.assertFalse(win.horizontal.isVisible())
+            self.assertEqual(home.active.page.kind, "similar")
             home.back.click()
         home.back.click()
         self.assertEqual(home.search.text(), "1.png")
@@ -228,6 +281,8 @@ class QtGuiTests(TestCase):
         from PySide6.QtWidgets import QPushButton
         home = self.setup_home_people()
         home.navigate(Page("person", 3, section="merge_person"))
+        home.grid.grab()
+        self.wait_for(lambda: bool(home.grid.images.icons))
         search = home.findChild(QLineEdit, "mergeSearch")
         confirm = home.findChild(QPushButton, "mergePerson")
         self.assertFalse(confirm.isEnabled())
