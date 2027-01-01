@@ -1252,7 +1252,17 @@ class ViewerPane(QGroupBox):
             self.grid.setItemDelegate(self.card_delegate if folders else self.grid.thumbnails)
             grid_size = QSize(184, 178) if folders else QSize(150, self.thumbnail_height)
             self.grid.set_thumbnail_layout(grid_size, cards=folders, fit_width=self.mode not in SHELVES)
-            self.grid.images.replace(items, cards=self.cards if folders else None)
+            model = self.grid.images
+            # A metadata refresh must not cancel the current folder slideshow or
+            # invalidate the item token held by in-flight thumbnail requests.
+            if (self.mode == "folders" and model.cards and model.items == items
+                    and all(old.folder and old.key == new.key and old.paths == new.paths
+                            for old, new in zip(model.cards, self.cards))):
+                model.cards = self.cards
+                model.folders = [card.paths for card in self.cards]
+                model.dataChanged.emit(model.index(0), model.index(len(items) - 1))
+            else:
+                model.replace(items, cards=self.cards if folders else None)
             self.grid.select(self.current_idx)
         if single or self.current_idx < 0:
             self.select(self.current_idx)

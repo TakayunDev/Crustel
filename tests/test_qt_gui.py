@@ -5768,6 +5768,9 @@ class QtGuiTests(TestCase):
         self.assertTrue(delegate.timer.isActive())
         delegate.advance()
         self.assertTrue(delegate.fade.isActive())
+        # Indexing can finish before the queued preview is delivered.
+        self.viewer.refresh_collection()
+        self.assertEqual(delegate.slide, 1)
         grid.grab()
         self.wait_for(lambda: paths[1] in grid.images.icons)
         self.app.sendEvent(viewport, QEvent(QEvent.Leave))
