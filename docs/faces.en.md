@@ -24,11 +24,11 @@ Use **⋯** in the face list to set the merge warning threshold (default: fewer 
 
 ## Multiple avatars for one person
 
-Right-click a person or avatar and choose **Organize avatars**. In the viewer, click an avatar on the left to switch groups. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
+Select one person or avatar and click **Organize avatars** at the top of the viewer. You can also open it from the face context menu. Click **Photos** to return. Switch groups by clicking an avatar in the face list in Image Analysis. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
 
-- Click a reference face to select matches at 86% similarity or higher. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
-- Drag to another avatar of the same person or use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
-- **Suggest groups** uses cached features. Choose a numbered candidate, adjust the selection and click **Update candidate**. Removed faces go to group 1, or group 2 if editing group 1. **Apply all splits** keeps group 1 and creates a separate avatar with the same name for each remaining group.
+- **Select similar**. Click a reference face to select matches at 86% similarity or higher. Use **Minimum similarity** to change the cutoff. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
+- Drop onto another avatar of the same person in the face list or in the bottom panel that appears while dragging. Hover near either edge of the panel to scroll. You can also use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
+- **Auto split** uses cached features. Move **Split detail** to the right for stricter matching. Changing the slider rebuilds the preview and replaces manual adjustments. Click a candidate thumbnail, adjust the selection and click **Update candidate**. Removed faces go to group 1, or group 2 if editing group 1. The confirmation button shows how many groups the current avatar will become. For example, splitting one of 19 avatars into four changes the person total from 19 to 22. Nothing is saved until you click **Split into 4 avatars**. Group 1 keeps the original ID and each remaining group becomes a new avatar with the same name.
 - **Full photos** switches the thumbnails. Photos containing multiple faces retain individual crops. Double-click to view the original with the selected face marked.
 
 1. Name the first avatar with **F2**.

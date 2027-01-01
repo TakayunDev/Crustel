@@ -573,8 +573,16 @@ class ViewerPane(QGroupBox):
         self.manual = ManualButton("viewer", self)
         body.addLayout(sidebar)
         content = QVBoxLayout()
+        self.photo_mode = button("", lambda: self.switch_mode() if self.mode == "single" else None)
+        self.photo_mode.setCheckable(True)
+        self.photo_mode.setAutoExclusive(True)
+        self.photo_mode.setChecked(True)
+        self.avatar_mode = button("", self.open_selected_avatar)
+        self.view_modes = row(self.photo_mode, self.avatar_mode)
+        self.view_modes.layout().setSpacing(2)
+        self.view_modes.hide()
         content.addWidget(row(self.crumb, self.world_input, self.analysis_count,
-                              self.analysis_remaining, self.crumb_count, self.sort_btn))
+                              self.analysis_remaining, self.crumb_count, self.view_modes, self.sort_btn))
         content.addWidget(self.notice)
         content.addWidget(self.details)
         content.addWidget(self.stack, 1)
@@ -593,6 +601,12 @@ class ViewerPane(QGroupBox):
                 shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
         self.refresh_language()
+
+    def open_selected_avatar(self):
+        pane = self.classifier
+        selected = pane.chosen_faces()
+        if len(selected) == 1:
+            pane.split_avatar(pane.face_keys.index(selected[0]))
 
     def edit_avatar(self, group):
         from crustel.ui.avatar_editor import AvatarEditor
@@ -645,6 +659,8 @@ class ViewerPane(QGroupBox):
         return super().eventFilter(watched, event)
 
     def refresh_language(self):
+        self.photo_mode.setText(t("faces.photos"))
+        self.avatar_mode.setText(t("faces.edit"))
         self.sync_analysis_count()
         self.zoom_controls.refresh_language()
         self.setTitle(t("viewer.title"))
@@ -1004,6 +1020,10 @@ class ViewerPane(QGroupBox):
             self.photo.viewport().update()
 
     def show_category(self, level, paths, number):
+        if self.avatar_editor is not None and not self.avatar_editor.pending:
+            selected = self.classifier.chosen_faces()
+            if not selected or not set(selected).issubset(self.avatar_editor.groups):
+                self.close_avatar_editor()
         if level:
             self.go("grid", paths, max(0, number), folder=level)
         else:
@@ -1192,6 +1212,10 @@ class ViewerPane(QGroupBox):
         period = self.folder if isinstance(self.folder, DateRange) else None
         folder = None if period else self.folder
         category = isinstance(folder, tuple)
+        selected = self.classifier.chosen_faces() if category else []
+        covers = getattr(self.classifier.face_groups, "covers", {})
+        self.view_modes.setVisible(len(selected) == 1 and bool(covers.get(selected[0])))
+        self.photo_mode.setChecked(not single)
         self.combo.setCurrentIndex(self.combo.findData(folder) if folder and not category else 0)
         title = self.classifier.category_path(folder) if category else folder_title(folder or t("viewer.bc_all"))
         if self._result_tags:

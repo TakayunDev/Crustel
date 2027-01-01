@@ -2026,13 +2026,50 @@ class QtGuiTests(TestCase):
         click(6)
         click(2, Qt.ShiftModifier)
         self.assertCountEqual(pane.chosen_faces(), pane.face_keys[2:7])
+        click(1)
+        click(5, Qt.ControlModifier)
+        click(5, Qt.ControlModifier)
+        self.assertEqual(pane.chosen_faces(), [pane.face_keys[1]])
+        click(2, Qt.ShiftModifier)
+        self.assertCountEqual(pane.chosen_faces(), pane.face_keys[1:3])
         pane.populate_strip(pane.face_keys)
         pane.set_organizing(True)
         click(3, Qt.ShiftModifier)
         self.assertEqual(grid.checked, {0, 1, 2, 3})
+        click(1, Qt.ShiftModifier)
+        self.assertEqual(grid.checked, {0, 1})
+        click(3, Qt.ShiftModifier)
         click(8)
         click(6, Qt.ShiftModifier)
         self.assertEqual(grid.checked, {0, 1, 2, 3, 6, 7, 8})
+
+    def test_shift_range_after_repeated_similarity_merges(self):
+        from crustel.analysis import face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        pane.face_generation += 1
+        albums = fg.Albums()
+        albums.update({i: ("YAYA", [self.files[i % 3]]) for i in range(1, 10)})
+        albums.vectors = {i: np.array([1., i / 10]) for i in albums}
+        pane.face_groups = albums
+        pane.faces.setChecked(True)
+        pane.display_faces(avatar_parent=7)
+        grid = pane.face_strip
+        grid.select(pane.face_keys.index(7))
+        pane.similar_faces.click()
+        with patch.object(fg, "merge"):
+            for row in (3, 1, 2):
+                self.wait_for_grid_layout(grid)
+                keys = pane.face_keys[:]
+                self.assertEqual(pane.chosen_faces(), [keys[0]])
+                pos = grid.visualRect(grid.images.index(row)).center()
+                QTest.mousePress(grid.viewport(), Qt.LeftButton, Qt.ShiftModifier, pos)
+                QTest.mouseMove(grid.viewport(), pos + QPoint(2, 0))
+                QTest.mouseRelease(grid.viewport(), Qt.LeftButton, Qt.ShiftModifier, pos)
+                self.app.processEvents()
+                self.assertCountEqual(pane.chosen_faces(), keys[:row+1])
+                pane.commit_merge(pane.chosen_faces(), keys[row])
+                self.assertEqual(pane.chosen_faces(), [keys[row]])
 
     def test_unnamed_face_pencil(self):
         pane = self.win.classifier
@@ -2605,8 +2642,48 @@ class QtGuiTests(TestCase):
         fg.rename(self.settings, 1, "Mina")
         pane.load_faces()
         self.wait_for(lambda: pane.face_keys == [1])
-        pane.split_avatar(0)
+        self.assertTrue(self.viewer.view_modes.isHidden())
+        pane.face_strip.select(0)
+        self.assertFalse(self.viewer.view_modes.isHidden())
+        self.viewer.avatar_mode.click()
         dialog = self.viewer.avatar_editor
+        self.assertFalse(dialog.prompt.isHidden())
+        self.assertTrue(dialog.similarity_bar.isHidden())
+        dialog.suggest.click()
+        self.wait_for(lambda: dialog.job is None)
+        self.assertEqual(len(dialog.batches), 2)
+        self.assertEqual(dialog.candidates.images.rowCount(), 2)
+        self.assertEqual(dialog.coverage.text(), t("faces.feature_count", count=3, total=3))
+        self.assertFalse(dialog.grid.dragEnabled())
+        dialog.candidates.select(0)
+        self.assertEqual(dialog.selected(), dialog.batches[0])
+        self.assertIn(t("faces.person_total", before=1, after=2), dialog.summary.text())
+        with patch.object(fg, "_cached_faces", side_effect=AssertionError("unexpected disk read")):
+            previous = dialog.candidates.images.items
+            photos = dialog.grid.images.items
+            summary = dialog.summary.text()
+            dialog.detail.setValue(87)
+            self.assertFalse(dialog.preview_bar.isHidden())
+            self.assertFalse(dialog.candidates.isHidden())
+            self.assertFalse(dialog.commit.isEnabled())
+            self.assertEqual(dialog.summary.text(), summary)
+            self.wait_for(lambda: not dialog.recalculate.isActive() and dialog.job is None)
+            self.assertIs(dialog.candidates.images.items, previous)
+            self.assertIs(dialog.grid.images.items, photos)
+            self.assertTrue(dialog.commit.isEnabled())
+            with patch.object(fg, "assign", return_value=[0, 0, 0]):
+                dialog.detail.setValue(60)
+                self.wait_for(lambda: len(dialog.batches) == 1)
+            self.assertFalse(dialog.preview_bar.isHidden())
+            self.assertFalse(dialog.commit.isEnabled())
+            dialog.detail.setValue(95)
+            dialog.detail.setValue(98)
+            self.wait_for(lambda: len(dialog.batches) == 3)
+        self.assertEqual(dialog.commit.text(), t("faces.confirm_split", count=3))
+        self.assertEqual(len(fg.albums(self.settings)), 1)
+        dialog.manual.click()
+        self.assertTrue(dialog.candidates.isHidden())
+        self.assertFalse(dialog.prompt.isHidden())
         self.assertTrue(self.viewer.normal_view.isHidden())
         dialog.grid.selectAll()
         self.assertFalse(dialog.confirm.isEnabled())
@@ -2619,6 +2696,7 @@ class QtGuiTests(TestCase):
         ids = {pane.face_groups.faces[p][0].id for p in self.files[1:]}
         self.assertEqual(dialog.selected(), ids)
         self.assertTrue(dialog.threshold.isEnabled())
+        self.assertFalse(dialog.similarity_bar.isHidden())
         with patch.object(fg, "avatar_scores", side_effect=AssertionError("unexpected recalculation")):
             dialog.threshold.setValue(95)
             self.assertEqual(dialog.percent.text(), "95%")
@@ -2641,7 +2719,8 @@ class QtGuiTests(TestCase):
         self.assertEqual(dialog.group, 1)
         self.assertEqual(dialog.groups, [1, 2])
         self.assertEqual(pane.face_keys, [2])
-        self.viewer.close_avatar_editor()
+        dialog.photos.click()
+        self.assertIsNone(self.viewer.avatar_editor)
         self.assertFalse(self.viewer.normal_view.isHidden())
         pane.rename_face(0, "Ren")
         self.assertEqual([v[0] for v in fg.albums(self.settings).values()], ["Ren", "Ren"])
@@ -2678,25 +2757,77 @@ class QtGuiTests(TestCase):
         editor.commit.click()
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(editor.groups, [1, 2, 3])
+        pane.enter_avatars(0)
+        strip = pane.face_strip
+        strip.doItemsLayout()
+        index = strip.images.index(pane.face_keys.index(3))
         editor.grid.selectAll()
-        editor.save(2)
+        QTest.mouseClick(strip.viewport(), Qt.LeftButton, pos=strip.visualRect(index).center())
+        self.assertEqual(pane.chosen_faces(), [3])
+        self.assertEqual(editor.group, 3)
+        self.assertEqual([path for path, _ in editor.choices], pane.face_groups[3][1])
+        self.assertFalse(editor.selected())
+        self.assertIn("#3", editor.title.text())
+        pane.select_avatar(1)
+        self.assertEqual(pane.chosen_faces(), [1])
+        self.assertEqual(editor.group, 1)
+        editor.grid.selectAll()
+        from PySide6.QtCore import QEvent, QPoint, QPointF
+        from unittest.mock import Mock
+
+        editor.show_targets()
+        drop = Mock()
+        drop.type.return_value = QEvent.Drop
+        drop.source.return_value = editor.grid
+        pos = editor.targets.visualRect(editor.targets.images.index(0)).center()
+        drop.position.return_value = QPointF(pos)
+        self.assertTrue(editor.eventFilter(editor.targets.viewport(), drop))
+        drop.acceptProposedAction.assert_called_once()
+        editor.hide_targets()
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(editor.group, 2)
         self.assertEqual(len(editor.choices), 2)
+        editor.suggest.click()
+        self.wait_for(lambda: editor.job is None)
+        self.assertIn(t("faces.person_total", before=2, after=3), editor.summary.text())
+        editor.manual.click()
+        self.assertTrue(editor.grid.dragEnabled())
         editor.grid.select(0)
         QTest.keyClick(editor.grid, Qt.Key_Space)
         self.assertFalse(editor.selected())
         QTest.keyClick(editor.grid, Qt.Key_Space)
         self.assertEqual(len(editor.selected()), 1)
-        from PySide6.QtCore import QEvent, QPointF
-        from unittest.mock import Mock
         self.app.processEvents()
+        grid = editor.grid
+        grid.doItemsLayout()
+        origin = grid.visualRect(grid.images.index(0)).center()
+        end = origin + QPoint(QApplication.startDragDistance() + 12, 0)
+        self.assertTrue(editor.targets.isHidden())
+
+        def inspect_targets(action):
+            self.assertFalse(editor.targets.isHidden())
+            self.assertEqual(editor.destinations, [3])
+            self.assertTrue(editor.targets.visualRect(editor.targets.images.index(0)).isValid())
+
+        with patch("crustel.ui.avatar_editor.QDrag") as drag:
+            drag.return_value.exec.side_effect = inspect_targets
+            QTest.mousePress(grid.viewport(), Qt.LeftButton, pos=origin)
+            QTest.mouseMove(grid.viewport(), end)
+            QTest.mouseRelease(grid.viewport(), Qt.LeftButton, pos=end)
+            drag.return_value.exec.assert_called_once_with(Qt.MoveAction)
+        self.assertTrue(editor.targets.isHidden())
+        editor.show_targets()
         drop = Mock()
-        drop.type.return_value = QEvent.Drop
+        drop.type.return_value = QEvent.DragMove
         drop.source.return_value = editor.grid
-        drop.position.return_value = QPointF(editor.targets.visualRect(editor.targets.images.index(1)).center())
+        drop.position.return_value = QPointF(editor.targets.visualRect(editor.targets.images.index(0)).center())
         self.assertTrue(editor.eventFilter(editor.targets.viewport(), drop))
         drop.acceptProposedAction.assert_called_once()
+        strip.doItemsLayout()
+        drop.type.return_value = QEvent.Drop
+        drop.position.return_value = QPointF(strip.visualRect(strip.images.index(pane.face_keys.index(3))).center())
+        self.assertTrue(editor.eventFilter(strip.viewport(), drop))
+        self.assertEqual(drop.acceptProposedAction.call_count, 2)
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(len(pane.face_groups[3][1]), 2)
         for expected in (2, 3, 1):
@@ -2713,6 +2844,8 @@ class QtGuiTests(TestCase):
         editor.adjust.click()
         self.assertTrue(editor.commit.isEnabled())
         self.assertEqual(list(map(len, editor.batches)), [1, 2])
+        self.assertEqual(editor.commit.text(), t("faces.confirm_split", count=2))
+        self.assertIn(t("faces.person_total", before=1, after=2), editor.summary.text())
         editor.commit.click()
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(len(pane.face_groups), 2)

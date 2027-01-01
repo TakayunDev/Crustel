@@ -196,6 +196,33 @@ class ClassifyMigrationTests(TestCase):
         self.assertEqual(restored.faces, albums.faces)
         self.assertEqual(restored.pins, {1: first.id, 2: second.id})
 
+    def test_cached_face_overlap_requires_unique_match_in_both_directions(self):
+        a = fg.Face(1, 1, (0, 0, 100, 100), .8, 1)
+        b = fg.Face(2, 1, (6, 6, 106, 106), .9, 2)
+        near = av.Detection((1, 1, 99, 99), .8, np.array([1., 0.]))
+        exact = near._replace(box=a.box)
+        far = near._replace(box=(50, 0, 150, 100))
+        match = fg.match_cached_faces
+        self.assertEqual(list(match([a], [near])), [(a, near)])
+        self.assertEqual(list(match([a, b], [near])), [])
+        self.assertEqual(list(match([a], [near, near._replace(box=(2, 2, 98, 98))])), [])
+        self.assertEqual(list(match([a, b], [near, exact])), [(a, exact)])
+        self.assertEqual(list(match([a], [far])), [])
+
+    def test_rescan_updates_matched_boxes_without_changing_face_ids(self):
+        a = av.Detection((0, 0, 60, 60), .8, np.array([1., 0.]))
+        b = av.Detection((80, 0, 140, 60), .9, np.array([0., 1.]))
+        self.classify([[a, b], [a]])
+        path = self.files[0]
+        removed, kept = fg.albums(self.settings).faces[path]
+        fg.delete_faces(self.settings, removed.group, removed)
+        shifted = b._replace(box=(81, 1, 139, 59))
+        self.classify([[shifted, a]])
+        albums = fg.albums(self.settings)
+        self.assertEqual(albums.faces[path][0], kept._replace(box=shifted.box))
+        albums.faces[path][0] = kept
+        self.assertIn(kept.id, fg.avatar_scores(self.settings, albums, kept.group, kept.id))
+
     def test_deleted_detection_is_eligible_again_and_survivors_keep_ids(self):
         a = av.Detection((0, 0, 60, 60), .8, np.array([1., 0., 0.]))
         b = av.Detection((80, 0, 140, 60), .9, np.array([0., 1., 0.]))
