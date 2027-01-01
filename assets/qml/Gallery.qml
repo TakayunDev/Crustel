@@ -7,10 +7,44 @@ Item {
     property bool dark: false
     property real scroll: Math.max(0, list.contentY - list.originY)
     property int zoom: pageData.zoom
-    readonly property int columns: Math.max(1, Math.floor((width + 14) / (188 + zoom * 28)))
-    readonly property real cell: (width - (columns - 1) * 12) / columns
+    readonly property int columns: Math.max(1, Math.floor((list.width + 14) / (188 + zoom * 28)))
+    readonly property real cell: (list.width - (columns - 1) * 12) / columns
     property real initialPosition: -1
     property bool collapsed: false
+    property string scrollDate: ""
+    property int dateIndex: -1
+    property bool skipping: false
+    Timer { id: fastScroll; interval: 95; onTriggered: root.skipping = false }
+    property real lastY: 0
+    NumberAnimation {
+        id: wheelMotion
+        target: list
+        property: "contentY"
+        duration: 155
+        easing.type: Easing.OutQuad
+    }
+    function scrollWheel(steps) {
+        const base = wheelMotion.running && (wheelMotion.to - list.contentY) * steps < 0
+                   ? wheelMotion.to : list.contentY
+        wheelMotion.stop()
+        list.cancelFlick()
+        wheelMotion.to = list.originY + Math.max(0, Math.min(track.range, base - list.originY - steps * 100))
+        wheelMotion.start()
+    }
+    function updateScrollDate() {
+        const row = list.itemAt(1, list.contentY + 0.5)
+        if (!row) {
+            if (dateTimeout.running || track.pressed || list.moving)
+                retryDate.restart()
+            return
+        }
+        if (dateIndex !== row.modelData.start) {
+            dateIndex = row.modelData.start
+            scrollDate = gallerySource.photoDate(dateIndex)
+        }
+    }
+    Timer { id: retryDate; interval: 32; onTriggered: root.updateScrollDate() }
+    Timer { id: dateTimeout; interval: 1100 }
     signal action(string key, int mode)
     signal compact(bool value)
     // ListView estimates pixel offsets for variable-height rows. Keep the photo and
@@ -47,6 +81,7 @@ Item {
         id: relayout
         interval: 80
         onTriggered: {
+            wheelMotion.stop()
             let position = root.anchor()
             root.initialPosition = -1
             list.model = gallerySource.rows(root.columns)
@@ -63,10 +98,19 @@ Item {
     ListView {
         id: list
         anchors.fill: parent
+        anchors.rightMargin: track.width
         clip: true
         cacheBuffer: 280
+        reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
         onContentYChanged: {
+            if (Math.abs(contentY - root.lastY) > root.cell * 0.55) {
+                root.skipping = true
+                fastScroll.restart()
+            }
+            root.lastY = contentY
+            dateTimeout.restart()
+            Qt.callLater(root.updateScrollDate)
             if (!root.collapsed && root.scroll > 130 && contentHeight > height + 380) {
                 root.collapsed = true
                 root.compact(true)
@@ -78,6 +122,9 @@ Item {
         delegate: Item {
             id: line
             required property var modelData
+            property bool pooled: false
+            ListView.onPooled: pooled = true
+            ListView.onReused: pooled = false
             width: list.width
             height: pictures.height + pictures.y + 12
             Text {
@@ -100,8 +147,8 @@ Item {
                         readonly property int number: line.modelData.start + index
                         width: root.cell
                         height: Math.max(94, width * 0.72)
-                        property bool liked: gallerySource.liked(number)
-                        HoverHandler { id: photoHover }
+                        property bool liked: !root.skipping && gallerySource.liked(number)
+                        HoverHandler { id: photoHover; enabled: !list.moving && !track.pressed && !wheelMotion.running }
                         scale: photoHover.hovered ? 1.025 : 1
                         Behavior on scale { NumberAnimation { duration: 150 } }
                         Art {
@@ -110,7 +157,17 @@ Item {
                             key: String(tile.number)
                             radius: 13
                             tint: root.dark ? "#29344c" : "#c4cbe1"
-                            Component.onCompleted: gallerySource.request(photo.artwork, tile.number)
+                            property int sourceIndex: line.pooled || root.skipping ? -1 : tile.number
+                            property int requested: -1
+                            artwork.visible: requested === tile.number
+                            property bool initialized: false
+                            function refresh() {
+                                if (sourceIndex < 0 || sourceIndex === requested) return
+                                requested = sourceIndex
+                                gallerySource.request(artwork, sourceIndex, list.moving || track.pressed)
+                            }
+                            Component.onCompleted: { initialized = true; refresh() }
+                            onSourceIndexChanged: if (initialized) refresh()
                             Rectangle {
                                 anchors.fill: parent
                                 radius: parent.radius
@@ -122,7 +179,7 @@ Item {
                                 }
                                 Text {
                                     anchors { bottom: parent.bottom; left: parent.left; right: parent.right; margins: 12 }
-                                    text: mouse.caption
+                                    text: photoHover.hovered ? mouse.caption : ""
                                     textFormat: Text.PlainText
                                     elide: Text.ElideMiddle
                                     color: "white"
@@ -132,7 +189,7 @@ Item {
                             Hit {
                                 id: mouse
                                 key: String(tile.number)
-                                caption: gallerySource.name(tile.number)
+                                caption: root.skipping ? "" : gallerySource.name(tile.number)
                                 onSelected: (route, mode) => root.action(route, mode)
                             }
                             Rectangle {
@@ -154,7 +211,11 @@ Item {
                                 }
                                 Hit {
                                     id: heart; caption: pageData.favorite
-                                    onSelected: { tile.liked = gallerySource.favorite(tile.number); pop.restart() }
+                                    onSelected: {
+                                        gallerySource.favorite(tile.number)
+                                        tile.liked = Qt.binding(() => !root.skipping && gallerySource.liked(tile.number))
+                                        pop.restart()
+                                    }
                                 }
                             }
                         }
@@ -163,25 +224,60 @@ Item {
             }
         }
     }
-    HoverHandler { id: hover }
     Rectangle {
+        anchors.right: track.left
+        anchors.top: parent.top
+        anchors.margins: 12
+        width: dateLabel.implicitWidth + 28
+        height: dateLabel.implicitHeight + 16
+        radius: height / 2
+        color: "#e51b2030"
+        opacity: root.scrollDate && (dateTimeout.running || track.pressed || list.moving) ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+        Text {
+            id: dateLabel
+            anchors.centerIn: parent
+            text: root.scrollDate
+            color: "white"
+            font.pixelSize: 16
+            font.weight: Font.DemiBold
+        }
+    }
+    MouseArea {
+        id: track
         anchors.right: parent.right
-        width: 6; radius: 3
-        color: "#929ab5"
-        opacity: (hover.hovered || list.moving) && list.contentHeight > list.height ? 0.8 : 0
-        Behavior on opacity { NumberAnimation { duration: 150 } }
-        height: list.visibleArea.heightRatio * root.height
-        y: list.visibleArea.yPosition * root.height
-        MouseArea {
-            anchors.fill: parent
-            property real last
-            onPressed: mouse => last = mouse.y
-            onPositionChanged: mouse => {
-                if (pressed) {
-                    list.contentY = list.originY + Math.max(0, Math.min(list.contentHeight - list.height,
-                          root.scroll + (mouse.y - last) * list.contentHeight / list.height))
-                }
-            }
+        width: 20
+        height: parent.height
+        visible: range > 0
+        hoverEnabled: true
+        preventStealing: true
+        readonly property real range: Math.max(0, list.contentHeight - list.height)
+        readonly property real travel: height - thumb.height
+        property real offset
+        function seek(y) {
+            if (travel <= 0) return
+            const fraction = Math.max(0, Math.min(1, (y - offset) / travel))
+            list.contentY = list.originY + fraction * range
+        }
+        onPressed: mouse => {
+            wheelMotion.stop()
+            list.cancelFlick()
+            root.updateScrollDate()
+            const delta = mouse.y - thumb.y
+            offset = delta >= 0 && delta <= thumb.height ? delta : thumb.height / 2
+            seek(mouse.y)
+        }
+        onReleased: dateTimeout.restart()
+        onPositionChanged: mouse => { if (pressed) seek(mouse.y) }
+        Rectangle {
+            id: thumb
+            objectName: "galleryScrollThumb"
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: track.containsMouse || track.pressed ? 14 : 10
+            radius: width / 2
+            color: track.pressed ? (root.dark ? "#a3acff" : "#5048d5") : "#929ab5"
+            height: Math.min(track.height, Math.max(48, list.visibleArea.heightRatio * track.height))
+            y: track.range > 0 ? track.travel * Math.min(1, root.scroll / track.range) : 0
         }
     }
 }

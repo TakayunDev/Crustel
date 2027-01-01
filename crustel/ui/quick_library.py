@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Load local library art on the existing thumbnail pool for the Quick surfaces."""
+from collections import OrderedDict
 from functools import partial
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import Property, Qt, QUrl, QObject, Slot, QSize, QEvent
+from PySide6.QtCore import Property, Qt, QUrl, QObject, Slot, QSize, QEvent, QTimer
 from PySide6.QtGui import QGuiApplication, QColor, QPainter, QPainterPath, QPalette
 from PySide6.QtQml import qmlRegisterType
 from PySide6.QtQuick import QQuickPaintedItem
@@ -163,6 +164,14 @@ def cancel_jobs(jobs, *_):
 class QuickGallery(QuickSection):
     opening_click = None
 
+    def wheelEvent(self, event):
+        if (event.modifiers() == Qt.NoModifier and event.pixelDelta().isNull()
+                and event.angleDelta().y() and event.phase() == Qt.NoScrollPhase):
+            self.rootObject().scrollWheel(event.angleDelta().y() / 120)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
     def event(self, event):
         # A double click can span two different Quick widgets after navigation.
         if (self.opening_click and event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
@@ -180,6 +189,7 @@ class QuickGallery(QuickSection):
         from crustel.core.i18n_manager import t
         self.files = files
         self.library = library
+        self.thumbnails = OrderedDict()
         self.days = []
         info = library.viewer.collection.info
         if page.order != 2:
@@ -197,6 +207,11 @@ class QuickGallery(QuickSection):
         self.setFocusPolicy(Qt.StrongFocus)
         self.rootObject().setProperty("initialPosition", float(page.grid_scroll))
 
+    @Slot(int, result=str)
+    def photoDate(self, index):
+        info = self.library.viewer.collection.info.get(self.files[index])
+        return str(info[0]) if info and info[0] else ""
+
     @Slot(int, result="QVariantList")
     def rows(self, columns):
         result = []
@@ -206,15 +221,50 @@ class QuickGallery(QuickSection):
                 result.append(dict(start=n, count=min(columns, end - n), day=day if n == start else ""))
         return result
 
-    @Slot(QObject, int)
-    def request(self, item, number):
-        if item is None or not 0 <= number < len(self.files):
+    @Slot(QObject, int, bool)
+    def request(self, item, number, moving):
+        if item is None:
             return
-        tasks = self.library.host.tasks
+        if not hasattr(item, "jobs"):
+            item.jobs = []
+            item.destroyed.connect(partial(cancel_jobs, item.jobs))
+        cancel_jobs(item.jobs)
+        item.jobs.clear()
+        token = item.request_token = object()
+        item.image = None
+        item.setProperty("ready", False)
+        item.update()
+        if not 0 <= number < len(self.files):
+            return
         path = self.files[number]
-        job = tasks.run(partial(decode, path, 480), item.receive, lambda error: None, executor=tasks.thumbnails)
-        if job:
-            item.destroyed.connect(lambda *_: job.cancel())
+        if path in self.thumbnails:
+            self.thumbnails.move_to_end(path)
+            item.receive(self.thumbnails[path])
+            return
+
+        def loaded(image):
+            if not isValid(item) or item.request_token is not token:
+                return
+            item.jobs.clear()
+            if image is None:
+                return
+            self.thumbnails[path] = image
+            if len(self.thumbnails) > 64:
+                self.thumbnails.popitem(last=False)
+            item.receive(image)
+
+        def start():
+            if item.request_token is not token:
+                return
+            tasks = self.library.host.tasks
+            job = tasks.run(partial(decode, path, 480), loaded, lambda error: loaded(None), executor=tasks.thumbnails)
+            if job:
+                item.jobs.append(job)
+
+        if moving:
+            QTimer.singleShot(85, item, start)
+        else:
+            start()
 
     @Slot(int, result=str)
     def name(self, number):

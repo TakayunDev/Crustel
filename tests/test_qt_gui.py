@@ -376,6 +376,41 @@ class QtGuiTests(TestCase):
         home.navigate(Page("photos", order=1))
         self.assertEqual(home.gallery_view.files, self.files)
 
+    def test_home_large_gallery_scrollbar(self):
+        from datetime import date
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtQuick import QQuickItem
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        for index, path in enumerate(self.files):
+            self.viewer.collection.info[path] = date(2026, 12, index+1), "", ""
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("subset", self.files * 7000))
+        gallery = home.gallery_view
+        QTest.qWait(180)
+        root = gallery.rootObject()
+        thumb = root.findChild(QQuickItem, "galleryScrollThumb")
+        self.assertGreaterEqual(thumb.height(), 48)
+        x = gallery.width() - 2
+        QTest.mousePress(gallery, Qt.LeftButton, pos=QPoint(x, 24))
+        end = QPoint(x, gallery.height() - 1)
+        self.app.sendEvent(gallery, QMouseEvent(QEvent.MouseMove, end, gallery.mapToGlobal(end),
+                                               Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+        QTest.mouseRelease(gallery, Qt.LeftButton, pos=end)
+        QTest.qWait(100)
+        self.assertAlmostEqual(thumb.y() + thumb.height(), gallery.height(), delta=2)
+        self.wait_for(lambda: root.property("scrollDate") == "2026-12-01")
+        QTest.mouseClick(gallery, Qt.LeftButton, pos=QPoint(x, 1))
+        self.assertAlmostEqual(root.property("scroll"), 0, delta=1)
+        self.wait_for(lambda: root.property("scrollDate") == "2026-12-03")
+        self.wait_for(lambda: not root.property("skipping"))
+        for _ in range(4):
+            wheel = QWheelEvent(QPoint(50, 60), gallery.mapToGlobal(QPoint(50, 60)), QPoint(),
+                                QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            self.app.sendEvent(gallery, wheel)
+        self.wait_for(lambda: root.property("scroll") > 350)
+
     def test_home_gallery_restores_first_visible_photo(self):
         from crustel.ui.home import Page
         self.wait_for(lambda: self.viewer.collection.ready)
