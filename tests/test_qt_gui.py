@@ -402,6 +402,36 @@ class QtGuiTests(TestCase):
         self.assertEqual(len(home.gallery_view.files), 3)
         self.assertEqual({name for name, _ in fg.albums(self.settings).values()}, {"New"})
 
+    def test_home_photo_face_opens_person_and_returns(self):
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        photo = self.viewer.photo
+        path = home.pane.face_groups[1][1][0]
+        home.navigate(Page("photo", self.files, photo=path))
+        self.wait_for(lambda: not photo.status and bool(photo.face_labels))
+        box, _, group = next(iter(photo.face_rects()))
+        tabs = home.tabs.count()
+        QTest.mouseClick(photo.viewport(), Qt.LeftButton, pos=box.center())
+        self.assertEqual(home.active.page.kind, "person")
+        self.assertIn(group, home.members(home.active.page.arg))
+        self.assertEqual(len(home.gallery_view.files), 2)
+        self.assertEqual(home.tabs.count(), tabs)
+        home.back.click()
+        self.assertEqual(home.active.page.photo, path)
+        self.assertEqual(self.viewer.image_files[self.viewer.current_idx], path)
+        home.detach(home.tabs.currentIndex())
+        window = self.win.extra_windows[0]
+        from crustel.ui.image_grid import Photo
+        detached = window.findChild(Photo)
+        self.wait_for(lambda: not detached.status and bool(detached.face_labels))
+        QTest.mouseClick(detached.viewport(), Qt.LeftButton, pos=next(iter(detached.face_rects()))[0].center())
+        self.assertEqual(window.active.page.kind, "person")
+        window.close()
+        self.win.set_home(False)
+        with patch.object(home.pane, "open_face") as original:
+            photo.faceClicked.emit(group)
+            original.assert_called_once_with(group)
+
     def test_home_person_profile(self):
         from crustel.ui.home import Page
         home = self.setup_home_people()
@@ -481,6 +511,68 @@ class QtGuiTests(TestCase):
         menu.actions()[0].trigger()
         self.assertTrue(win.menuBar().isVisible())
         self.assertFalse(win.windowFlags() & Qt.FramelessWindowHint)
+
+    def test_home_collection_links_and_room(self):
+        from crustel.ui.home import Page
+        from crustel.ui.trophy_room import TrophyRoom
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        self.viewer._toggle_favorite_key("photo:" + str(self.files[0]))
+        for kind in ("folders", "memories", "awards", "favorites"):
+            home.navigate(Page(kind))
+            self.assertFalse(self.win.horizontal.isVisible())
+            self.assertTrue(home.grid.isVisible())
+            home.grid.grab()
+            self.assertTrue(home.grid.images.cards)
+            home.grid.clicked.emit(home.grid.images.index(0))
+            if kind == "favorites":
+                self.assertEqual(home.active.page.photo, self.files[0])
+                self.assertIn(self.files[0], self.viewer.collection.explored)
+            else:
+                self.assertEqual(home.active.page.kind, "subset")
+            home.back.click()
+            self.assertEqual(home.active.page.kind, kind)
+        home.navigate(Page("room"))
+        room = home.findChild(TrophyRoom)
+        self.assertFalse(room.isWindow())
+        self.assertTrue(room.isVisible())
+        room.paths = self.files[:2]
+        room.open_pair()
+        self.assertEqual(set(home.gallery_view.files), set(self.files[:2]))
+        self.assertFalse(self.win.horizontal.isVisible())
+
+    def test_home_photo_controls_and_professional_restore(self):
+        from crustel.ui.home import Page
+        v = self.viewer
+        self.wait_for(lambda: v.collection.ready)
+        v.photo_order = "-filename"
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("photos"))
+        home.navigate(Page("photo", self.files, photo=self.files[0]))
+        self.assertTrue(v.photo_header.isVisible())
+        self.assertFalse(v.combo.isVisible())
+        self.assertFalse(v.details.isVisible())
+        v.photo_info.click()
+        self.assertTrue(v.details.isVisible())
+        v.next_image.click()
+        self.assertEqual(home.active.page.photo, self.files[1])
+        self.assertEqual(home.tabs.tabText(home.tabs.currentIndex()), self.files[1].name)
+        v.photo_like.click()
+        self.assertIn("photo:" + str(self.files[1]), v.collection.favorites)
+        v.photo_close.click()
+        self.assertEqual(home.active.page.kind, "photos")
+        home.forward.click()
+        self.assertEqual(v.image_files[v.current_idx], self.files[1])
+        v.go("grid", self.files[:2], folder=("Album",))
+        self.assertEqual(home.active.page.kind, "subset")
+        self.assertEqual(len(home.gallery_view.files), 2)
+        home.back.click()
+        self.win.set_home(False)
+        self.assertFalse(v.photo_header.isVisible())
+        self.assertTrue(v.combo.isVisible())
+        self.assertTrue(v.log.toggle.isVisible())
 
     def test_home_mouse_back_from_viewer(self):
         from crustel.ui.home import Page

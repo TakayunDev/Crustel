@@ -197,6 +197,24 @@ class ResizeFrame(QWidget):
             self.window().windowHandle().startSystemResize(self.edges(event))
 
 
+def photo_style(dark):
+    bg, fg, hover, accent = (
+        ("#10121a", "#f1f3f9", "#2b3046", "#9da5ff") if dark else
+        ("#f7f8fc", "#182033", "#eaedfb", "#524bd4"))
+    return f"""
+    QGroupBox {{background:{bg}; border:0; margin:0; padding:0;}}
+    QLabel, QCheckBox {{background:transparent; color:{fg};}}
+    QGraphicsView {{border:0; background:{bg};}}
+    QPushButton {{background:transparent; color:{fg}; border:0; padding:7px 12px; border-radius:10px;}}
+    QPushButton:hover, QPushButton:checked {{background:{hover}; color:{accent};}}
+    QPushButton:disabled {{color:#858da5;}}
+    QPushButton#photoLike, QPushButton#photoClose {{font-size:21px; padding:2px 9px;}}
+    QPushButton#photoLike {{color:#e55782;}}
+    QPushButton[photoArrow="true"] {{font-size:23px; min-width:32px; padding:2px; background:{hover};}}
+    QPushButton[photoArrow="true"]:hover {{color:{fg}; background:#5853db;}}
+    """
+
+
 def library_style(dark):
     bg, surface, line, fg, hover, accent = (
         ("#10121a", "#1b1e2b", "#303449", "#f1f3f9", "#2b3046", "#9da5ff") if dark else
@@ -204,6 +222,11 @@ def library_style(dark):
     return f"""
     #library, #library QWidget#libraryPage, #library QScrollArea {{background:{bg};}}
     #library QLabel {{background:transparent; color:{fg};}}
+    #libraryRoom QListWidget {{background:{surface}; color:{fg}; border:1px solid {line}; border-radius:12px; padding:6px;}}
+    #libraryRoom QListWidget::item {{padding:7px; border-radius:7px;}}
+    #libraryRoom QListWidget::item:selected {{background:{hover}; color:{accent};}}
+    #libraryRoom QProgressBar {{background:{hover}; border:0; border-radius:3px;}}
+    #libraryRoom QProgressBar::chunk {{background:#5853db; border-radius:3px;}}
     #library QLabel[section="true"] {{font-size:20px; font-weight:600;}}
     #library QPushButton {{background:transparent; color:{fg}; border:0; padding:7px 12px; border-radius:10px;}}
     #library QPushButton:hover {{background:{hover}; color:{accent};}}

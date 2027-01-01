@@ -288,6 +288,8 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.classifier = ClassifierPane(self.tasks)
         self.viewer = ViewerPane(self.tasks, self.classifier)
         self.viewer.outerHistoryRequested.connect(self.travel_library)
+        self.viewer.libraryPhotoChanged.connect(self.update_library_photo)
+        self.viewer.libraryGalleryRequested.connect(self.open_library_gallery)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.analysis_prompt = None
@@ -436,6 +438,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             self.library.remember()
             self.library.hide()
             self.library.frame.hide()
+            self.viewer.set_library_photo(False)
             if self.viewer.avatar_editor is not None and self.library.active.page.kind == "manage":
                 self.viewer.close_avatar_editor()
             self.horizontal.show()
@@ -470,6 +473,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.activateWindow()
 
     def show_workspace(self, page):
+        self.viewer.set_library_photo(page is not None and page.kind == "photo")
         self.horizontal.setVisible(page is not None)
         if page is None:
             return
@@ -521,9 +525,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
                 c.sort_faces()
             else:
                 c.split_avatar(c.face_keys.index(group))
-        elif kind == "folders":
-            v.show_folders()
-        elif kind in ("favorites", "worlds", "memories", "awards"):
+        elif kind == "worlds":
             v.show_shelf(kind)
 
 
@@ -930,6 +932,8 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
                 theme = "dark" if dark else "light"
         self._frame_theme = theme
         apply_theme(app, theme)
+        if hasattr(self, "viewer") and self.viewer.library_photo:
+            self.viewer.refresh_photo_style()
         for window in [getattr(self, "library", None), *getattr(self, "extra_windows", ())]:
             if window:
                 window.refresh_palette()
@@ -1216,9 +1220,24 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def open_library_gallery(self, files, caption):
+        from crustel.ui.home import Page
+        self.library.navigate(Page("subset", list(files), section=caption or "photos"))
+
+    def update_library_photo(self, path):
+        home = self.library
+        if self.home_enabled and home and home.active.page.kind == "photo":
+            home.active.page.photo = path
+            home.tabs.setTabText(home.tabs.currentIndex(), path.name)
+
     def travel_library(self, forward):
         if self.home_enabled:
-            self.library.travel(forward)
+            home = self.library
+            if not forward and not home.active.past and home.active.page.kind == "photo":
+                from crustel.ui.home import Page
+                home.navigate(Page("photos"))
+            else:
+                home.travel(forward)
 
     def mousePressEvent(self, event):
         if self.home_enabled and event.button() in (Qt.BackButton, Qt.ForwardButton):

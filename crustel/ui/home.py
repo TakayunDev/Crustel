@@ -28,6 +28,9 @@ def title(key):
     return t("home." + key)
 
 
+COLLECTION_PAGES = ("favorites", "memories", "folders", "awards")
+
+
 @dataclass
 class SimilarSearch:
     text: str
@@ -210,6 +213,8 @@ class Library(SnapWindow, QWidget):
         self.roots = tuple(host.settings.image_roots)
         self.detached = detached
         self.viewer, self.pane = host.viewer, host.classifier
+        if not detached:
+            self.viewer.libraryPersonRequested.connect(self.open_photo_person)
         self.closed = []
         self.active = None
         self.pending_search = None
@@ -492,6 +497,8 @@ class Library(SnapWindow, QWidget):
         self.render(previous=self.active.past[-1])
 
     def caption(self, page):
+        if page.kind == "room":
+            return t("hunt.room")
         if page.kind == "settings":
             return t("settings.title")
         if page.kind == "person":
@@ -516,6 +523,10 @@ class Library(SnapWindow, QWidget):
     def page_state(self):
         page, v = self.active.page, self.viewer
         state = [self.host.settings.lang]
+        if page.kind in COLLECTION_PAGES or page.kind == "room":
+            state.extend((v.scan_id, len(v.all_image_files), bool(v.collection and v.collection.ready)))
+            if page.kind == "favorites" and v.collection:
+                state.append(frozenset(v.collection.favorites))
         if page.kind in ("home", "people", "person", "results"):
             state.append(self.face_revision)
         if page.kind in ("categories", "results") or page.filters:
@@ -606,6 +617,11 @@ class Library(SnapWindow, QWidget):
             return
         self.remember()
         self.render()
+
+    def open_photo_person(self, group):
+        if self.active.page.kind == "photo" and group in self.pane.face_groups:
+            person = self.pane.person_for.get(group, group)
+            self.navigate(Page("person", person))
 
     def people(self):
         groups = defaultdict(list)
@@ -902,8 +918,7 @@ class Library(SnapWindow, QWidget):
             if not self.grid and not self.gallery_view and not self.avatar_editor:
                 self.body.addStretch(1)
             return
-        self.work = page.kind in ("photo", "organize", "manage", "sentence",
-                                  "favorites", "memories", "worlds", "awards", "folders")
+        self.work = page.kind in ("photo", "organize", "manage", "sentence", "worlds")
         if self.detached and self.work:
             self.work = False
             if page.kind != "photo":
@@ -928,6 +943,14 @@ class Library(SnapWindow, QWidget):
         self.body.setSpacing(12)
         if page.kind == "home":
             self.home()
+        elif page.kind in COLLECTION_PAGES:
+            self.collection_page(page)
+        elif page.kind == "room":
+            from crustel.ui.trophy_room import TrophyRoom
+            self.heading(self.caption(page))
+            room = TrophyRoom(self, open_photos=lambda paths: self.navigate(
+                Page("subset", paths, section=t("hunt.pairs"))))
+            self.body.addWidget(room, 1)
         elif page.kind == "similar":
             self.similar_page(page)
         elif page.kind == "settings":
@@ -943,7 +966,17 @@ class Library(SnapWindow, QWidget):
             self.categories()
         elif page.kind == "photo":
             from crustel.ui.image_grid import Photo
+            number = page.arg.index(page.photo)
+            previous = button("‹", lambda: move(-1))
+            following = button("›", lambda: move(1))
+            previous.setEnabled(number > 0)
+            following.setEnabled(number + 1 < len(page.arg))
+            filename = label(page.photo.name)
+            filename.setTextFormat(Qt.PlainText)
+            filename.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.body.addWidget(row(filename, button("×", lambda: self.travel(False))))
             photo = Photo()
+            photo.faceClicked.connect(self.open_photo_person)
             photo.viewport().installEventFilter(self)
             photo.setMinimumHeight(300)
             photo.show_status()
@@ -958,14 +991,20 @@ class Library(SnapWindow, QWidget):
                     else:
                         photo.show_image(image, self.viewer.visible_faces(page.photo))
 
-            self.host.tasks.run(partial(decode, page.photo, 4096), loaded, lambda error: loaded(None))
-            self.body.addWidget(button(title("photos"), lambda: self.host.open_work_page(page)))
+            def move(step):
+                page.photo = page.arg[number + step]
+                page.viewer = None
+                self.render()
+
+            self.host.tasks.run(partial(decode, page.photo), loaded, lambda error: loaded(None))
+            self.body.addWidget(row(label(f"{number + 1:,} / {len(page.arg):,}"), None, previous, following,
+                                    button(title("similar"), lambda: self.similar(page.photo))))
         else:
             files = self.matching(page, page.arg if page.kind == "subset" else self.viewer.all_image_files)
             self.heading(self.caption(page), *([self.link(title("sentence"), Page("sentence", query=page.query))]
                                                if page.query else []))
             self.gallery(page, files)
-        if not self.grid and not self.gallery_view and not self.avatar_editor:
+        if not self.grid and not self.gallery_view and not self.avatar_editor and page.kind not in ("room", "photo"):
             self.body.addStretch(1)
         self.page_layout.addWidget(content)
         content.show()
@@ -993,6 +1032,8 @@ class Library(SnapWindow, QWidget):
         else:
             opening_click = (self.quick.last_click if self.active.page.kind == "home"
                              and target.kind in ("photos", "month") else None)
+            if target.kind == "photo":
+                self.viewer.explore(None, None, target.photo)
             self.navigate(replace(target))
             if opening_click and self.gallery_view:
                 self.gallery_view.opening_click = opening_click
@@ -1020,7 +1061,7 @@ class Library(SnapWindow, QWidget):
         picks = anniversary or favorites or recent
         images = {}
         routes = {"photos": Page("photos"), "month": Page("month"),
-                  "room": self.host.show_room, "review": Page("organize", "review"),
+                  "room": Page("room"), "review": Page("organize", "review"),
                   "setup": self.settings_button.click, "organize": Page("organize")}
 
         def item(key, text):
@@ -1061,7 +1102,7 @@ class Library(SnapWindow, QWidget):
         if lib.worlds:
             images["worlds"] = next((paths[0] for paths in lib.worlds.values() if paths), images.get("worlds"))
         links = []
-        for key in ("favorites", "memories", "folders", "awards"):
+        for key in COLLECTION_PAGES:
             routes[key] = Page(key)
             links.append(item(key, self.caption(routes[key])))
         links.append(item("room", t("hunt.room")))
@@ -1090,20 +1131,76 @@ class Library(SnapWindow, QWidget):
         self.quick = QuickSection(self, "Home.qml", data, images, callback)
         self.body.addWidget(self.quick)
 
-    def make_grid(self, page, items, target):
+    def collection_page(self, page):
+        v = self.viewer
+        cards = v.shelf_cards(page.kind)
+        controls = []
+        if page.kind == "folders":
+            order = ThemedComboBox()
+            order.addItems([title("newest"), title("oldest"), t("viewer.sort_folder"), t("viewer.sort_count")])
+            order.setCurrentIndex(page.order)
+            order.activated.connect(lambda i: self.navigate(replace(page, order=i, grid_scroll=0)))
+            controls.append(order)
+            if page.order < 2:
+                cards.sort(key=lambda card: max(map(self.photo_order_key, card.paths)), reverse=not page.order)
+            elif page.order == 2:
+                cards.sort(key=lambda card: card.title.casefold())
+            else:
+                cards.sort(key=lambda card: -len(card.paths))
+        self.heading(f"{self.caption(page)}  ·  {len(cards):,}", *controls)
+        if not cards:
+            self.body.addWidget(label(t("memory.star_hint" if page.kind == "favorites" else "memory.empty"), muted=True))
+            return
+        photos = [card.paths[0] for card in cards if card.key.startswith("photo:")]
+
+        def target(i):
+            card = cards[i]
+            if card.key.startswith("photo:"):
+                return Page("photo", photos, photo=card.paths[0])
+            return Page("subset", card.paths, section=card.title)
+
+        self.make_grid(page, [(card.title, card.paths[0] if card.paths else None) for card in cards],
+                       target, cards=cards)
+
+    def make_grid(self, page, items, target, *, cards=None):
         if not items:
             self.body.addWidget(label(t("viewer.no_images"), muted=True))
             return
         portraits = page.kind == "people" or page.section == "avatars"
         grid = self.grid = PortraitGrid(self.host.tasks) if portraits else ImageGrid(self.host.tasks, size=146)
-        grid.setItemDelegate(GalleryDelegate(grid, portraits))
-        grid.set_thumbnail_layout(QSize(174, 198 if portraits else 151))
+        if cards:
+            from crustel.ui.collection_cards import CardDelegate
+            delegate = CardDelegate(grid)
+            grid.setItemDelegate(delegate)
+            grid.set_thumbnail_layout(QSize(256, 224), cards=True)
+
+            def favorite(i):
+                card = cards[i]
+                if self.viewer._toggle_favorite_key(card.key):
+                    card.favorite = card.key in self.viewer.collection.favorites
+                    grid.viewport().update()
+
+            delegate.favorite.connect(favorite)
+        else:
+            grid.setItemDelegate(GalleryDelegate(grid, portraits))
+            grid.set_thumbnail_layout(QSize(174, 198 if portraits else 151))
         grid.setMinimumHeight(310)
         grid.setStyleSheet("QListView {background:transparent; border:0;}")
-        grid.images.replace(items)
+        grid.images.replace(items, cards=cards)
         grid.restore_zoom(page.zoom)
         grid.keep_scroll(page.grid_scroll)
-        grid.clicked.connect(lambda index: self.open(target(index.row())))
+        def activate(index):
+            entry = target(index.row())
+            if entry.kind == "photo":
+                if page.kind == "similar":
+                    from crustel.ui.similarity_cards import score
+                    result = page.picker.result
+                    self.viewer.explore(grid, index, entry.photo, result, score(result.items[index.row()][0]))
+                else:
+                    self.viewer.explore(grid, index, entry.photo)
+            self.open(entry)
+
+        grid.clicked.connect(activate)
         grid.entered.connect(lambda index: grid.setCursor(Qt.PointingHandCursor))
         QShortcut(QKeySequence("Return"), grid, context=Qt.WidgetShortcut,
                   activated=lambda: grid.clicked.emit(grid.currentIndex()) if grid.currentIndex().isValid() else None)
