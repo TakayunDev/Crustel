@@ -248,9 +248,10 @@ class Library(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(500)
-        self.signature = None
-        self.pane.categories_changed.connect(self.invalidate)
-        self.pane.faces_changed.connect(self.invalidate)
+        self.face_revision = self.category_revision = 0
+        self.suggestion_state = None
+        self.pane.categories_changed.connect(self.categories_updated)
+        self.pane.faces_changed.connect(self.faces_updated)
         self.suggestions = {}
         for key, action in (("Ctrl+T", self.new_tab), ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex())),
                             ("Ctrl+Shift+T", self.reopen), ("Ctrl+Tab", lambda: self.cycle(1)),
@@ -324,7 +325,7 @@ class Library(QWidget):
         self.search.setAccessibleName(title("search"))
         for i in range(self.tabs.count()):
             self.tabs.setTabText(i, self.caption(self.tabs.tabData(i).page))
-        self.invalidate()
+        self.suggestion_state = None
 
     def focus_search(self):
         self.search.setFocus()
@@ -434,9 +435,6 @@ class Library(QWidget):
             self.navigate(page)
 
     def navigate(self, page):
-        if self.tabs.currentIndex() == 0 and page.kind != "home":
-            self.new_tab(page)
-            return
         self.remember()
         if page.kind == "results":
             self.active.page.draft = None
@@ -461,8 +459,24 @@ class Library(QWidget):
         return title(page.kind)
 
 
-    def invalidate(self):
-        self.signature = None
+    def categories_updated(self):
+        self.category_revision += 1
+
+    def faces_updated(self):
+        self.face_revision += 1
+
+    def page_state(self):
+        page, v = self.active.page, self.viewer
+        state = [self.host.settings.lang]
+        if page.kind in ("home", "people", "person", "results"):
+            state.append(self.face_revision)
+        if page.kind in ("categories", "results") or page.filters:
+            state.append(self.category_revision)
+        if page.kind in ("home", "photos", "person", "results", "subset"):
+            state.extend((v.scan_id, len(v.all_image_files), bool(v.collection and v.collection.ready)))
+        if page.query:
+            state.append(len(v._tag_index))
+        return tuple(state)
 
     def pages(self):
         for tab in [*(self.tabs.tabData(i) for i in range(self.tabs.count())), *self.closed]:
@@ -471,9 +485,10 @@ class Library(QWidget):
             yield from tab.future
 
     def library_loaded(self):
-        self.invalidate()
+        self.suggestion_state = None
         roots = tuple(self.host.settings.image_roots)
-        if roots != self.roots:
+        changed_roots = roots != self.roots
+        if changed_roots:
             self.roots = roots
             with QSignalBlocker(self.tabs):
                 while self.tabs.count() > 1:
@@ -489,7 +504,7 @@ class Library(QWidget):
                     page.arg = [path for path in page.arg if path in allowed]
                     if page.photo and page.photo not in allowed:
                         page.kind, page.photo = "photos", None
-        if self.isVisible():
+        if self.isVisible() and (changed_roots or self.work):
             self.render()
 
     def forget_photo(self, path):
@@ -509,16 +524,26 @@ class Library(QWidget):
         self.status.setVisible(not c.run_btn.isEnabled())
         self.status.setText(("  ·  ".join((c.status.text(), c.remaining.text())) if not c.run_btn.isEnabled()
                              else t("viewer.folder_count", count=len(v.all_image_files))))
-        signature = (v.scan_id, len(v.all_image_files), bool(v.collection and v.collection.ready),
-                     id(c.face_groups), len(c.face_groups), id(c.groups), len(v._tag_index),
-                     self.host.settings.lang)
-        if self.signature != signature:
-            self.signature = signature
+        suggestions = (self.face_revision, self.category_revision, len(v._tag_index), self.host.settings.lang)
+        if self.suggestion_state != suggestions and not self.completion.popup().isVisible():
+            self.suggestion_state = suggestions
             self.update_suggestions()
-            if (not self.work and self.active.page.kind != "settings"
-                    and (self.search.hasFocus() or not isinstance(QApplication.focusWidget(), QLineEdit))):
-                self.remember()
-                self.render()
+        if self.work or self.active.page.kind == "settings":
+            return
+        if self.active.page.kind == "home":
+            self.quick.rootObject().setProperty("pendingLabel", self.pending_label())
+        # Wait for two matching samples so a burst of scan results costs one refresh.
+        state = self.page_state()
+        if state == self.rendered_state or state != self.pending_state:
+            self.pending_state = state
+            return
+        focus = QApplication.focusObject()
+        if (self.filters.isChecked() or isinstance(self.focusWidget(), QLineEdit)
+                or (focus and focus.inherits("QQuickTextInput"))
+                or QApplication.mouseButtons() or QApplication.activePopupWidget()):
+            return
+        self.remember()
+        self.render()
 
     def people(self):
         groups = defaultdict(list)
@@ -687,6 +712,7 @@ class Library(QWidget):
 
     def render(self):
         page = self.active.page
+        self.rendered_state = self.pending_state = self.page_state()
         self.tabs.setTabText(self.tabs.currentIndex(), self.caption(page))
         self.back.setEnabled(bool(self.active.past))
         self.forward.setEnabled(bool(self.active.future))
@@ -789,6 +815,9 @@ class Library(QWidget):
         else:
             self.navigate(replace(target))
 
+    def pending_label(self):
+        return title("auto") + "   ·   " + t("home.pending", n=len(self.viewer._pending_images))
+
     def home(self):
         from crustel.ui.quick_library import QuickSection
         v, c = self.viewer, self.pane
@@ -863,7 +892,7 @@ class Library(QWidget):
         data = dict(heroes=heroes, people=people, peopleTitle=title("recent_people"), peopleLink=title("people"),
                     explore=title("explore"), all=title("photos"), actions=tiles, links=links, recent=photos,
                     recentTitle=title("recent"), month=title("month"), organize=title("organize"),
-                    tools=[item("organize", title("auto") + "   ·   " + t("home.pending", n=len(v._pending_images))),
+                    tools=[item("organize", self.pending_label()),
                            item("people", t("faces.manage_avatars")), item("review", t("faces.review"))],
                     closedTitle=title("restore"), closed=closed)
         self.body.setContentsMargins(0, 0, 0, 0)
@@ -906,8 +935,14 @@ class Library(QWidget):
         self.body.addWidget(grid, 1)
 
     def eventFilter(self, watched, event):
-        if (self.grid and isValid(self.grid) and watched is self.grid.viewport() and event.type() == QEvent.MouseButtonPress
-                and event.button() == Qt.MiddleButton):
+        if (self.grid and isValid(self.grid) and watched is self.grid.viewport()
+                and event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)):
+            if event.button() in (Qt.BackButton, Qt.ForwardButton):
+                event.accept()
+                self.travel(event.button() == Qt.ForwardButton)
+                return True
+            if event.button() != Qt.MiddleButton or event.type() != QEvent.MouseButtonPress:
+                return super().eventFilter(watched, event)
             index = self.grid.indexAt(event.position().toPoint())
             if index.isValid():
                 self.new_tab(self.grid_target(index.row()), True)
@@ -1071,7 +1106,6 @@ class Library(QWidget):
                 c.face_error(error)
                 return
             c.load_faces()
-        self.signature = None
         self.render()
 
     def chips(self, page, entries, friends=False):

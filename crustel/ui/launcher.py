@@ -417,9 +417,10 @@ class SingleWindowLauncher(QMainWindow):
             if self.library is None:
                 self.library = Library(self)
                 self.centralWidget().layout().insertWidget(1, self.library)
+            else:
+                self.library.render()
             self.library.show()
             self.library.frame.setVisible(not self.isMaximized())
-            self.library.render()
             self.library.tick()
         else:
             self.library.remember()

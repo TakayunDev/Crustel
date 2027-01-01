@@ -127,6 +127,8 @@ class ImageList(QAbstractListModel):
             return text
         if role == Qt.ToolTipRole:
             if self.cards is None:
+                if isinstance(path, (FaceCover, tuple)):
+                    return None
                 return str(path)
             card = self.cards[index.row()]
             if card.folder:

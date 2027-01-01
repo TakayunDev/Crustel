@@ -10,11 +10,9 @@ Item {
     readonly property color accent: dark ? "#a3acff" : "#5048d5"
     readonly property color tile: dark ? "#1d2132" : "#ffffff"
     property int heroIndex: 0
+    property string pendingLabel: pageData.tools[0].label
     signal action(string key, int mode)
     implicitHeight: stack.height + 38
-    opacity: 0
-    Component.onCompleted: opacity = 1
-    Behavior on opacity { NumberAnimation { duration: 180 } }
 
     component Heading: Item {
         property string text
@@ -57,7 +55,7 @@ Item {
                 Text {
                     id: link
                     anchors.centerIn: parent
-                    text: modelData.label
+                    text: modelData.id === "organize" ? root.pendingLabel : modelData.label
                     font.pixelSize: 14
                     color: tap.containsMouse ? root.accent : root.ink
                     textFormat: Text.PlainText
@@ -170,26 +168,32 @@ Item {
                 spacing: 10
                 Repeater {
                     model: pageData.people
-                    delegate: Column {
+                    delegate: Item {
                         required property var modelData
                         required property int index
                         visible: index < Math.max(1, Math.floor(stack.width / 106))
-                        spacing: 8
                         width: 96
+                        height: name.y + name.implicitHeight
+                        Rectangle {
+                            anchors.centerIn: portrait
+                            width: portrait.width + 8
+                            height: width
+                            radius: width / 2
+                            color: "transparent"
+                            border.width: 2
+                            border.color: root.accent
+                            opacity: person.containsMouse ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                        }
                         Art {
+                            id: portrait
                             width: 78; height: 78; radius: 39
                             key: modelData.id
                             anchors.horizontalCenter: parent.horizontalCenter
-                            scale: person.containsMouse ? 1.06 : 1
-                            Behavior on scale { NumberAnimation { duration: 140 } }
-                            Hit {
-                                id: person
-                                caption: modelData.label
-                                key: modelData.id
-                                onSelected: (route, mode) => root.action(route, mode)
-                            }
                         }
                         Text {
+                            id: name
+                            y: portrait.height + 8
                             text: modelData.label
                             textFormat: Text.PlainText
                             color: person.containsMouse ? root.accent : root.ink
@@ -197,6 +201,12 @@ Item {
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideRight
+                        }
+                        Hit {
+                            id: person
+                            caption: modelData.label
+                            key: modelData.id
+                            onSelected: (route, mode) => root.action(route, mode)
                         }
                     }
                 }
