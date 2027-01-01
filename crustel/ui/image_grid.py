@@ -1038,6 +1038,21 @@ class FaceDelegate(PreviewDelegate):
     def preview_enabled(self):
         return not self.view.images.stop_comparison.is_set() and super().preview_enabled
 
+    avatar_edit = None
+
+    def edit_avatar(self, index, name, save):
+        self.avatar_edit = name, save
+        try:
+            self.view.edit(index)
+        finally:
+            self.avatar_edit = None
+
+    def setModelData(self, editor, model, index):
+        if hasattr(editor, "save_avatar"):
+            editor.save_avatar(editor.text().strip())
+        else:
+            super().setModelData(editor, model, index)
+
     def setEditorData(self, editor, index):
         # Qt also calls this when a background thumbnail finishes loading.
         if not editor.property("nameInitialized"):
@@ -1047,9 +1062,16 @@ class FaceDelegate(PreviewDelegate):
     def createEditor(self, parent, option, index):
         self.dismiss()
         editor = QLineEdit(parent)
-        editor.setMaxLength(80)
+        if self.avatar_edit is not None:
+            name, editor.save_avatar = self.avatar_edit
+            editor.setText(name)
+            editor.selectAll()
+            editor.setProperty("nameInitialized", True)
+            editor.setToolTip(t("faces.avatar_name_hint"))
+        else:
+            editor.setMaxLength(80)
         editor.setAlignment(Qt.AlignCenter)
-        editor.setPlaceholderText(t("faces.name"))
+        editor.setPlaceholderText(t("faces.avatar_name" if self.avatar_edit else "faces.name"))
         editor.setStyleSheet("QLineEdit { padding: 0; margin: 0; min-height: 0; }")
         return editor
 
@@ -1405,6 +1427,11 @@ class FaceStrip(ImageGrid):
             index = self.indexAt(pos)
             if self.itemDelegate().avatar_rect(index).contains(pos):
                 self.avatarsRequested.emit(index.row())
+                event.accept()
+                return
+            if (self.avatar_management and index.isValid() and self.images.editable
+                    and self.itemDelegate().caption_rect(self.visualRect(index), self.fontMetrics()).contains(pos)):
+                self.avatarNameRequested.emit(index.row())
                 event.accept()
                 return
             if self.itemDelegate().pencil_rect(index).contains(pos):

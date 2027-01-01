@@ -19,7 +19,7 @@ from PySide6.QtCore import QEvent, QPersistentModelIndex, QItemSelectionModel, Q
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
-    QInputDialog, QLineEdit, QListView, QMenu, QMessageBox, QProgressBar, QSizePolicy,
+    QLineEdit, QListView, QMenu, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -38,6 +38,7 @@ from crustel.ui.image_grid import FaceStrip, ImageGrid, Photo, decode
 from crustel.collection.discoveries import combo, save_pair
 from crustel.ui.theme_manager import apply_window_corners, windows_caption_colors
 from crustel.ui.similarity_cards import MODES, MatchDelegate, Search, candidate_count, filter_results, preview_image, score
+from crustel.ui.face_pages import FacePage, face_workspace
 from crustel.ui.qt_support import AnalysisLog, IconButton, ManualButton, show_popup, ThemedComboBox, ThumbnailZoom, YesNoDialog, button, image_menu, label, row, stop_button
 
 
@@ -459,7 +460,7 @@ class MergeCandidateList(QTreeWidget):
         super().keyPressEvent(event)
 
 
-class SuggestedMergesDialog(QDialog):
+class SuggestedMergesDialog(FacePage):
     def __init__(self, pane, candidates):
         super().__init__(pane)
         self.pane = pane
@@ -556,7 +557,17 @@ class SuggestedMergesDialog(QDialog):
         super().accept()
 
 
-class FaceReviewDialog(QDialog):
+class ReviewGrid(ImageGrid):
+    def resizeEvent(self, event):
+        # Keep the four numbered photos in two columns even in a docked pane.
+        side = min(144, max(48, (self.width() - 10) // 2 - 18))
+        self.thumbnail_size = QSize(side, side)
+        self.set_thumbnail_layout(QSize(side + 18, side + 40), fit_width=False)
+        self.setFixedHeight(2 * (side + 40) + 10)
+        super().resizeEvent(event)
+
+
+class FaceReviewDialog(FacePage):
     """Keep a fixed queue while committing each explicit choice independently."""
 
     def __init__(self, pane, candidates, current):
@@ -591,10 +602,10 @@ class FaceReviewDialog(QDialog):
         self.progress = label()
         self.progress.setWordWrap(True)
         self.manual = ManualButton("review")
-        self.bind("F1", self.manual)
         layout.addWidget(row(self.progress, self.manual))
         layout.addWidget(label(t("faces.review_hint"), muted=True))
         self.reference_title = label()
+        self.reference_title.setWordWrap(True)
         self.reference_title.setAlignment(Qt.AlignCenter)
         self.reference_title.setStyleSheet("font-weight: bold; font-size: 16px")
         layout.addWidget(self.reference_title)
@@ -605,9 +616,9 @@ class FaceReviewDialog(QDialog):
         self.stack = QStackedWidget()
         self.grids = []
         for _ in range(3):
-            grid = ImageGrid(pane.tasks, size=144)
-            grid.set_thumbnail_layout(QSize(162, 184), fit_width=False)
-            grid.setFixedSize(334, 378)
+            grid = ReviewGrid(pane.tasks, size=144)
+            grid.setMinimumWidth(144)
+            grid.setMaximumWidth(334)
             grid.setSelectionMode(QListView.NoSelection)
             grid.setFocusPolicy(Qt.NoFocus)
             grid.clicked.connect(partial(self.open_photo, grid))
@@ -616,9 +627,12 @@ class FaceReviewDialog(QDialog):
             self.stack.addWidget(grid)
         for number in range(1, 9):
             shortcut = QShortcut(QKeySequence(str(number)), self)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(partial(self.open_numbered_photo, number))
         self.comparison = row(self.stack, self.grids[2])
+        self.comparison.layout().setStretch(0, 1)
+        self.comparison.layout().setStretch(1, 1)
         layout.addWidget(self.comparison)
         self.next_person = button(t("tutorial.next") + "  (Enter)", self.show_current, True)
         self.bind("Return", self.next_person)
@@ -653,6 +667,7 @@ class FaceReviewDialog(QDialog):
 
     def bind(self, key, control):
         shortcut = QShortcut(QKeySequence(key), self)
+        shortcut.setContext(Qt.WidgetWithChildrenShortcut)
         shortcut.setAutoRepeat(False)
         shortcut.activated.connect(control.click)
 
@@ -740,6 +755,9 @@ class FaceReviewDialog(QDialog):
             self.prepare(self.grids[(self.position + 1) % 2], self.queue[self.position + 1].source)
 
     def fit_page(self):
+        if not self.isWindow():
+            self.updateGeometry()
+            return
         center = self.geometry().center()
         self.layout().activate()
         self.adjustSize()
@@ -790,7 +808,7 @@ class FaceReviewDialog(QDialog):
         self.show_current()
 
 
-class MergeFacesDialog(QDialog):
+class MergeFacesDialog(FacePage):
     def __init__(self, pane, groups):
         super().__init__(pane)
         self.setWindowTitle(t("faces.merge"))
@@ -828,7 +846,7 @@ class MergeFacesDialog(QDialog):
                              button(t("faces.merge"), self.accept, True)))
 
 
-class FaceTargetDialog(QDialog):
+class FaceTargetDialog(FacePage):
     def __init__(self, pane, source, single):
         super().__init__(pane)
         self.setWindowTitle(t("faces.add"))
@@ -1026,7 +1044,7 @@ class ClassifierPane(WorkerPane):
         self.face_strip.backRequested.connect(self.leave_avatars)
         self.face_strip.avatarsRequested.connect(self.show_avatars)
         self.face_strip.manageRequested.connect(self.enter_avatars)
-        self.face_strip.avatarNameRequested.connect(lambda row: self.edit_avatar_name(self.face_keys[row]))
+        self.face_strip.avatarNameRequested.connect(self.edit_avatar_name)
         self.face_strip.doubleClicked.connect(lambda index: self.enter_avatars(index.row()))
         self.face_strip.clicked.connect(self.reset_avatar_choice)
         self.hide_sparse = QCheckBox()
@@ -1150,18 +1168,20 @@ class ClassifierPane(WorkerPane):
         run.layout().setSpacing(2)
         self.manual = ManualButton("analysis", self)
         self.face_help = ManualButton("faces")
-        self.layout_box.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings))
-        self.layout_box.addWidget(self.progress)
-        self.layout_box.addWidget(self.filter_row)
+        content = face_workspace(self, self.layout_box)
+        content.setSpacing(3)
+        content.addWidget(row(run, self.status, self.remaining, self.stop_btn, self.analysis_settings))
+        content.addWidget(self.progress)
+        content.addWidget(self.filter_row)
         header = row(self.faces, self.face_sort_btn, self.similar_faces, self.undo_merge_btn,
                      self.face_search, self.organize, self.face_help, self.face_options_btn)
         header.layout().setSpacing(4)
         header.layout().insertSpacing(3, 8)
-        self.layout_box.addWidget(header)
-        self.layout_box.addWidget(self.avatar_back)
-        self.layout_box.addWidget(self.face_query)
-        self.layout_box.addWidget(self.reference_row)
-        self.layout_box.addWidget(self.empty_faces)
+        content.addWidget(header)
+        content.addWidget(self.avatar_back)
+        content.addWidget(self.face_query)
+        content.addWidget(self.reference_row)
+        content.addWidget(self.empty_faces)
         self.face_splitter = QSplitter(Qt.Vertical)
         self.face_splitter.setObjectName("faceSplitter")
         self.face_splitter.setChildrenCollapsible(False)
@@ -1178,8 +1198,8 @@ class ClassifierPane(WorkerPane):
         self.face_splitter.addWidget(panel)
         self.face_splitter.setStretchFactor(1, 1)
         self.face_splitter.splitterMoved.connect(self.remember_face_height)
-        self.layout_box.addWidget(self.face_splitter, 1)
-        self.log.add_to(self.layout_box)
+        content.addWidget(self.face_splitter, 1)
+        self.log.add_to(content)
         self.generation = 0
         self.refresh_language()
 
@@ -1418,6 +1438,10 @@ class ClassifierPane(WorkerPane):
         self.face_splitter.setSizes([height, max(1, self.face_splitter.height() - height)])
 
     def show_help(self):
+        review = self.face_pages.currentWidget().findChild(FaceReviewDialog)
+        if review:
+            review.manual.show_help()
+            return
         focus = QApplication.focusWidget()
         if focus and self.faces.isChecked() and (self.face_strip.isAncestorOf(focus) or focus in (
                 self.face_strip, self.face_query, self.faces, self.face_help, self.face_options_btn,
@@ -1518,22 +1542,28 @@ class ClassifierPane(WorkerPane):
     def avatar_name(self, group):
         return getattr(self.face_groups, "avatar_names", {}).get(group, "")
 
+    def has_custom_avatar_name(self, group):
+        alias = name_key(self.avatar_name(group))
+        return bool(alias) and alias != name_key(self.face_groups[group][0])
+
     def avatar_title(self, group):
         name = self.avatar_name(group)
         title = self.face_title(group)
         return f"{title} / {name}" if name else title
 
-    def edit_avatar_name(self, group):
+    def edit_avatar_name(self, row):
         albums = self.face_groups
+        group = self.face_keys[row]
         if group not in albums or not self.run_btn.isEnabled() or self.face_load_job is not None:
             return
-        name, accepted = QInputDialog.getText(
-            self, t("faces.avatar_name"), f"{self.face_title(group)}  #{group}\n{t('faces.avatar_name_hint')}",
-            QLineEdit.Normal, self.avatar_name(group))
-        name = name.strip()
-        if (not accepted or albums is not self.face_groups or group not in albums
+        self.face_strip.itemDelegate().edit_avatar(
+            self.face_strip.images.index(row), self.avatar_name(group), partial(self.save_avatar_name, albums, group))
+
+    def save_avatar_name(self, albums, group, name):
+        if (albums is not self.face_groups or group not in albums
                 or not self.run_btn.isEnabled() or self.face_load_job is not None or name == self.avatar_name(group)):
             return
+        was_custom = self.has_custom_avatar_name(group)
         try:
             face_groups.rename_avatar(self.settings, group, name)
         except Exception as error:
@@ -1550,6 +1580,9 @@ class ClassifierPane(WorkerPane):
             index = model.index(number)
             model.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.ToolTipRole])
         self.faces_changed.emit()
+        if self.avatar_parent is not None and was_custom != self.has_custom_avatar_name(group):
+            # Let the inline editor close before replacing its model rows.
+            self.sort_timer.start(0)
         if self.face_query.text() and self.avatar_parent is None:
             self.refresh_face_visibility()
         elif self.chosen_faces():
@@ -1593,7 +1626,7 @@ class ClassifierPane(WorkerPane):
                    if f.group == group]
         if not choices or not self.run_btn.isEnabled():
             return
-        dialog = QDialog(self)
+        dialog = FacePage(self)
         dialog.setWindowTitle(t("faces.cover") + " · " + self.avatar_title(group))
         dialog.resize(620, 440)
         layout = QVBoxLayout(dialog)
@@ -1604,30 +1637,32 @@ class ClassifierPane(WorkerPane):
         grid.doubleClicked.connect(dialog.accept)
         layout.addWidget(row(button(t("faces.auto"), lambda: dialog.done(2)), None,
                              button(t("common.save"), dialog.accept), button(t("common.cancel"), dialog.reject)))
-        result = dialog.exec()
-        index = grid.currentIndex()
-        grid.images.replace([])
-        dialog.deleteLater()
-        if not result or albums is not self.face_groups or not self.run_btn.isEnabled():
-            return
-        if result == 1 and not index.isValid():
-            return
-        pin = choices[index.row()][1].id if result == 1 else None
-        try:
-            face_groups.pin_face(self.settings, group, pin)
-        except Exception as error:
-            self.face_error(error)
-            return
-        if pin is None:
-            albums.pins.pop(group, None)
-        else:
-            albums.pins[group] = pin
-        albums.representatives.pop(group, None)
-        if group in self.face_keys:
-            model = self.face_strip.images
-            n = self.face_keys.index(group)
-            model.items[n] = self.face_caption(group), representative(self.settings, albums, group)
-            model.dataChanged.emit(model.index(n), model.index(n), [Qt.DecorationRole])
+
+        def save(result):
+            index = grid.currentIndex()
+            grid.images.replace([])
+            if not result or albums is not self.face_groups or not self.run_btn.isEnabled():
+                return
+            if result == 1 and not index.isValid():
+                return
+            pin = choices[index.row()][1].id if result == 1 else None
+            try:
+                face_groups.pin_face(self.settings, group, pin)
+            except Exception as error:
+                self.face_error(error)
+                return
+            if pin is None:
+                albums.pins.pop(group, None)
+            else:
+                albums.pins[group] = pin
+            albums.representatives.pop(group, None)
+            if group in self.face_keys:
+                model = self.face_strip.images
+                n = self.face_keys.index(group)
+                model.items[n] = self.face_caption(group), representative(self.settings, albums, group)
+                model.dataChanged.emit(model.index(n), model.index(n), [Qt.DecorationRole])
+
+        dialog.present(save)
 
     def update_sort_label(self):
         similar = self.similar_faces.isChecked()
@@ -1733,7 +1768,7 @@ class ClassifierPane(WorkerPane):
 
     def show_avatars(self, number):
         root = self.face_keys[number]
-        ids = self.people[root]
+        ids = sorted(self.people[root], key=self.has_custom_avatar_name)
         strip = self.face_strip
         items = strip.images.items
         strip.itemDelegate().dismiss()
@@ -2023,6 +2058,8 @@ class ClassifierPane(WorkerPane):
         return {name for name, count in counts.items() if count > 1}
 
     def populate_strip(self, keys):
+        if self.avatar_parent is not None:
+            keys = sorted(keys, key=self.has_custom_avatar_name)
         self.face_keys = keys
         covers = getattr(self.face_groups, "covers", {})
         previews = [covers.get(g, self.face_groups[g][1]) if g not in self.people else
@@ -2270,13 +2307,12 @@ class ClassifierPane(WorkerPane):
         dialog = MergeFacesDialog(self, groups)
         if self.face_strip.organizing:
             dialog.targets.setCurrentRow(0)
-        try:
-            if dialog.exec() != QDialog.Accepted or albums is not self.face_groups or not self.run_btn.isEnabled():
-                return
-            target = dialog.targets.currentItem().data(Qt.UserRole)
-        finally:
-            dialog.deleteLater()
-        self.commit_merge(groups, target)
+
+        def merge(result):
+            if result and albums is self.face_groups and self.run_btn.isEnabled():
+                self.commit_merge(groups, dialog.targets.currentItem().data(Qt.UserRole))
+
+        dialog.present(merge)
 
     def add_to_group(self, group, path=None, face=None):
         albums = self.face_groups
@@ -2285,15 +2321,17 @@ class ClassifierPane(WorkerPane):
         if face is not None and face not in albums.faces.get(path, ()):
             return
         dialog = FaceTargetDialog(self, group, face is not None)
-        try:
-            if dialog.exec() != QDialog.Accepted or albums is not self.face_groups or not self.run_btn.isEnabled():
+
+        def apply_target(result):
+            if not result or albums is not self.face_groups or not self.run_btn.isEnabled():
                 return
             target = dialog.target()
-            avatar_only = dialog.avatar_only
-            if target not in albums:
-                return
-        finally:
-            dialog.deleteLater()
+            if group in albums and target in albums and (face is None or face in albums.faces.get(path, ())):
+                self.assign_face(albums, group, target, path, face, dialog.avatar_only)
+
+        dialog.present(apply_target)
+
+    def assign_face(self, albums, group, target, path, face, avatar_only):
         if face is None and avatar_only:
             name = albums[target][0].strip()
             if not name:
@@ -2380,7 +2418,7 @@ class ClassifierPane(WorkerPane):
     def manage_different(self):
         self.face_options.hide()
         albums = self.face_groups
-        dialog = QDialog(self)
+        dialog = FacePage(self)
         dialog.setWindowTitle(t("faces.different_list"))
         layout = QVBoxLayout(dialog)
         listing = QListWidget()
@@ -2420,8 +2458,7 @@ class ClassifierPane(WorkerPane):
         update_count()
         layout.addWidget(row(clear, None, button(t("tutorial.close"), dialog.accept)))
         dialog.resize(480, 480)
-        dialog.exec()
-        dialog.deleteLater()
+        dialog.present()
 
     def suggest_merges(self, *, review=False):
         self.face_options.hide()
@@ -2459,37 +2496,40 @@ class ClassifierPane(WorkerPane):
                 return
             if review:
                 dialog = FaceReviewDialog(self, candidates, current)
-                dialog.exec()
-                for grid in dialog.grids:
-                    grid.images.replace([])
-                dialog.deleteLater()
-                if dialog.merged and settings is self.settings:
-                    self.face_groups = face_groups.Albums()
-                    self.refresh_edited_faces([])
-                    self.apply_filters()
-                    self.load_faces()
-                elif current() and self.hide_different.isChecked():
-                    self.refresh_face_visibility()
+
+                def reviewed(result):
+                    for grid in dialog.grids:
+                        grid.images.replace([])
+                    if dialog.merged and settings is self.settings:
+                        self.face_groups = face_groups.Albums()
+                        self.refresh_edited_faces([])
+                        self.apply_filters()
+                        self.load_faces()
+                    elif current() and self.hide_different.isChecked():
+                        self.refresh_face_visibility()
+
+                dialog.present(reviewed)
                 return
             dialog = SuggestedMergesDialog(self, candidates)
-            try:
-                if dialog.exec() != QDialog.Accepted or not current():
+
+            def apply_selection(result):
+                dialog.pair.images.replace([])
+                if not result or not current():
                     return
                 selected = dialog.selected()
-            finally:
-                dialog.pair.images.replace([])
-                dialog.deleteLater()
-            if not selected:
-                return
-            try:
-                self.last_merge = face_groups.merge_suggestions(settings, albums, selected, include_review=True)
-            except Exception as error:
-                self.face_error(error)
-                return
-            for target in {c.target for c in selected}:
-                albums.combine([target, *(c.source for c in selected if c.target == target)], target)
-            self.refresh_edited_faces([])
-            self.apply_filters()
+                if not selected:
+                    return
+                try:
+                    self.last_merge = face_groups.merge_suggestions(settings, albums, selected, include_review=True)
+                except Exception as error:
+                    self.face_error(error)
+                    return
+                for target in {c.target for c in selected}:
+                    albums.combine([target, *(c.source for c in selected if c.target == target)], target)
+                self.refresh_edited_faces([])
+                self.apply_filters()
+
+            dialog.present(apply_selection)
 
         self.tasks.run(partial(face_groups.suggest_merges, settings, albums), ready, failed)
 

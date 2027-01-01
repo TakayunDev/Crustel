@@ -8,7 +8,7 @@ from functools import partial
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QMimeData, QTimer, Qt, Signal
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QAbstractItemView, QCheckBox, QDialog, QMenu, QSlider, QVBoxLayout, QWidget,
+    QApplication, QAbstractItemView, QCheckBox, QLineEdit, QMenu, QSlider, QVBoxLayout, QWidget,
     QTreeWidget, QTreeWidgetItem, QHeaderView,
 )
 
@@ -16,11 +16,12 @@ from crustel.analysis import avatar_matching, face_groups
 from crustel.analysis.face_query import name_key
 from crustel.core.i18n_manager import t
 from crustel.ui.image_grid import ImageGrid, ImageList, Photo, decode
+from crustel.ui.face_pages import FacePage, face_workspace
 from crustel.ui.qt_support import button, label, row
 
 
 def preview_photo(parent, tasks, title, path, faces):
-    dialog = QDialog(parent)
+    dialog = FacePage(parent)
     dialog.setWindowTitle(title)
     dialog.resize(960, 700)
     layout = QVBoxLayout(dialog)
@@ -41,11 +42,14 @@ def preview_photo(parent, tasks, title, path, faces):
                 photo.show_image(image, faces)
 
     job = tasks.run(partial(decode, path), loaded, lambda error: loaded(None))
-    dialog.exec()
-    closed = True
-    if job is not None:
-        job.cancel()
-    dialog.deleteLater()
+
+    def close(result):
+        nonlocal closed
+        closed = True
+        if job is not None:
+            job.cancel()
+
+    dialog.present(close)
 
 
 class SelectionList(ImageList):
@@ -92,7 +96,7 @@ class SelectionGrid(ImageGrid):
             drag.deleteLater()
 
 
-class AvatarTargetReview(QDialog):
+class AvatarTargetReview(FacePage):
     """Choose individual unsorted detections whose best match is this avatar."""
 
     def __init__(self, editor, source, target, candidates):
@@ -187,7 +191,7 @@ class AvatarTargetReview(QDialog):
         self.deleteLater()
 
 
-class AvatarReview(QDialog):
+class AvatarReview(FacePage):
     """Review individual detections before one reversible multi-target move."""
 
     def __init__(self, editor, source, candidates):
@@ -312,9 +316,18 @@ class AvatarEditor(QWidget):
         self.batches = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout = face_workspace(self, layout)
         self.title = label()
         self.title.setMinimumWidth(0)
         self.title.setWordWrap(True)
+        self.title.setTextFormat(Qt.PlainText)
+        self.title.setCursor(Qt.IBeamCursor)
+        self.title.setToolTip(t("faces.avatar_name") + " (F2)")
+        self.name_field = QLineEdit()
+        self.name_field.setPlaceholderText(t("faces.avatar_name"))
+        self.name_field.setToolTip(t("faces.avatar_name_hint"))
+        self.name_field.hide()
+        self.name_field.editingFinished.connect(self.finish_name)
         self.undo = button("↶  Ctrl+Z", self.revert)
         self.undo.setToolTip(t("faces.review_undo"))
         self.undo.setEnabled(False)
@@ -331,7 +344,7 @@ class AvatarEditor(QWidget):
         editing.setChecked(True)
         modes = row(self.photos, editing)
         modes.layout().setSpacing(2)
-        layout.addWidget(row(self.title, modes, self.full, self.undo, self.redo))
+        layout.addWidget(row(self.title, self.name_field, modes, self.full, self.undo, self.redo))
         self.hint = label(t("faces.edit_hint"), muted=True)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
@@ -363,7 +376,7 @@ class AvatarEditor(QWidget):
         self.manual.setChecked(True)
         self.clear = button(t("faces.deselect"), self.reset_selection)
         self.coverage = label(muted=True)
-        self.rename_avatar = button(t("faces.avatar_name"), lambda: pane.edit_avatar_name(self.group))
+        self.rename_avatar = button(t("faces.avatar_name"), self.edit_name)
         self.for_avatar = button(t("faces.for_avatar"), lambda: self.review_unsorted(self.group))
         self.reassign = button(t("faces.reassign"), self.review_unsorted)
         self.rename_avatar.setToolTip(t("faces.avatar_name") + " (F2)")
@@ -431,9 +444,11 @@ class AvatarEditor(QWidget):
         self.grid.clicked.connect(self.schedule_reference)
         self.grid.selectionModel().selectionChanged.connect(self.reference_timer.stop)
         for key, callback in (("Ctrl+Z", self.revert), ("Ctrl+Y", self.redo_edit), ("Esc", self.finished.emit)):
-            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut = QShortcut(QKeySequence(key), self.face_pages.widget(0))
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
+        self.title.installEventFilter(self)
+        self.name_field.installEventFilter(self)
         self.load(group)
         pane.faces_changed.connect(self.sync)
         pane.avatar_selected.connect(self.follow_selection)
@@ -446,6 +461,24 @@ class AvatarEditor(QWidget):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def edit_name(self):
+        if not self.can_edit() or self.name_field.isVisible():
+            return
+        self.name_field.setText(self.pane.avatar_name(self.group))
+        self.title.hide()
+        self.name_field.show()
+        self.name_field.setFocus()
+        self.name_field.selectAll()
+
+    def finish_name(self, *, cancel=False):
+        if self.name_field.isHidden():
+            return
+        name = self.name_field.text().strip()
+        self.name_field.hide()
+        self.title.show()
+        if not cancel:
+            self.pane.save_avatar_name(self.albums, self.group, name)
 
     def populate(self, scores):
         self.scores = scores
@@ -570,6 +603,7 @@ class AvatarEditor(QWidget):
         self.coverage.setText(t("faces.feature_count", count=count, total=len(self.choices)))
 
     def load(self, group, *, focus=True):
+        self.finish_name(cancel=True)
         self.coverage.clear()
         self.cancel_job()
         self.cached_vectors = None
@@ -611,6 +645,7 @@ class AvatarEditor(QWidget):
         self.for_avatar.setToolTip(f"{self.pane.avatar_title(group)}  #{group}")
         self.reassign.setVisible(self.unsorted is not None and any(
             not avatar_matching.unsorted(alias) for alias in self.aliases.values()))
+        self.destinations.sort(key=self.pane.has_custom_avatar_name)
         self.update_targets()
         if len(self.destinations) > 1:
             def ready(scores):
@@ -666,7 +701,7 @@ class AvatarEditor(QWidget):
 
             def priority(group):
                 scores = [row[group] for row in rows if group in row]
-                return (avatar_matching.unsorted(self.aliases[group]),
+                return (self.pane.has_custom_avatar_name(group), avatar_matching.unsorted(self.aliases[group]),
                         -sum(scores) / len(scores) if scores else float("inf"))
 
             order = sorted(self.groups[1:], key=priority)
@@ -818,21 +853,25 @@ class AvatarEditor(QWidget):
                 return
             dialog = (AvatarReview(self, source, result) if target is None else
                       AvatarTargetReview(self, source, target, result))
-            try:
-                if dialog.exec() != QDialog.Accepted or not self.can_edit() or self.albums is not albums:
-                    return
-                moves = dialog.selected()
-                if not moves:
-                    return
-                undo = face_groups.distribute_faces(self.pane.settings, albums, source, moves.values(),
-                                                     destinations=moves.keys())
-                remaining = len(dialog.faces) - len(undo.moved)
-                after = target if target is not None else (source if remaining else undo.targets[0])
-                self.record_edit(source, undo, after)
-            except Exception as error:
-                self.pane.face_error(error)
-            finally:
-                dialog.dispose()
+
+            def apply_moves(result):
+                try:
+                    if not result or not self.can_edit() or self.albums is not albums:
+                        return
+                    moves = dialog.selected()
+                    if not moves:
+                        return
+                    undo = face_groups.distribute_faces(self.pane.settings, albums, source, moves.values(),
+                                                         destinations=moves.keys())
+                    remaining = len(dialog.faces) - len(undo.moved)
+                    after = target if target is not None else (source if remaining else undo.targets[0])
+                    self.record_edit(source, undo, after)
+                except Exception as error:
+                    self.pane.face_error(error)
+                finally:
+                    dialog.dispose()
+
+            dialog.present(apply_moves)
 
         self.job = job = self.pane.tasks.run(
             partial(face_groups.suggest_avatars, self.pane.settings, albums, source), ready, ready)
@@ -845,6 +884,16 @@ class AvatarEditor(QWidget):
         menu.popup(self.move.mapToGlobal(self.move.rect().bottomLeft()))
 
     def eventFilter(self, watched, event):
+        if watched is self.title and event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            self.edit_name()
+            return True
+        if watched is self.name_field and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            if event.key() == Qt.Key_Escape:
+                event.accept()
+                if event.type() == QEvent.KeyPress:
+                    self.finish_name(cancel=True)
+                    self.grid.setFocus()
+                return True
         if watched is self.targets.viewport() and event.type() == QEvent.DragLeave:
             self.edge_scroll.stop()
             self.targets.clearSelection()

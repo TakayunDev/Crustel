@@ -22,11 +22,22 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
 from crustel.core.config_manager import LauncherSettings, TAG_MODELS
 from crustel.ui.launcher import SettingsDialog, SingleWindowLauncher
+from crustel.ui.face_pages import FacePage
 from crustel.ui.qt_support import YesNoDialog
 from crustel.core.i18n_manager import get_language, set_language, t
 from crustel.ui.theme_manager import apply_theme
 from crustel.ui.tutorial import STEPS
 from crustel.ui.ui_panes import thumbnail_caption
+
+
+def respond_to_page(page_type, response):
+    def present(page, finished=None):
+        result = response(page) if callable(response) else response
+        if finished:
+            finished(result)
+        page.deleteLater()
+
+    return patch.object(page_type, "present", present)
 
 
 class QtGuiTests(TestCase):
@@ -2234,7 +2245,7 @@ class QtGuiTests(TestCase):
             QTest.keyClick(dialog.query, Qt.Key_Return)
             return dialog.result()
 
-        with patch.object(FaceTargetDialog, "exec", choose):
+        with respond_to_page(FaceTargetDialog, choose):
             actions[1][1]()
         saved = fg.albums(self.settings)
         self.assertEqual(saved.faces[self.files[0]], [before[0]._replace(group=2), before[1]])
@@ -2250,7 +2261,7 @@ class QtGuiTests(TestCase):
             view.face_actions(self.files[0], point)[2][1]()
         self.assertEqual(fg.albums(self.settings).faces[self.files[0]], [before[1]])
         self.assertEqual(len(photo.face_labels), 1)
-        with patch.object(FaceTargetDialog, "exec", choose), \
+        with respond_to_page(FaceTargetDialog, choose), \
                 patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             pane.face_strip.addRequested.emit(pane.face_keys.index(1))
         self.assertNotIn(1, fg.albums(self.settings))
@@ -2366,8 +2377,23 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: len(pane.face_groups) == 3)
         pane.split_avatar(pane.face_keys.index(1))
         editor = self.viewer.avatar_editor
-        with patch("crustel.ui.analysis_panes.QInputDialog.getText", return_value=("Sky", True)):
-            QTest.keyClick(editor.grid, Qt.Key_F2)
+        self.wait_for(editor.isVisible)
+
+        def strip_field():
+            self.assertIsNone(self.app.activeModalWidget())
+            return next(f for f in pane.face_strip.findChildren(QLineEdit) if f.isVisible())
+
+        QTest.mouseClick(editor.title, Qt.LeftButton)
+        self.assertTrue(editor.name_field.isVisible())
+        QTest.keyClicks(editor.name_field, "Cancel")
+        QTest.keyClick(editor.name_field, Qt.Key_Escape)
+        self.assertTrue(editor.title.isVisible())
+        self.assertFalse(fg.albums(self.settings).avatar_names)
+        QTest.keyClick(editor.grid, Qt.Key_F2)
+        field = editor.name_field
+        QTest.keyClicks(field, "Sky")
+        QTest.keyClick(field, Qt.Key_Return)
+        self.assertTrue(editor.grid.isVisible())
         self.assertIn("Raf / Sky", editor.title.text())
         self.assertIn("Sky", pane.face_caption(1))
         self.assertEqual(pane.face_groups[1][0], "Raf")
@@ -2381,9 +2407,22 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: pane.face_keys == [1])
         self.assertEqual(pane.face_caption(1), "Raf\n2")
         pane.enter_avatars(0)
-        with patch("crustel.ui.analysis_panes.QInputDialog.getText", return_value=("", True)):
-            pane.select_avatar(1)
-            QTest.keyClick(pane.face_strip, Qt.Key_F2)
+        self.assertEqual(pane.face_keys, [2, 1])
+        pane.select_avatar(1)
+        QTest.keyClick(pane.face_strip, Qt.Key_F2)
+        field = strip_field()
+        self.assertEqual(field.selectedText(), "Sky")
+        QTest.keyClicks(field, "Cancel")
+        QTest.keyClick(field, Qt.Key_Escape)
+        self.assertEqual(fg.albums(self.settings).avatar_names, {1: "Sky"})
+        grid = pane.face_strip
+        index = grid.images.index(pane.face_keys.index(1))
+        rect = grid.itemDelegate().caption_rect(grid.visualRect(index), grid.fontMetrics())
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=rect.center())
+        field = strip_field()
+        field.clear()
+        QTest.keyClick(field, Qt.Key_Return)
+        self.app.processEvents()
         self.assertFalse(fg.albums(self.settings).avatar_names)
         self.assertEqual(pane.face_groups[1][0], "Raf")
         from PySide6.QtCore import QEvent
@@ -2394,8 +2433,11 @@ class QtGuiTests(TestCase):
         pos = grid.visualRect(grid.images.index(pane.face_keys.index(2))).center()
         self.app.sendEvent(grid.viewport(), QMouseEvent(
             QEvent.MouseMove, pos, grid.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
-        with patch("crustel.ui.analysis_panes.QInputDialog.getText", return_value=("Snow", True)):
-            QTest.keyClick(self.win, Qt.Key_F2)
+        QTest.keyClick(self.win, Qt.Key_F2)
+        field = strip_field()
+        QTest.keyClicks(field, "Snow")
+        QTest.keyClick(field, Qt.Key_Return)
+        self.app.processEvents()
         self.assertEqual(fg.albums(self.settings).avatar_names, {2: "Snow"})
         self.assertEqual(pane.chosen_faces(), [1])
 
@@ -2415,7 +2457,7 @@ class QtGuiTests(TestCase):
             dialog.avatar_btn.click()
             return dialog.result()
 
-        with patch.object(FaceTargetDialog, "exec", choose), patch("crustel.analysis.face_groups.rename") as rename:
+        with respond_to_page(FaceTargetDialog, choose), patch("crustel.analysis.face_groups.rename") as rename:
             pane.add_to_group(2)
             rename.assert_called_once_with(self.settings, 2, "Mina")
         self.assertEqual(len(pane.face_groups), 3)
@@ -2518,14 +2560,19 @@ class QtGuiTests(TestCase):
         pane.face_order.setCurrentIndex(3)
         self.assertEqual(pane.face_keys, [2, 1])
         pane.face_order.setCurrentIndex(0)
-        with patch.object(QDialog, "exec", return_value=1):
-            pane.pick_cover(0)
+        pane.pick_cover(0)
+        page = pane.face_pages.currentWidget().findChild(FacePage)
+        self.assertTrue(page.isVisible())
+        self.assertFalse(page.isWindow())
+        self.assertIsNone(self.app.activeModalWidget())
+        page.accept()
+        self.assertTrue(grid.isVisible())
         cover = grid.images.items[0][1]
         self.assertEqual(len(cover.candidates), 1)
         self.assertEqual(fg.albums(self.settings).pins[1], cover.candidates[0][1].id)
         self.assertEqual(decode(cover, 96).width(), 96)
-        with patch.object(QDialog, "exec", return_value=2):
-            pane.pick_cover(0)
+        pane.pick_cover(0)
+        pane.face_pages.currentWidget().findChild(FacePage).done(2)
         self.assertFalse(fg.albums(self.settings).pins)
         self.assertEqual(len(grid.images.items[0][1].candidates), 2)
         grid.select(1)
@@ -2536,14 +2583,14 @@ class QtGuiTests(TestCase):
         self.assertEqual(pane.chosen_faces(), [2])
         self.assertTrue(pane.combine_checked.isEnabled())
         prompts = []
-        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted), \
+        with respond_to_page(MergeFacesDialog, QDialog.Accepted), \
                 patch.object(YesNoDialog, "exec", lambda dialog: prompts.append(dialog.text()) or QMessageBox.No):
             pane.combine_checked.click()
         self.assertIn("Mina", prompts[0])
         self.assertIn(pane.face_title(2), prompts[0])
         self.assertEqual(fg.albums(self.settings)[1][0], "Mina")
         self.assertTrue(grid.organizing)
-        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted), \
+        with respond_to_page(MergeFacesDialog, QDialog.Accepted), \
                 patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             pane.combine_checked.click()
         self.assertEqual(pane.face_keys, [2])
@@ -2599,7 +2646,7 @@ class QtGuiTests(TestCase):
             self.app.processEvents()
             self.assertEqual(pane.face_keys, [1, 3, 2])
             self.assertCountEqual(pane.chosen_faces(), [1, 3])
-            with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Accepted):
+            with respond_to_page(MergeFacesDialog, MergeFacesDialog.Accepted):
                 pane.merge_btn.click()
             self.assertEqual(pane.face_keys, [1, 2])
             self.assertEqual(pane.face_anchor, 1)
@@ -2813,7 +2860,7 @@ class QtGuiTests(TestCase):
             dialog.check("auto")
             return dialog.DialogCode.Accepted
 
-        with patch.object(AvatarReview, "exec", review):
+        with respond_to_page(AvatarReview, review):
             editor.reassign.click()
             self.wait_for(lambda: editor.job is None and editor.pending is None)
         self.assertEqual(received, [{1: {first.id}, 2: {second.id}}, False])
@@ -2847,6 +2894,15 @@ class QtGuiTests(TestCase):
         self.assertEqual(editor.destinations, [3, 2])
         self.assertIn("#3", editor.targets.images.items[0][0])
         editor.hide_targets()
+        pane.save_avatar_name(pane.face_groups, 3, "Blue")
+        pane.save_avatar_name(pane.face_groups, 2, "Taka")
+        self.wait_for(lambda: editor.rank_job is None)
+        editor.show_targets()
+        self.assertEqual(editor.destinations, [2, 3])
+        editor.hide_targets()
+        pane.face_order.setCurrentIndex(pane.face_order.findData("id_desc"))
+        self.wait_for(lambda: pane.face_keys == [2, 1, 3])
+        self.assertEqual(pane.chosen_faces(), [1])
 
     def test_choose_unsorted_faces_for_specific_avatar(self):
         self.check_avatar_candidates("未分類")
@@ -2895,7 +2951,7 @@ class QtGuiTests(TestCase):
             states.append(dialog.selected())
             return dialog.DialogCode.Accepted
 
-        with patch.object(AvatarTargetReview, "exec", choose):
+        with respond_to_page(AvatarTargetReview, choose):
             editor.for_avatar.click()
             self.wait_for(lambda: editor.job is None and editor.pending is None)
         self.assertEqual(states, [([first.id], False), ([first.id, third.id], {1: {first.id}}), {1: {first.id}}])
@@ -3086,30 +3142,34 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: len(pane.face_keys) == 3)
         candidates = [fg.MergeCandidate(2, 1, .96, True), fg.MergeCandidate(3, 1, .81, False)]
         dialog = FaceReviewDialog(pane, candidates, lambda: True)
-        dialog.show()
-        self.wait_for(dialog.isActiveWindow)
+        dialog.present()
+        self.assertFalse(dialog.isWindow())
+        self.app.setActiveWindow(dialog.window())
+        self.wait_for(dialog.window().isActiveWindow)
         QTest.keyClick(dialog, Qt.Key_F1)
         self.assertTrue(dialog.manual.popup.isVisible())
         QTest.keyClick(dialog.manual.close_button, Qt.Key_Escape)
         self.assertFalse(dialog.manual.popup.isVisible())
         self.app.processEvents()
-        self.wait_for(dialog.isActiveWindow)
+        self.app.setActiveWindow(dialog.window())
         grid = dialog.grids[0]
         self.assertTrue(dialog.wide.isChecked())
-        from PySide6.QtWidgets import QDialog, QListWidget, QPushButton
+        from PySide6.QtWidgets import QListWidget, QPushButton
         from crustel.ui.image_grid import Photo, decode
 
         wide = decode(grid.images.items[0][1])
         self.assertGreater(wide.width(), decode(grid.review_source[1][0]).width())
 
-        def inspect_photo(window):
-            photo = window.findChild(Photo)
-            self.wait_for(lambda: photo.status is None)
-            self.assertEqual(photo.face_labels[0][0], (5, 5, 80, 80))
-            self.assertEqual(photo.face_labels[0][2], 2)
-
-        with patch.object(QDialog, "exec", inspect_photo):
-            QTest.keyClick(dialog, Qt.Key_1)
+        QTest.keyClick(dialog, Qt.Key_1)
+        preview = pane.face_pages.currentWidget().findChild(FacePage)
+        self.assertFalse(dialog.isVisible())
+        self.assertFalse(preview.isWindow())
+        photo = preview.findChild(Photo)
+        self.wait_for(lambda: photo.status is None)
+        self.assertEqual(photo.face_labels[0][0], (5, 5, 80, 80))
+        self.assertEqual(photo.face_labels[0][2], 2)
+        preview.accept()
+        self.assertTrue(dialog.isVisible())
         with patch.object(dialog, "open_photo") as opened:
             QTest.keyClick(dialog, Qt.Key_5)
             opened.assert_called_once_with(dialog.grids[2], dialog.grids[2].images.index(0))
@@ -3139,7 +3199,7 @@ class QtGuiTests(TestCase):
         self.assertFalse(dialog.wide.isVisible())
         self.assertFalse(dialog.actions[0].isVisible())
         self.assertEqual(dialog.totals_labels["merge"].text(), "2")
-        self.assertLess(dialog.height(), 378)
+        self.assertFalse(dialog.comparison.isVisible())
         for expected in ({1, 3}, {1, 2, 3}):
             QTest.keyClick(dialog, Qt.Key_Z, Qt.ControlModifier)
             self.assertEqual(set(fg.albums(self.settings)), expected)
@@ -3155,7 +3215,7 @@ class QtGuiTests(TestCase):
             self.assertEqual(dialog.queue[0].source, 3)
             dialog.decide("merge")
             return dialog.DialogCode.Accepted
-        with patch.object(fg, "suggest_merges", return_value=candidates), patch.object(FaceReviewDialog, "exec", resume):
+        with patch.object(fg, "suggest_merges", return_value=candidates), respond_to_page(FaceReviewDialog, resume):
             pane.review_btn.click()
             self.wait_for(lambda: len(pane.face_keys) == 2)
         self.assertEqual(set(pane.face_keys), {1, 2})
@@ -3172,7 +3232,7 @@ class QtGuiTests(TestCase):
             buttons[t("faces.restore_selected")].click()
             self.assertEqual(listing.count(), 0)
 
-        with patch.object(QDialog, "exec", clear_pairs):
+        with respond_to_page(FacePage, clear_pairs):
             pane.manage_different()
         self.assertEqual(fg.albums(self.settings).decisions, {})
 
@@ -3209,11 +3269,11 @@ class QtGuiTests(TestCase):
             return dialog.DialogCode.Accepted
 
         with patch.object(fg, "suggest_merges", return_value=candidates):
-            with patch.object(SuggestedMergesDialog, "exec", return_value=SuggestedMergesDialog.Rejected):
+            with respond_to_page(SuggestedMergesDialog, SuggestedMergesDialog.Rejected):
                 pane.suggest_btn.click()
                 self.wait_for(pane.suggest_btn.isEnabled)
             self.assertEqual(set(fg.albums(self.settings)), {1, 2, 3})
-            with patch.object(SuggestedMergesDialog, "exec", approve_review):
+            with respond_to_page(SuggestedMergesDialog, approve_review):
                 pane.suggest_btn.click()
                 self.wait_for(lambda: len(pane.face_keys) == 2)
         self.assertEqual(set(fg.albums(self.settings)), {1, 2})
@@ -3300,8 +3360,11 @@ class QtGuiTests(TestCase):
         grid.selectionModel().select(grid.images.index(1), QItemSelectionModel.Select)
         pane.face_count.setValue(2)
         self.assertFalse(pane.merge_btn.isHidden())
-        with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Rejected):
-            pane.merge_btn.click()
+        pane.merge_btn.click()
+        page = pane.face_pages.currentWidget().findChild(MergeFacesDialog)
+        self.assertTrue(page.isVisible())
+        QTest.keyClick(page, Qt.Key_Escape)
+        self.assertTrue(grid.isVisible())
         self.assertEqual(len(fg.albums(self.settings)), 2)
 
         def choose_target(dialog):
@@ -3318,7 +3381,7 @@ class QtGuiTests(TestCase):
             pane.commit_merge([1, 2], 2)
         self.assertEqual(len(fg.albums(self.settings)), 2)
         self.assertIsNone(pane.last_merge)
-        with patch.object(MergeFacesDialog, "exec", choose_target), \
+        with respond_to_page(MergeFacesDialog, choose_target), \
                 patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             grid.context_menu(1, grid.mapToGlobal(grid.rect().center()))
             menu = grid.findChild(QMenu)
