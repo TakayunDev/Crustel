@@ -299,6 +299,84 @@ class QtGuiTests(TestCase):
         self.assertEqual([saved[i][0] for i in (1, 2, 3)], ["Raf"] * 3)
         self.assertEqual(saved.avatar_names[1], "Sky")
 
+    def test_home_merge_ranks_similar_unnamed_before_named(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "Other")
+        home.pane.load_faces()
+        self.wait_for(lambda: home.pane.face_groups.get(2, ("",))[0] == "Other")
+        vectors = {1: np.array([1., 0.]), 2: np.array([0., 1.]), 3: np.array([.9, .1])}
+        with patch.object(fg, "group_vectors", return_value=vectors):
+            home.navigate(Page("person", 1, section="merge_person"))
+            self.wait_for(lambda: home.pane.face_groups.vectors is vectors)
+        self.assertIn("Other", home.grid.images.items[1][0])
+        search = home.findChild(QLineEdit, "mergeSearch")
+        search.setText("Other")
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        search.clear()
+        self.assertIn("Other", home.grid.images.items[1][0])
+
+    def test_home_merge_pull(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton, QComboBox
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "Other")
+        home.pane.load_faces()
+        self.wait_for(lambda: home.pane.face_groups.get(2, ("",))[0] == "Other")
+        home.navigate(Page("person", 1, section="merge_person"))
+        home.grid.selectAll()
+        direction = home.findChild(QComboBox, "mergeDirection")
+        direction.setCurrentIndex(1)
+        home.findChild(QPushButton, "mergePerson").click()
+        self.assertEqual(home.active.page.arg, 1)
+        self.assertEqual({name for name, _ in fg.albums(self.settings).values()}, {"Raf"})
+
+    def test_home_merge_ctrl_click(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "Other")
+        home.pane.load_faces()
+        self.wait_for(lambda: home.pane.face_groups.get(2, ("",))[0] == "Other")
+        home.navigate(Page("person", 3, section="merge_person"))
+        grid = home.grid
+        grid.grab()
+        first, second = [grid.visualRect(grid.images.index(i)).center() for i in (1, 0)]
+        target = grid.images.items[1][0].split("  ·")[0]
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=first)
+        for count in (2, 1, 2):
+            QTest.mouseClick(grid.viewport(), Qt.LeftButton, Qt.ControlModifier, second)
+            self.assertEqual(len(grid.selectedIndexes()), count)
+        home.findChild(QPushButton, "mergePerson").click()
+        self.assertEqual({name for name, _ in fg.albums(self.settings).values()}, {target})
+        self.assertEqual(len(home.gallery_view.files), 3)
+
+    def test_home_merge_two_unnamed_people(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QCheckBox, QPushButton
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "")
+        home.pane.load_faces()
+        self.wait_for(lambda: 2 in home.pane.face_groups and not home.pane.face_groups[2][0])
+        home.navigate(Page("person", 3, section="merge_person"))
+        home.findChild(QCheckBox, "mergeUnnamed").click()
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        confirm = home.findChild(QPushButton, "mergePerson")
+        self.assertTrue(confirm.isEnabled())
+        self.assertLess(confirm.mapTo(home, QPoint()).x(), home.width() // 2)
+        confirm.click()
+        saved = fg.albums(self.settings)
+        self.assertNotIn(3, saved)
+        self.assertEqual(saved[2][0], "")
+        self.assertEqual(len(saved[2][1]), 2)
+        self.assertEqual(saved[1][0], "Raf")
+        self.assertEqual(len(home.gallery_view.files), 2)
+
     def test_home_merge_into_unnamed_person(self):
         from crustel.analysis import face_groups as fg
         from crustel.ui.home import Page
@@ -309,6 +387,9 @@ class QtGuiTests(TestCase):
         name = home.findChild(QLineEdit, "mergeName")
         home.grid.setCurrentIndex(home.grid.images.index(0))
         self.assertTrue(name.isVisible())
+        self.assertEqual(name.text(), "Raf")
+        self.assertTrue(confirm.isEnabled())
+        name.clear()
         self.assertFalse(confirm.isEnabled())
         name.setText("New")
         self.assertTrue(confirm.isEnabled())

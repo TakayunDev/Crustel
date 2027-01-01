@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt, QEvent, QSize, QTimer, Signal, QSignalBlocker
 from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
                            QPen, QShortcut)
 from PySide6.QtWidgets import (
-    QApplication, QCompleter, QFrame, QGridLayout, QStyledItemDelegate, QStyle, QLineEdit,
+    QApplication, QCheckBox, QCompleter, QFrame, QGridLayout, QStyledItemDelegate, QStyle, QLineEdit,
     QFileDialog, QMenu, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabBar, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
@@ -1374,12 +1374,17 @@ class Library(SnapWindow, QWidget):
         search.setObjectName("mergeSearch")
         search.setPlaceholderText(title("merge_search"))
         search.setClearButtonEnabled(True)
-        self.body.addWidget(search)
+        unnamed = QCheckBox(t("faces.unnamed"))
+        unnamed.setObjectName("mergeUnnamed")
+        direction = ThemedComboBox()
+        direction.setObjectName("mergeDirection")
+        direction.addItems([title("merge_push"), title("merge_pull")])
+        self.body.addWidget(row(direction, search, unnamed))
         grid = self.grid = PortraitGrid(self.host.tasks)
         grid.setItemDelegate(GalleryDelegate(grid, True))
         grid.set_thumbnail_layout(QSize(146, 170))
         grid.setMinimumHeight(200)
-        grid.setSelectionMode(grid.SelectionMode.SingleSelection)
+        grid.setSelectionMode(grid.SelectionMode.ExtendedSelection)
         grid.viewport().installEventFilter(self)
         self.grid_target = None
         summary = label(title("merge_hint"))
@@ -1394,10 +1399,12 @@ class Library(SnapWindow, QWidget):
         confirm.setMinimumSize(144, 44)
         confirm.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         confirm.setEnabled(False)
-        self.body.addWidget(row(summary, name, confirm))
+        name.setMaximumWidth(240)
+        self.body.addWidget(row(confirm, name, summary))
         self.body.addWidget(grid, 1)
         visible = []
         selected = []
+        source_name = albums[page.arg][0].strip()
         names = {name_key(n) for n, _ in albums.values() if n}
 
         def filter_people(text):
@@ -1409,56 +1416,115 @@ class Library(SnapWindow, QWidget):
             name.hide()
             summary.setText(title("merge_hint"))
             key = name_key(text)
-            visible[:] = [group for group in candidates if not key or any(
-                key in name_key(c.avatar_title(g)) or key == str(g) for g in group)]
+            visible[:] = [group for group in candidates
+                          if not (unnamed.isChecked() and albums[group[0]][0])
+                          and (not key or any(key in name_key(c.avatar_title(g)) or key == str(g) for g in group))]
             grid.images.replace([cards[group[0]] for group in visible])
             grid.scrollToTop()
+
+        def destination():
+            return page.arg if direction.currentIndex() == 1 else selected[0][0]
 
         def validate():
             if not selected:
                 return
             key = name_key(name.text())
-            valid = bool(key) and (name.isHidden() or key not in names)
+            target = destination()
+            selected_name = albums[selected[0][0]][0].strip()
+            anonymous = not source_name and not name.text().strip() and not selected_name
+            available = key not in names or key in (name_key(source_name), name_key(selected_name))
+            valid = anonymous or (bool(key) and available)
             confirm.setEnabled(valid)
-            summary.setText(f"{c.face_title(page.arg)}  →  {name.text().strip() or c.face_title(selected[0])}\n"
-                            + title("merge_hint" if valid else "merge_name"))
+            count = t("faces.selected_count", count=len(selected))
+            result = name.text().strip() or c.face_title(target)
+            if not albums[target][0] and name.text().strip():
+                result = f"{c.face_title(target)} ({result})"
+            summary.setText(f"{c.face_title(page.arg)} + {count}  →  {result}\n"
+                            + (title("merge_unnamed") if anonymous else title("merge_hint" if valid else "merge_name")))
 
-        def choose(index):
-            if not index.isValid() or not visible or selected == visible[index.row()]:
+        def choose():
+            if albums is not c.face_groups or self.grid is not grid:
                 return
-            selected[:] = visible[index.row()]
-            target_name = albums[selected[0]][0].strip()
+            rows = {index.row() for index in grid.selectedIndexes()}
+            chosen = {visible[i][0]: visible[i] for i in sorted(rows)}
+            previous = selected[0] if selected else None
+            selected[:] = [chosen.pop(group[0]) for group in selected if group[0] in chosen]
+            selected.extend(chosen.values())
+            selected.sort(key=lambda group: not albums[group[0]][0].strip())
+            if not selected:
+                confirm.setEnabled(False)
+                name.hide()
+                summary.setText(title("merge_hint"))
+                return
+            target_name = albums[destination()][0].strip()
+            if target_name or not previous or name.isHidden() or previous != selected[0]:
+                name.setText(target_name or source_name or albums[selected[0][0]][0].strip())
             name.setVisible(not target_name)
-            name.setText(target_name)
             validate()
 
         def apply_merge():
             if not selected or self.active.page is not page:
                 return
-            target = selected[0]
+            target = destination()
             if (albums is not c.face_groups or c.face_load_job is not None or not c.run_btn.isEnabled()
-                    or ids != self.members(page.arg) or set(selected) != set(self.members(target))
+                    or ids != self.members(page.arg)
+                    or any(set(group) != set(self.members(group[0])) for group in selected)
                     or self.face_revision != revision):
                 self.render()
                 return
             value = name.text().strip()
+            groups = ids + [g for group in selected for g in group]
             try:
-                face_groups.rename_groups(c.settings, [*ids, *selected], value)
+                if value:
+                    face_groups.rename_groups(c.settings, groups, value)
+                    for group in groups:
+                        albums[group] = value, albums[group][1]
+                else:
+                    c.last_merge = face_groups.merge(c.settings, groups, target)
+                    albums.combine(groups, target)
             except Exception as error:
                 summary.setText(str(error))
                 return
-            for group in (*ids, *selected):
-                albums[group] = value, albums[group][1]
             c.refresh_edited_faces([target])
             self.active.page = Page("person", target)
             self.render()
 
         revision = self.face_revision
         search.textChanged.connect(filter_people)
+        unnamed.toggled.connect(lambda: filter_people(search.text()))
         name.textChanged.connect(validate)
-        grid.selectionModel().currentChanged.connect(choose)
-        grid.clicked.connect(choose)
+        direction.currentIndexChanged.connect(choose)
+        grid.selectionModel().selectionChanged.connect(choose)
         filter_people("")
+
+        def rank(vectors):
+            scores = {}
+            for ref in ids:
+                for group, score in face_groups.similarity_scores(vectors, ref).items():
+                    scores[group] = max(scores.get(group, -2), score)
+            return vectors, [max((scores.get(g, -2) for g in group), default=-2) for group in candidates]
+
+        def ranked(result):
+            if (not isValid(grid) or self.grid is not grid or albums is not c.face_groups
+                    or revision != self.face_revision):
+                return
+            vectors, scores = result
+            if vectors and albums.vectors is None:
+                albums.vectors = vectors
+                albums.representatives.clear()
+            ordered = [group for _, group in sorted(zip(scores, candidates), key=lambda pair: -pair[0])]
+            if ordered != candidates:
+                candidates[:] = ordered
+                # Don't move the chosen target or discard a name being edited.
+                if not selected:
+                    filter_people(search.text())
+
+        if len(candidates) > 1:
+            vectors = albums.vectors
+            settings = c.settings
+            self.host.tasks.run(
+                lambda: rank(vectors if vectors is not None else face_groups.group_vectors(settings, albums)),
+                ranked, lambda error: None)
 
     def rename_person(self, page, ids, value):
         c = self.pane
