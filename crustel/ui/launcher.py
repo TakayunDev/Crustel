@@ -11,18 +11,18 @@ import sys
 
 from dataclasses import replace
 
-from PySide6.QtCore import QByteArray, QEvent, QLocale, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QShortcut
+from PySide6.QtCore import QByteArray, QEvent, QEvent, QLocale, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QPixmap, QShortcut
 from shiboken6 import isValid
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLabel, QLineEdit,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
     QProgressBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from crustel.core.viewer_limits import PROFILES, RANGES, ViewerLimits, resolve_limits
 from crustel.core.runtime import MANIFEST, Runtimes, recommended
-from crustel.ui.runtime_setup import configure
+from crustel.ui.runtime_setup import ChoiceCard, configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
 from crustel.ui.library_chrome import SnapWindow
 from crustel.collection.discoveries import level
@@ -38,7 +38,7 @@ from crustel.core.library_cache import is_local_file, prune_library
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, open_manual, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.folder_controls import FolderControls
-from crustel.ui.tutorial import SEEN_FILE, Tutorial
+from crustel.ui.tutorial import Tutorial
 from crustel.ui.ui_panes import ViewerPane
 
 
@@ -366,11 +366,31 @@ class SettingsDialog(QDialog, FolderControls):
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
+class LayoutPreview(QLabel):
+    def __init__(self, key):
+        super().__init__()
+        self.images = {
+            dark: QPixmap(str(_resource_path(f"assets/layout-{key}{suffix}.png"))).scaledToWidth(
+                288, Qt.SmoothTransformation)
+            for dark, suffix in ((True, ""), (False, "-light"))
+        }
+        self.refresh()
+
+    def refresh(self):
+        dark = QApplication.palette().window().color().lightness() < 128
+        self.setPixmap(self.images[dark])
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.PaletteChange:
+            self.refresh()
+
+
 class SingleWindowLauncher(SnapWindow, QMainWindow):
     DEFAULT_COLUMNS = (860, 455)
     DEFAULT_PANELS = (500, 250)
 
-    def __init__(self, settings=None, first_run=True, *, layout_file=None):
+    def __init__(self, settings=None, first_run=True, *, layout_file=None, choose_layout=False):
         super().__init__()
         layout_path = layout_file or CONFIG_DIR / "window_layout.ini"
         self.layout_store = QSettings(str(layout_path), QSettings.IniFormat)
@@ -453,10 +473,58 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.refresh_language()
         self.reload()
         self.restore_layout()
-        if self.layout_store.value("interface/home", first_run and not SEEN_FILE.exists(), type=bool):
+        self.layout_picker = None
+        if choose_layout or (first_run and not self.layout_store.contains("interface/home")):
+            self.show_layout_picker()
+        elif self.layout_store.value("interface/home", False, type=bool):
             self.set_home(True)
-        if first_run and not self.home_enabled:
+        elif first_run:
             QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def show_layout_picker(self):
+        self.menuBar().hide()
+        self.pro_header.hide()
+        self.horizontal.hide()
+        picker = self.layout_picker = QWidget()
+        picker.setMaximumWidth(780)
+        picker.setMinimumWidth(min(750, self.width() - 48))
+        layout = QVBoxLayout(picker)
+        layout.setSpacing(14)
+        heading = label(t("layout.choose"), heading=True)
+        heading.setStyleSheet("font-size:24px; font-weight:600;")
+        layout.addWidget(heading)
+        layout.addWidget(label(t("layout.change_later"), muted=True))
+        for key in ("home", "pro"):
+            preview = LayoutPreview(key)
+            card = ChoiceCard(t("home.layout" if key == "home" else "home.pro"),
+                              t("layout." + key), key == "home", picker, preview)
+            card.setObjectName("choose_" + key)
+            layout.addWidget(card)
+            if key == "home":
+                home = card
+                home.setChecked(True)
+        confirm = button(t("runtime.use"), lambda: self.choose_layout(home.isChecked()), True)
+        confirm.setObjectName("use_layout")
+        confirm.setDefault(True)
+        layout.addWidget(row(None, confirm))
+        self.centralWidget().layout().addWidget(picker, 1, Qt.AlignCenter)
+        home.setFocus()
+
+    def choose_layout(self, home):
+        if self.layout_picker is None:
+            return
+        self.layout_picker.hide()
+        self.layout_picker.deleteLater()
+        self.layout_picker = None
+        self.menuBar().show()
+        self.pro_header.show()
+        self.horizontal.show()
+        if home:
+            self.set_home(True)
+        else:
+            self.layout_store.setValue("interface/home", False)
+            QTimer.singleShot(0, self.tutorial.show_first_run)
+        self.layout_store.sync()
 
     def find_similar(self, path):
         if self.home_enabled:
@@ -713,6 +781,8 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.restore_panels_on_show = True
 
     def save_layout(self):
+        if self.layout_picker is not None:
+            return
         store = self.layout_store
         store.setValue("main", self.saveGeometry())
         store.setValue("analysis/categories", self.classifier.category_check.isChecked())
@@ -733,7 +803,6 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         for key, grid in self.thumbnail_grids.items():
             store.setValue(key, grid.zoom_level)
         # Detaching a pane removes its slot from the splitter.
-        store.setValue("interface/home", self.home_enabled)
         store.setValue("columns", self.pro_split[0] if self.home_enabled else
                        self.horizontal.saveState() if self.sidebar.count() else self.column_state)
         store.setValue("panels", self.pro_split[1] if self.home_enabled else self.sidebar.saveState() if self.sidebar.count() == 2 else self.panel_state)
@@ -1476,7 +1545,7 @@ def main():
     # can strand tqdm's lock and block the GUI during progress bar cleanup.
     if sys.stderr is None:
         sys.stderr = WindowedStderr()
-    window = SingleWindowLauncher()
+    window = SingleWindowLauncher(choose_layout=True) if "--choose-layout" in sys.argv[1:] else SingleWindowLauncher()
     if isinstance(sys.stderr, WindowedStderr):
         sys.stderr.forward_to(window.classifier.log)
     app.styleHints().colorSchemeChanged.connect(window.apply_current_theme)

@@ -161,15 +161,70 @@ class QtGuiTests(TestCase):
             self.assertEqual(home.active.page.kind, "similar")
             self.assertEqual(run.call_count, 1)
 
+    def test_first_launch_layout_choice_persists(self):
+        from PySide6.QtWidgets import QPushButton
+        path = self.root / "choice.ini"
+
+        def launch(force=False):
+            self.close_window()
+            self.win = SingleWindowLauncher(self.settings, first_run=True, layout_file=path, choose_layout=force)
+            self.win.setAttribute(Qt.WA_DontShowOnScreen)
+            self.win.show()
+            self.app.processEvents()
+
+        with patch("crustel.ui.launcher.Tutorial.show_first_run") as tutorial:
+            launch()
+            self.assertTrue(self.win.layout_picker.isVisible())
+            launch()
+            self.assertTrue(self.win.layout_picker.isVisible())
+            tutorial.assert_not_called()
+            from crustel.ui.runtime_setup import ChoiceCard
+            picker = self.win.layout_picker
+            self.assertTrue(picker.findChild(ChoiceCard, "choose_home").isChecked())
+            picker.findChild(ChoiceCard, "choose_pro").click()
+            self.assertFalse(picker.findChild(ChoiceCard, "choose_home").isChecked())
+            picker.findChild(QPushButton, "use_layout").click()
+            self.app.processEvents()
+            tutorial.assert_called_once()
+            self.assertTrue(self.win.horizontal.isVisible())
+            self.assertTrue(self.win.menuBar().isVisible())
+            launch()
+            self.assertIsNone(self.win.layout_picker)
+            self.assertFalse(self.win.home_enabled)
+            self.win.set_home(True)
+            launch()
+            self.assertIsNone(self.win.layout_picker)
+            self.assertTrue(self.win.home_enabled)
+            launch(force=True)
+            self.assertTrue(self.win.layout_picker.isVisible())
+            launch()
+            self.assertTrue(self.win.home_enabled)
+            self.win.layout_store.remove("interface/home")
+            launch()
+            self.assertTrue(self.win.layout_picker.isVisible())
+
     def test_home_first_launch_without_folders(self):
         from dataclasses import replace
         self.close_window()
-        with patch("crustel.ui.launcher.SEEN_FILE", self.root / "unseen"):
-            self.win = SingleWindowLauncher(replace(self.settings, img_dir=""), first_run=True,
-                                            layout_file=self.root / "first.ini")
+        self.win = SingleWindowLauncher(replace(self.settings, img_dir=""), first_run=True,
+                                        layout_file=self.root / "first.ini")
         self.win.setAttribute(Qt.WA_DontShowOnScreen)
         self.win.show()
         self.app.processEvents()
+        from PySide6.QtWidgets import QPushButton
+        self.assertTrue(self.win.layout_picker.isVisible())
+        from PySide6.QtWidgets import QLabel
+        previews = [w for w in self.win.layout_picker.findChildren(QLabel) if not w.pixmap().isNull()]
+        self.assertEqual(len(previews), 2)
+        for theme in ("dark", "light", "dark"):
+            self.win.apply_current_theme(override=theme)
+            self.app.processEvents()
+            for preview in previews:
+                color = preview.pixmap().toImage().pixelColor(2, 2)
+                self.assertEqual(color.lightness() < 128, theme == "dark")
+        self.win.layout_picker.findChild(QPushButton, "use_layout").click()
+        self.app.processEvents()
+        self.assertTrue(self.win.layout_store.value("interface/home", type=bool))
         self.assertTrue(self.win.library.guide.isVisible())
         self.assertFalse(self.win.tutorial.isVisible())
         self.win.library.folder_button.click()
