@@ -1,4 +1,10 @@
 {
+  "home.edit_access": "编辑快速访问",
+  "home.pin": "固定到快速访问",
+  "home.unpin": "从快速访问移除",
+  "home.pin_hint": "右键点击人物或文件夹即可固定。",
+  "home.item_count": "{n:,} 项",
+  "home.folder_total": "{n:,} 个文件夹",
   "home.auto_columns": "自动双栏",
   "home.customize": "自定义主页",
   "home.shortcuts": "快速访问",

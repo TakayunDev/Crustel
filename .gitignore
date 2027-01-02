@@ -9,6 +9,7 @@
 /dist
 /config/crustel_launcher_settings.json
 /config/window_layout.ini
+/config/window_layout.library.ini
 /crustel_launcher_settings.json
 /Output/CrustelSetup-*.exe
 __pycache__/

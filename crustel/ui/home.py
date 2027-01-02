@@ -22,6 +22,7 @@ from crustel.core.i18n_manager import t
 from crustel.analysis.face_query import name_key
 from crustel.ui.image_grid import FaceList, ImageGrid, decode
 from crustel.ui.library_chrome import SnapWindow
+from crustel.ui.quick_access import QuickAccess, SHORTCUT, collection_icon
 from crustel.ui.qt_support import IconButton, ThemedComboBox, button, label, row
 
 
@@ -283,6 +284,10 @@ class Library(SnapWindow, QWidget):
                       self.filters, self.settings_button, self.more_button)
         toolbar.layout().setContentsMargins(22, 2, 22, 6)
         box.addWidget(toolbar)
+        self.rail = QuickAccess(self)
+        box.addWidget(self.rail)
+        box.addWidget(self.rail.editor)
+        QShortcut(QKeySequence(SHORTCUT), self, activated=self.toggle_access)
         self.criteria = [ThemedComboBox() for _ in range(5)]
         for control in self.criteria:
             control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -302,24 +307,9 @@ class Library(SnapWindow, QWidget):
         self.page_layout = QVBoxLayout(container)
         self.page_layout.setContentsMargins(0, 0, 0, 0)
         self.scroll.setWidget(container)
-        self.rail = QWidget()
-        self.rail.setObjectName("quickAccess")
-        rail = QVBoxLayout(self.rail)
-        rail.setContentsMargins(14, 16, 0, 0)
-        self.shortcuts = {}
-        for key in ("photos", "folders", "month", "favorites", "people", "categories", "organize"):
-            control = button("", lambda k=key: self.open(Page(k)))
-            self.shortcuts[key] = control
-            rail.addWidget(control)
-        self.guide_button = button("", self.toggle_guide)
-        rail.addWidget(self.guide_button)
-        self.customize_button = button("", self.customize_home)
-        rail.addWidget(self.customize_button)
-        rail.addStretch()
         self.guide_open = not host.preferences.value("guide/seen", False, type=bool)
         self.scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
-        self.page_area = row(self.rail, self.scroll)
-        box.addWidget(self.page_area, 1)
+        box.addWidget(self.scroll, 1)
         self.status = label(muted=True)
         self.status.hide()
         box.addWidget(self.status)
@@ -359,8 +349,23 @@ class Library(SnapWindow, QWidget):
             from crustel.ui.theme_manager import apply_window_frame
             apply_window_frame(self, self.frame_theme())
         self.setStyleSheet(library_style(QApplication.palette().window().color().lightness() < 128))
+        if hasattr(self, "rail"):
+            self.rail.refresh()
         for section in self.findChildren(QuickSection):
             section.refresh_palette()
+
+    def windows(self):
+        return [w for w in [self.host.library, *self.host.extra_windows] if w and isValid(w)]
+
+    def toggle_access(self):
+        self.set_access_visible(not self.host.preferences.value("home/rail", True, type=bool))
+
+    def set_access_visible(self, visible):
+        self.host.preferences.setValue("home/rail", visible)
+        for window in self.windows():
+            window.rail.sync()
+            if window.active.page.kind == "home" and window.editor is not None:
+                window.access_check.setChecked(visible)
 
     def more_menu(self):
         host = self.host
@@ -379,6 +384,10 @@ class Library(SnapWindow, QWidget):
             item.setChecked(i == host.lang.currentIndex())
             item.triggered.connect(lambda checked=False, index=i: host.lang.setCurrentIndex(index))
             item.triggered.connect(lambda checked=False, index=i: host.change_language(index))
+        access = menu.addAction(title("shortcuts") + "\t" + SHORTCUT)
+        access.setCheckable(True)
+        access.setChecked(host.preferences.value("home/rail", True, type=bool))
+        access.triggered.connect(self.set_access_visible)
         menu.addAction(title("customize"), self.customize_home)
         menu.addAction(title("guide"), self.show_guide)
         menu.addAction(host.help_menu.menuAction())
@@ -405,7 +414,7 @@ class Library(SnapWindow, QWidget):
         panel.setObjectName("homeGuide")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(16, 8, 16, 8)
-        rail = QCheckBox(title("shortcuts"))
+        rail = self.access_check = QCheckBox(title("shortcuts"))
         store = self.host.preferences
         rail.setChecked(store.value("home/rail", True, type=bool))
         root = self.quick.rootObject()
@@ -434,7 +443,7 @@ class Library(SnapWindow, QWidget):
                 for key, prop in (("order", "draft"), ("hidden", "hiddenKeys")):
                     value = root.property(prop)
                     store.setValue("home/" + key, value.toVariant() if isinstance(value, QJSValue) else value)
-                store.setValue("home/rail", rail.isChecked())
+                self.set_access_visible(rail.isChecked())
                 store.setValue("home/autoColumns", auto.isChecked())
                 for window in [self.host.library, *self.host.extra_windows]:
                     if window and window.active.page.kind == "home":
@@ -450,7 +459,7 @@ class Library(SnapWindow, QWidget):
         hint = label(title("arrange"), muted=True)
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self.body.insertWidget(0, panel)
+        self.body.insertWidget(1, panel)
 
     def show_guide(self):
         self.guide_open = True
@@ -510,10 +519,7 @@ class Library(SnapWindow, QWidget):
 
     def refresh_language(self):
         self.title_strip.refresh()
-        for key, control in self.shortcuts.items():
-            control.setText(self.caption(Page(key)))
-        self.customize_button.setText(title("customize"))
-        self.guide_button.setText("?   " + title("guide"))
+        self.rail.refresh()
         self.folder_button.describe("viewer.bc_folders")
         for control, key in ((self.home_button, "home.home"), (self.similar_button, "home.similar"),
                              (self.filters, "home.filter"), (self.settings_button, "common.settings"),
@@ -761,6 +767,8 @@ class Library(SnapWindow, QWidget):
 
     def faces_updated(self):
         self.face_revision += 1
+        if self.rail.pins:
+            self.rail.refresh()
 
     def page_state(self):
         page, v = self.active.page, self.viewer
@@ -805,6 +813,7 @@ class Library(SnapWindow, QWidget):
         changed_roots = roots != self.roots
         if changed_roots:
             self.roots = roots
+            self.rail.reload()
             with QSignalBlocker(self.tabs):
                 while self.tabs.count() > 1:
                     self.tabs.removeTab(1)
@@ -1183,9 +1192,8 @@ class Library(SnapWindow, QWidget):
                 self.active.page = Page()
                 self.render()
                 return
-        self.page_area.setVisible(not self.work)
-        if page.kind != "home":
-            self.rail.hide()
+        self.scroll.setVisible(not self.work)
+        self.rail.sync()
         if not self.detached:
             self.host.show_workspace(page if self.work else None)
         # Keep the retiring Quick scene attached to its window until deletion.
@@ -1370,6 +1378,18 @@ class Library(SnapWindow, QWidget):
             routes[key] = Page(key)
             links.append(item(key, self.caption(routes[key])))
         links.append(item("room", t("hunt.room")))
+        from crustel.collection.discoveries import TROPHIES
+        unlocked = len(lib.state.get("unlocked", [])) + len(lib.state.get("hunt", {}).get("unlocked", {}))
+        details = {
+            "favorites": t("home.item_count", n=len(lib.favorites)),
+            "memories": t("memory.anniversary") if anniversary else t("memory.daily"),
+            "folders": t("home.folder_total", n=len(v.groups)),
+            "awards": f"{unlocked} / {9 + len(TROPHIES)}",
+            "room": t("viewer.folder_count", count=len(lib.explored)),
+        }
+        for link in links:
+            key = link["id"]
+            link.update(detail=details[key], icon=collection_icon(key))
         photos = []
         for i, photo in enumerate(recent[:6]):
             key = f"recent{i}"
@@ -1381,7 +1401,6 @@ class Library(SnapWindow, QWidget):
             key = f"restore{i}"
             closed.append(item(key, self.caption(tab.page)))
             routes[key] = partial(self.reopen, tab)
-        self.rail.setVisible(self.host.preferences.value("home/rail", True, type=bool))
         sections = [key for key, enabled in self.home_layout().items() if enabled]
         data = dict(sections=sections, sectionNames={key: title(key) for key in HOME_SECTIONS},
                     heroes=heroes, people=people, peopleTitle=title("recent_people"), peopleLink=title("people"),
@@ -1399,6 +1418,9 @@ class Library(SnapWindow, QWidget):
             return
         self.body.setContentsMargins(0, 0, 0, 0)
         self.editor = None
+        self.customize_button = button("✎  " + title("customize"), self.customize_home)
+        help_button = button("?  " + title("guide"), self.toggle_guide)
+        self.body.addWidget(row(None, self.customize_button, help_button))
         self.build_guide()
         self.quick = QuickSection(self, "Home.qml", data, images, callback)
         self.quick.rootObject().setProperty("autoColumns", auto_columns)
@@ -1499,6 +1521,7 @@ class Library(SnapWindow, QWidget):
                 return
             entry = target(index.row())
             menu = QMenu(grid)
+            self.rail.pin_action(menu, entry)
             if page.kind == "similar":
                 menu.addAction(t("picker.ctx_find_similar"), lambda: self.similar(entry.photo))
             menu.addAction(title("new"), lambda: self.new_tab(entry))

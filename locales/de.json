@@ -1,4 +1,10 @@
 {
+  "home.edit_access": "Schnellzugriff bearbeiten",
+  "home.pin": "An Schnellzugriff anheften",
+  "home.unpin": "Aus Schnellzugriff entfernen",
+  "home.pin_hint": "Person oder Ordner per Rechtsklick anheften.",
+  "home.item_count": "{n:,} Einträge",
+  "home.folder_total": "{n:,} Ordner",
   "home.auto_columns": "Automatisch zweispaltig",
   "home.customize": "Startseite anpassen",
   "home.shortcuts": "Schnellzugriff",

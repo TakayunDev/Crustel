@@ -259,6 +259,61 @@ class QtGuiTests(TestCase):
         self.assertEqual(list(home.home_layout()), list(HOME_SECTIONS))
         self.assertTrue(all(home.home_layout().values()))
 
+    def test_home_access_visibility_and_shortcut(self):
+        from crustel.ui.home import Page
+        self.win.set_home(True)
+        home = self.win.library
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        home.search.setFocus()
+        QTest.keyClick(home.search, Qt.Key_B, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertTrue(home.rail.isHidden())
+        home = self.restart_window().library
+        self.assertTrue(home.rail.isHidden())
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        QTest.keyClick(home.search, Qt.Key_B, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertTrue(home.rail.isVisible())
+        QTest.mouseClick(home.rail.buttons["photos"], Qt.LeftButton)
+        self.assertTrue(home.rail.buttons["photos"].isChecked())
+        home.navigate(Page("photo", self.files, photo=self.files[0]))
+        self.assertTrue(home.rail.isHidden())
+        home.back.click()
+        self.assertTrue(home.rail.isVisible())
+
+    def test_home_access_pins_order_and_overflow(self):
+        from PySide6.QtWidgets import QMenu
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        rail = home.rail
+        home.navigate(Page("folders"))
+        folder = home.grid_target(0)
+        for page in (folder, Page("person", 1)):
+            menu = QMenu(rail)
+            rail.pin_action(menu, page)
+            menu.actions()[0].trigger()
+        rail.edit.click()
+        self.assertTrue(rail.editor.isVisible())
+        rail.items.item(1).setCheckState(Qt.Unchecked)
+        rail.items.insertItem(0, rail.items.takeItem(len(rail.order) - 1))
+        rail.save.click()
+        self.assertEqual(rail.order[0], "person:1")
+        self.assertNotIn("favorites", rail.buttons)
+        self.win.resize(700, 700)
+        self.app.processEvents()
+        self.assertTrue(rail.overflow.isVisible())
+        rail.buttons["person:1"].click()
+        self.assertEqual(home.active.page.kind, "person")
+        self.assertEqual(home.active.page.arg, 1)
+        rail.open(rail.pin_key(folder))
+        self.assertEqual(home.active.page.folder, folder.folder)
+        self.assertTrue(home.active.page.arg)
+        rail = self.restart_window().library.rail
+        self.assertEqual(rail.order[0], "person:1")
+        self.assertIn(rail.pin_key(folder), rail.buttons)
+        rail.remove("person:1")
+        self.assertNotIn("person:1", rail.buttons)
+
     def test_home_guide_shortcuts_and_folder_filter(self):
         from PySide6.QtWidgets import QLineEdit
         self.wait_for(lambda: self.viewer.collection.ready)
@@ -267,9 +322,9 @@ class QtGuiTests(TestCase):
         self.assertTrue(home.guide.isVisible())
         home.dismiss_guide()
         self.assertTrue(self.win.preferences.value("guide/seen", type=bool))
-        home.shortcuts["folders"].click()
+        home.rail.buttons["folders"].click()
         self.assertEqual(home.active.page.kind, "folders")
-        self.assertFalse(home.rail.isVisible())
+        self.assertTrue(home.rail.isVisible())
         search = home.body.parentWidget().findChild(QLineEdit)
         search.setText("missing-directory-name")
         self.assertTrue(home.grid.isRowHidden(0))
@@ -710,6 +765,31 @@ class QtGuiTests(TestCase):
         form.hide_usage()
         self.assertTrue(form.cache.isVisible())
         self.assertEqual(form.cache.text(), str(folder))
+
+    def test_home_collection_card_clicks(self):
+        from PySide6.QtCore import QPointF
+
+        def children(item):
+            for child in item.childItems():
+                yield child
+                yield from children(child)
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.dismiss_guide()
+        for key in ("favorites", "memories", "folders", "awards", "room"):
+            with self.subTest(key=key):
+                scene = home.quick
+                QTest.qWait(80)
+                card = next(item for item in children(scene.rootObject())
+                            if item.objectName() == "collection_" + key)
+                point = card.mapToScene(QPointF(card.width() / 2, card.height() / 2)).toPoint()
+                home.scroll.ensureVisible(point.x(), point.y())
+                QTest.mouseClick(scene, Qt.LeftButton, pos=point)
+                self.wait_for(lambda: home.active.page.kind == key)
+                self.assertEqual(home.tabs.count(), 1)
+                home.back.click()
 
     def test_home_collection_links_and_room(self):
         from crustel.ui.home import Page

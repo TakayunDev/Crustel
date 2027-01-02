@@ -289,7 +289,11 @@ def library_style(dark):
     #libraryRoom QProgressBar::chunk {{background:#5853db; border-radius:3px;}}
     #library QLabel[section="true"] {{font-size:20px; font-weight:600;}}
     #library QPushButton {{background:transparent; color:{fg}; border:0; padding:7px 12px; border-radius:10px;}}
-    #library #quickAccess QPushButton {{text-align:left; padding:10px 14px; font-weight:600;}}
+    #library #quickAccess QPushButton {{padding:5px 9px; font-weight:500; border-radius:5px;
+        border-bottom:2px solid transparent;}}
+    #library #quickAccess QPushButton:hover {{background:{hover}; color:{accent};}}
+    #library #quickAccess QPushButton:checked {{background:{hover}; color:{accent};
+        border-bottom:2px solid {accent};}}
     #library #homeGuide {{background:{hover}; border-radius:14px;}}
     #library QPushButton:hover {{background:{hover}; color:{accent};}}
     #library QPushButton:disabled {{color:#9096b0;}}

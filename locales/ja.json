@@ -1,4 +1,10 @@
 {
+  "home.edit_access": "クイックアクセスを編集",
+  "home.pin": "クイックアクセスに追加",
+  "home.unpin": "クイックアクセスから外す",
+  "home.pin_hint": "人物やフォルダーは一覧で右クリックして追加できます。",
+  "home.item_count": "{n:,} 件",
+  "home.folder_total": "{n:,} フォルダー",
   "home.auto_columns": "自動で2カラム",
   "home.customize": "ホームをカスタマイズ",
   "home.shortcuts": "クイックアクセス",

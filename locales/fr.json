@@ -1,4 +1,10 @@
 {
+  "home.edit_access": "Modifier l’accès rapide",
+  "home.pin": "Épingler à l’accès rapide",
+  "home.unpin": "Retirer de l’accès rapide",
+  "home.pin_hint": "Clic droit sur une personne ou un dossier pour l’épingler.",
+  "home.item_count": "{n:,} éléments",
+  "home.folder_total": "{n:,} dossiers",
   "home.auto_columns": "Deux colonnes automatiques",
   "home.customize": "Personnaliser l’accueil",
   "home.shortcuts": "Accès rapide",

@@ -1,4 +1,10 @@
 {
+  "home.edit_access": "編輯快速存取",
+  "home.pin": "釘選至快速存取",
+  "home.unpin": "從快速存取移除",
+  "home.pin_hint": "在人物或資料夾上按右鍵即可釘選。",
+  "home.item_count": "{n:,} 項",
+  "home.folder_total": "{n:,} 個資料夾",
   "home.auto_columns": "自動雙欄",
   "home.customize": "自訂首頁",
   "home.shortcuts": "快速存取",

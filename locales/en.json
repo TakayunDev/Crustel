@@ -1,4 +1,10 @@
 {
+  "home.edit_access": "Edit quick access",
+  "home.pin": "Pin to quick access",
+  "home.unpin": "Remove from quick access",
+  "home.pin_hint": "Right-click a person or folder to pin it.",
+  "home.item_count": "{n:,} items",
+  "home.folder_total": "{n:,} folders",
   "home.auto_columns": "Automatic two-column layout",
   "home.customize": "Customize home",
   "home.shortcuts": "Quick access",

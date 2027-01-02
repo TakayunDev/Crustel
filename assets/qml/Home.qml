@@ -368,14 +368,68 @@ Item {
                 }
             }
         }
-        Links {
+        Column {
             id: linksBlock
             x: stack.columnX("links") + (root.editing ? 10 : 0)
             y: stack.sectionY("links", height * scale)
             transformOrigin: Item.TopLeft
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("links"))
-            links: pageData.links
+            spacing: 12
+            Heading { text: pageData.sectionNames.links }
+            Grid {
+                columns: stack.width >= 798 ? 5 : Math.min(3, Math.max(1, Math.floor((stack.width + 12) / 180)))
+                spacing: 12
+                Repeater {
+                    model: pageData.links
+                    delegate: Rectangle {
+                        required property var modelData
+                        objectName: "collection_" + modelData.id
+                        width: (stack.width + 12) / parent.columns - 12
+                        height: 120
+                        radius: 15
+                        color: collectionTap.containsMouse ? (root.dark ? "#303655" : "#eef0ff") : root.tile
+                        border.color: collectionTap.containsMouse ? root.accent : (root.dark ? "#30354a" : "#dfe3ee")
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Image {
+                            x: 16; y: 14
+                            width: 27; height: 27
+                            source: modelData.icon
+                        }
+                        Text {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 17
+                            y: 10
+                            text: "›"
+                            color: collectionTap.containsMouse ? root.accent : root.muted
+                            font.pixelSize: 24
+                        }
+                        Text {
+                            x: 16; y: 52
+                            width: parent.width - 28
+                            text: modelData.label
+                            color: root.ink
+                            font.pixelSize: 16
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            x: 16; y: 82
+                            width: parent.width - 28
+                            text: modelData.detail
+                            color: root.muted
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                        }
+                        Hit {
+                            id: collectionTap
+                            key: modelData.id
+                            caption: modelData.label + " · " + modelData.detail
+                            onSelected: (route, mode) => root.action(route, mode)
+                        }
+                    }
+                }
+            }
         }
         Column {
             id: tools
