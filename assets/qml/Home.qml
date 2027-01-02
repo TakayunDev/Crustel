@@ -10,6 +10,25 @@ Item {
     readonly property color accent: dark ? "#a3acff" : "#5048d5"
     readonly property color tile: dark ? "#1d2132" : "#ffffff"
     property int heroIndex: 0
+    property int viewportHeight: 0
+    property bool editing: false
+    property var draft: []
+    property var hiddenKeys: []
+    function moveSection(from, to) {
+        if (from < 0 || to < 0 || to >= draft.length || from === to) return
+        const order = draft.slice()
+        order.splice(to, 0, order.splice(from, 1)[0])
+        draft = order
+    }
+    function toggleSection(key) {
+        if (hiddenKeys.includes(key))
+            hiddenKeys = hiddenKeys.filter(k => k !== key)
+        else if (hiddenKeys.length + 1 < draft.length)
+            hiddenKeys = hiddenKeys.concat([key])
+    }
+    property bool autoColumns: true
+    readonly property bool twoColumns: autoColumns && width >= 1120 && width >= viewportHeight * 1.25
+                                       && stack.visibleKeys.length > 1
     property string pendingLabel: pageData.tools[0].label
     signal action(string key, int mode)
     readonly property int pageHeight: Math.ceil(stack.implicitHeight + 38)
@@ -77,15 +96,85 @@ Item {
             }
         }
     }
-    Column {
+    Item {
         id: stack
-        width: Math.min(1550, Math.max(300, root.width - (root.width < 920 ? 48 : 80)))
-        anchors.horizontalCenter: parent.horizontalCenter
+        objectName: "homeStack"
+        readonly property var blocks: ({recent: recent, today: hero, recent_people: people,
+                                         explore: explore, links: linksBlock, organize: tools, restore: closed})
+        // Position the existing sections without re-creating their images on refresh.
+        readonly property var visibleKeys: root.editing ? root.draft : pageData.sections.filter(key => blocks[key] && blocks[key].visible)
+        readonly property real paddingX: root.width < 920 ? 16 : 28
+        readonly property real gap: 28
+        readonly property int columns: root.twoColumns ? 2 : 1
+        function columnX(key) {
+            return visibleKeys.indexOf(key) % columns === 1 ? width + gap : 0
+        }
+        function columnHeight(column, end) {
+            let top = 0
+            for (let i = column; i < end; i += columns)
+                top += blocks[visibleKeys[i]].height + 20
+            return top
+        }
+        readonly property int slotHeight: Math.max(46, Math.min(78,
+            Math.floor((root.viewportHeight - 280) / Math.ceil(Object.keys(pageData.sectionNames).length / columns))))
+        readonly property int cardHeight: slotHeight - 10
+        function sectionY(key, previewHeight) {
+            return offset(key) + (root.editing ? (cardHeight - previewHeight) / 2 : 0)
+        }
+        function previewScale(h) {
+            if (!root.editing) return 1
+            return width > 440 ? Math.min(120 / width, (cardHeight - 10) / Math.max(1, h)) : 0
+        }
+        function offset(key) {
+            const index = visibleKeys.indexOf(key)
+            if (root.editing) return Math.floor(index / columns) * slotHeight
+            return index < 0 ? 0 : columnHeight(index % columns, index)
+        }
+        implicitHeight: root.editing ? Math.ceil(visibleKeys.length / columns) * slotHeight : Math.max(0, columnHeight(0, visibleKeys.length) - 20,
+                                 columns === 2 ? columnHeight(1, visibleKeys.length) - 20 : 0)
+        readonly property real availableWidth: root.width - paddingX * 2
+        width: columns === 1 ? Math.max(280, Math.min(1550, availableWidth))
+                             : Math.floor((availableWidth - gap) / 2)
+        x: Math.round((root.width - width * columns - gap * (columns - 1)) / 2)
         y: 14
-        spacing: 20
 
+        Column {
+            id: recent
+            objectName: "homePreview_recent"
+            x: stack.columnX("recent") + (root.editing ? 10 : 0)
+            y: stack.sectionY("recent", height * scale)
+            transformOrigin: Item.TopLeft
+            scale: stack.previewScale(height)
+            visible: (root.editing || pageData.sections.includes("recent")) && pageData.recent.length > 0
+            spacing: 12
+            Heading { text: pageData.recentTitle; link: pageData.month; route: "month" }
+            Row {
+                spacing: 12
+                Repeater {
+                    model: pageData.recent
+                    delegate: Art {
+                        required property var modelData
+                        required property int index
+                        visible: index < (stack.width < 950 ? 4 : 6)
+                        width: (stack.width + 12) / (stack.width < 950 ? 4 : 6) - 12
+                        height: Math.min(240, width * 0.78)
+                        key: modelData.id
+                        hovered: recentTap.containsMouse
+                        scale: hovered ? 1.03 : 1
+                        Behavior on scale { NumberAnimation { duration: 140 } }
+                        Hit { id: recentTap; key: modelData.id; caption: modelData.label
+                              onSelected: (route, mode) => root.action(route, mode) }
+                    }
+                }
+            }
+        }
         Item {
             id: hero
+            x: stack.columnX("today") + (root.editing ? 10 : 0)
+            y: stack.sectionY("today", height * scale)
+            transformOrigin: Item.TopLeft
+            scale: stack.previewScale(height)
+            visible: (root.editing || pageData.sections.includes("today"))
             width: stack.width
             height: Math.min(380, Math.max(220, width * 0.255))
             Repeater {
@@ -174,7 +263,12 @@ Item {
         }
 
         Column {
-            visible: pageData.people.length > 0
+            id: people
+            x: stack.columnX("recent_people") + (root.editing ? 10 : 0)
+            y: stack.sectionY("recent_people", height * scale)
+            transformOrigin: Item.TopLeft
+            scale: stack.previewScale(height)
+            visible: (root.editing || pageData.sections.includes("recent_people")) && pageData.people.length > 0
             spacing: 14
             Heading { text: pageData.peopleTitle; link: pageData.peopleLink; route: "people" }
             Row {
@@ -226,6 +320,12 @@ Item {
             }
         }
         Column {
+            id: explore
+            x: stack.columnX("explore") + (root.editing ? 10 : 0)
+            y: stack.sectionY("explore", height * scale)
+            transformOrigin: Item.TopLeft
+            scale: stack.previewScale(height)
+            visible: (root.editing || pageData.sections.includes("explore"))
             spacing: 12
             Heading { text: pageData.explore; link: pageData.all; route: "photos" }
             Grid {
@@ -268,41 +368,174 @@ Item {
                 }
             }
         }
-        Links { links: pageData.links }
-        Column {
-            visible: pageData.recent.length > 0
-            spacing: 12
-            Heading { text: pageData.recentTitle; link: pageData.month; route: "month" }
-            Row {
-                spacing: 12
-                Repeater {
-                    model: pageData.recent
-                    delegate: Art {
-                        required property var modelData
-                        required property int index
-                        visible: index < (stack.width < 950 ? 4 : 6)
-                        width: (stack.width + 12) / (stack.width < 950 ? 4 : 6) - 12
-                        height: width * 0.78
-                        key: modelData.id
-                        hovered: recentTap.containsMouse
-                        scale: hovered ? 1.03 : 1
-                        Behavior on scale { NumberAnimation { duration: 140 } }
-                        Hit { id: recentTap; key: modelData.id; caption: modelData.label
-                              onSelected: (route, mode) => root.action(route, mode) }
-                    }
-                }
-            }
+        Links {
+            id: linksBlock
+            x: stack.columnX("links") + (root.editing ? 10 : 0)
+            y: stack.sectionY("links", height * scale)
+            transformOrigin: Item.TopLeft
+            scale: stack.previewScale(height)
+            visible: (root.editing || pageData.sections.includes("links"))
+            links: pageData.links
         }
         Column {
+            id: tools
+            x: stack.columnX("organize") + (root.editing ? 10 : 0)
+            y: stack.sectionY("organize", height * scale)
+            transformOrigin: Item.TopLeft
+            scale: stack.previewScale(height)
+            visible: (root.editing || pageData.sections.includes("organize"))
             spacing: 12
             Heading { text: pageData.organize }
             Links { links: pageData.tools }
         }
         Column {
-            visible: pageData.closed.length > 0
+            id: closed
+            x: stack.columnX("restore") + (root.editing ? 10 : 0)
+            y: stack.sectionY("restore", height * scale)
+            transformOrigin: Item.TopLeft
+            scale: stack.previewScale(height)
+            visible: (root.editing || pageData.sections.includes("restore")) && pageData.closed.length > 0
             spacing: 12
             Heading { text: pageData.closedTitle }
             Links { links: pageData.closed }
+        }
+        property string dragKey: ""
+        Rectangle {
+            visible: stack.dragKey !== ""
+            x: stack.columnX(stack.dragKey)
+            y: stack.offset(stack.dragKey)
+            width: stack.width
+            height: stack.cardHeight
+            radius: 12
+            color: "#245853db"
+            border.color: root.accent
+            border.width: 2
+            Rectangle {
+                y: -6
+                width: parent.width
+                height: 4
+                radius: 2
+                color: root.accent
+            }
+        }
+        Repeater {
+            model: root.editing ? Object.keys(pageData.sectionNames) : []
+            delegate: Rectangle {
+                id: card
+                required property string modelData
+                readonly property int slot: root.draft.indexOf(modelData)
+                readonly property bool checked: !root.hiddenKeys.includes(modelData)
+                readonly property bool moving: stack.dragKey === modelData
+                readonly property Item preview: stack.blocks[modelData]
+                // Keep the live section above the opaque drag card until release or cancellation.
+                Binding {
+                    target: card.preview
+                    property: "x"
+                    value: card.x + 10
+                    when: root.editing
+                }
+                Binding {
+                    target: card.preview
+                    property: "y"
+                    value: card.y + (card.height - card.preview.height * card.preview.scale) / 2
+                    when: root.editing
+                }
+                Binding {
+                    target: card.preview
+                    property: "z"
+                    value: card.z + 1
+                    when: card.moving
+                }
+                objectName: "homeCard_" + modelData
+                width: stack.width
+                height: stack.cardHeight
+                x: moving ? dragArea.dragX : stack.columnX(modelData)
+                y: moving ? dragArea.dragY : stack.offset(modelData)
+                Behavior on x {
+                    enabled: stack.dragKey !== "" && !card.moving
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+                Behavior on y {
+                    enabled: stack.dragKey !== "" && !card.moving
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
+                z: moving ? 3 : 2
+                color: moving ? root.tile : checked ? "#105858dd" : "#506c7388"
+                radius: 12
+                border.width: moving || dragArea.containsMouse || activeFocus ? 2 : 1
+                border.color: moving || dragArea.containsMouse || activeFocus ? root.accent : "#557984ac"
+                activeFocusOnTab: true
+                Keys.onUpPressed: root.moveSection(slot, slot - stack.columns)
+                Keys.onDownPressed: root.moveSection(slot, slot + stack.columns)
+                Keys.onLeftPressed: root.moveSection(slot, slot - 1)
+                Keys.onRightPressed: root.moveSection(slot, slot + 1)
+                Keys.onSpacePressed: root.toggleSection(modelData)
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: parent.width > 440 ? 144 : 28
+                    width: parent.width - x - 58
+                    text: "⠿   " + pageData.sectionNames[card.modelData]
+                    elide: Text.ElideRight
+                    color: card.checked ? root.ink : root.muted
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+                MouseArea {
+                    id: dragArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    preventStealing: true
+                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    property point grip
+                    property real dragX
+                    property real dragY
+                    property var original
+                    onPressed: mouse => {
+                        card.forceActiveFocus()
+                        original = root.draft.slice()
+                        grip = Qt.point(mouse.x, mouse.y)
+                        dragX = card.x
+                        dragY = card.y
+                        stack.dragKey = card.modelData
+                    }
+                    onPositionChanged: mouse => {
+                        if (!card.moving) return
+                        const pos = mapToItem(stack, mouse.x, mouse.y)
+                        dragX = pos.x - grip.x
+                        dragY = pos.y - grip.y
+                        const column = stack.columns === 2 && pos.x > stack.width + stack.gap / 2 ? 1 : 0
+                        const target = Math.floor(pos.y / stack.slotHeight) * stack.columns + column
+                        const inside = pos.x >= 0 && pos.x <= stack.width * stack.columns + stack.gap
+                                       && pos.y >= 0 && pos.y < stack.height
+                        if (inside)
+                            root.moveSection(card.slot, Math.min(root.draft.length - 1, target))
+                        else
+                            root.draft = original
+                    }
+                    onCanceled: {
+                        root.draft = original
+                        stack.dragKey = ""
+                    }
+                    onReleased: stack.dragKey = ""
+                    Component.onDestruction: if (stack.dragKey === card.modelData) stack.dragKey = ""
+                }
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 22; height: 22; radius: 6
+                    color: card.checked ? "#5853db" : "transparent"
+                    border.color: card.checked ? "#5853db" : root.muted
+                    Text { anchors.centerIn: parent; text: "✓"; color: "white"; visible: card.checked }
+                    MouseArea {
+                        objectName: "homeCheck_" + card.modelData
+                        anchors.fill: parent
+                        anchors.margins: -8
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleSection(card.modelData)
+                    }
+                }
+            }
         }
     }
 }

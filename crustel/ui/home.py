@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tabbed photo library. Only the active page owns thumbnail widgets."""
+import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -28,6 +29,7 @@ def title(key):
     return t("home." + key)
 
 
+HOME_SECTIONS = ("recent", "today", "recent_people", "explore", "links", "organize", "restore")
 COLLECTION_PAGES = ("favorites", "memories", "folders", "awards")
 
 
@@ -58,6 +60,7 @@ class Page:
     viewer: object = None
     picker: SimilarSearch | None = None
     draft: str | None = None
+    folder: str = ""
 
 
 @dataclass
@@ -215,7 +218,10 @@ class Library(SnapWindow, QWidget):
         self.viewer, self.pane = host.viewer, host.classifier
         if not detached:
             self.viewer.libraryPersonRequested.connect(self.open_photo_person)
-        self.closed = []
+        if not detached:
+            self.closed = self.load_closed()
+        else:
+            self.closed = host.library.closed
         self.active = None
         self.pending_search = None
         host.picker.state_changed.connect(self.search_state_changed)
@@ -269,10 +275,11 @@ class Library(SnapWindow, QWidget):
         self.filters = IconButton("filter", self.toggle_filters)
         self.filters.setCheckable(True)
         self.home_button = IconButton("home", lambda: self.navigate(Page()))
+        self.folder_button = IconButton("folder", lambda: self.open(Page("folders")))
         self.similar_button = IconButton("view", lambda: self.open(Page("similar")))
         self.settings_button = IconButton("settings", self.open_settings)
         self.more_button = IconButton("more", self.more_menu)
-        toolbar = row(self.back, self.forward, self.home_button, self.search, self.similar_button,
+        toolbar = row(self.back, self.forward, self.home_button, self.folder_button, self.search, self.similar_button,
                       self.filters, self.settings_button, self.more_button)
         toolbar.layout().setContentsMargins(22, 2, 22, 6)
         box.addWidget(toolbar)
@@ -295,7 +302,24 @@ class Library(SnapWindow, QWidget):
         self.page_layout = QVBoxLayout(container)
         self.page_layout.setContentsMargins(0, 0, 0, 0)
         self.scroll.setWidget(container)
-        box.addWidget(self.scroll, 1)
+        self.rail = QWidget()
+        self.rail.setObjectName("quickAccess")
+        rail = QVBoxLayout(self.rail)
+        rail.setContentsMargins(14, 16, 0, 0)
+        self.shortcuts = {}
+        for key in ("photos", "folders", "month", "favorites", "people", "categories", "organize"):
+            control = button("", lambda k=key: self.open(Page(k)))
+            self.shortcuts[key] = control
+            rail.addWidget(control)
+        self.guide_button = button("", self.toggle_guide)
+        rail.addWidget(self.guide_button)
+        self.customize_button = button("", self.customize_home)
+        rail.addWidget(self.customize_button)
+        rail.addStretch()
+        self.guide_open = not host.preferences.value("guide/seen", False, type=bool)
+        self.scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.page_area = row(self.rail, self.scroll)
+        box.addWidget(self.page_area, 1)
         self.status = label(muted=True)
         self.status.hide()
         box.addWidget(self.status)
@@ -314,6 +338,12 @@ class Library(SnapWindow, QWidget):
             QShortcut(QKeySequence(key), self, activated=action)
         self.new_tab()
         self.refresh_language()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        scene = getattr(self, "quick", None)
+        if scene is not None and isValid(scene) and self.active.page.kind == "home":
+            scene.rootObject().setProperty("viewportHeight", self.height())
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -349,11 +379,110 @@ class Library(SnapWindow, QWidget):
             item.setChecked(i == host.lang.currentIndex())
             item.triggered.connect(lambda checked=False, index=i: host.lang.setCurrentIndex(index))
             item.triggered.connect(lambda checked=False, index=i: host.change_language(index))
+        menu.addAction(title("customize"), self.customize_home)
+        menu.addAction(title("guide"), self.show_guide)
         menu.addAction(host.help_menu.menuAction())
         if self.closed:
             menu.addAction(title("restore"), self.reopen)
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
+
+    def home_layout(self):
+        store = self.host.preferences
+        order = store.value("home/order", [], type=list)
+        hidden = store.value("home/hidden", [], type=list)
+        keys = dict.fromkeys(key for key in order if key in HOME_SECTIONS)
+        keys.update(dict.fromkeys(HOME_SECTIONS))
+        return {key: key not in hidden for key in keys}
+
+    def customize_home(self):
+        if self.active.page.kind != "home":
+            self.navigate(Page())
+        self.scroll.verticalScrollBar().setValue(0)
+        if self.editor is not None:
+            return
+        panel = self.editor = QFrame()
+        panel.setObjectName("homeGuide")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(16, 8, 16, 8)
+        rail = QCheckBox(title("shortcuts"))
+        store = self.host.preferences
+        rail.setChecked(store.value("home/rail", True, type=bool))
+        root = self.quick.rootObject()
+        auto = QCheckBox(title("auto_columns"))
+        auto.setObjectName("autoColumns")
+        auto.setChecked(root.property("autoColumns"))
+        auto.toggled.connect(lambda checked: root.setProperty("autoColumns", checked))
+        values = self.home_layout()
+        root.setProperty("draft", list(values))
+        root.setProperty("hiddenKeys", [key for key, show in values.items() if not show])
+        root.setProperty("editing", True)
+        self.guide.hide()
+
+        def reset():
+            rail.setChecked(True)
+            auto.setChecked(True)
+            root.setProperty("draft", list(HOME_SECTIONS))
+            root.setProperty("hiddenKeys", [])
+
+        def finish(apply):
+            self.editor = None
+            panel.hide()
+            panel.deleteLater()
+            if apply:
+                from PySide6.QtQml import QJSValue
+                for key, prop in (("order", "draft"), ("hidden", "hiddenKeys")):
+                    value = root.property(prop)
+                    store.setValue("home/" + key, value.toVariant() if isinstance(value, QJSValue) else value)
+                store.setValue("home/rail", rail.isChecked())
+                store.setValue("home/autoColumns", auto.isChecked())
+                for window in [self.host.library, *self.host.extra_windows]:
+                    if window and window.active.page.kind == "home":
+                        window.home(refresh=True)
+            root.setProperty("autoColumns", store.value("home/autoColumns", True, type=bool))
+            root.setProperty("editing", False)
+            self.guide.setVisible(self.guide_open)
+
+        layout.addWidget(row(rail, auto, None))
+        layout.addWidget(row(button(t("menu.reset_layout"), reset), None,
+                             button(t("common.cancel"), lambda: finish(False)),
+                             button(t("common.save"), lambda: finish(True), True)))
+        hint = label(title("arrange"), muted=True)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.body.insertWidget(0, panel)
+
+    def show_guide(self):
+        self.guide_open = True
+        if self.active.page.kind != "home":
+            self.navigate(Page())
+        self.guide.setVisible(True)
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def toggle_guide(self):
+        if self.guide.isVisible() and not self.scroll.verticalScrollBar().value():
+            self.dismiss_guide()
+        else:
+            self.show_guide()
+
+    def dismiss_guide(self):
+        self.guide_open = False
+        self.guide.hide()
+        self.host.preferences.setValue("guide/seen", True)
+
+    def build_guide(self):
+        self.guide = QFrame()
+        self.guide.setObjectName("homeGuide")
+        layout = QVBoxLayout(self.guide)
+        layout.setContentsMargins(22, 14, 22, 14)
+        layout.addWidget(row(label(title("guide"), section=True), None,
+                             button(t("tutorial.close"), self.dismiss_guide)))
+        for n, key in enumerate(("settings", "organize", "folders"), 1):
+            hint = label(f"{n}.  " + title("step" + str(n)))
+            hint.setWordWrap(True)
+            layout.addWidget(row(hint, None, button(self.caption(Page(key)), lambda k=key: self.open(Page(k)), n == 1)))
+        self.body.addWidget(self.guide)
+        self.guide.setVisible(self.guide_open)
 
     def open_settings(self):
         if self.active.page.kind != "settings":
@@ -381,6 +510,11 @@ class Library(SnapWindow, QWidget):
 
     def refresh_language(self):
         self.title_strip.refresh()
+        for key, control in self.shortcuts.items():
+            control.setText(self.caption(Page(key)))
+        self.customize_button.setText(title("customize"))
+        self.guide_button.setText("?   " + title("guide"))
+        self.folder_button.describe("viewer.bc_folders")
         for control, key in ((self.home_button, "home.home"), (self.similar_button, "home.similar"),
                              (self.filters, "home.filter"), (self.settings_button, "common.settings"),
                              (self.more_button, "menu.file")):
@@ -421,17 +555,113 @@ class Library(SnapWindow, QWidget):
             if self.active is not tab:
                 self.activate(i)
 
-    def close_tab(self, i):
+    @staticmethod
+    def destination(page):
+        # Keep navigation and UI objects in memory only. Rebuild dynamic lists on reopen.
+        arg = page.arg
+        if page.kind == "photo":
+            arg = str(page.photo)
+        elif page.kind == "subset":
+            arg = [] if page.folder else list(map(str, page.arg))
+        elif page.kind == "similar":
+            arg = page.picker.text if page.picker else str(arg or "")
+        return dict(kind=page.kind, arg=arg, query=page.query, filters=list(page.filters),
+                    section=page.section, selected=list(page.selected), friends=list(page.friends),
+                    folder=page.folder)
+
+    def load_closed(self):
+        try:
+            data = json.loads(self.host.preferences.value("tabs/closed", "{}"))
+            if data.get("roots") != list(map(str, self.roots)):
+                return []
+            tabs = []
+            for entry in data["pages"][-10:]:
+                page = Page(**entry)
+                page.filters = tuple(page.filters)
+                page.selected = tuple(page.selected)
+                page.friends = tuple(page.friends)
+                if page.filters and len(page.filters) != 5:
+                    continue
+                if page.kind == "photo":
+                    page.photo = Path(page.arg)
+                    page.arg = []
+                elif page.kind == "subset":
+                    page.arg = list(map(Path, page.arg))
+                elif page.kind == "similar":
+                    # Restoring a tab should never start a search automatically.
+                    picker = self.host.picker
+                    page.picker = SimilarSearch(page.arg, picker.preset_box.currentIndex(),
+                                                picker.mode_box.currentIndex(), picker.limit.value())
+                tabs.append(Tab(page))
+            return tabs
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return []
+
+    def save_closed(self):
+        data = dict(roots=list(map(str, self.roots)), pages=[self.destination(t.page) for t in self.closed])
+        self.host.preferences.setValue("tabs/closed", json.dumps(data, ensure_ascii=False, default=str))
+        for window in [self.host.library, *self.host.extra_windows]:
+            if window and window.active and window.active.page.kind == "home":
+                window.home(refresh=True)
+
+    def close_tab(self, i, *, record=True):
         if i <= 0:
             return
         if self.active is self.tabs.tabData(i):
             self.remember()
-        self.closed = (self.closed + [self.tabs.tabData(i)])[-10:]
+        tab = self.tabs.tabData(i)
+        if record and tab.page.kind != "home":
+            key = self.destination(tab.page)
+            self.closed[:] = [t for t in self.closed if self.destination(t.page) != key][-9:] + [tab]
+            self.save_closed()
         self.tabs.removeTab(i)
 
-    def reopen(self):
-        if self.closed:
-            self.new_tab(tab=self.closed.pop())
+    def restore_target(self, page):
+        if page.kind in ("person", "manage"):
+            if not self.members(page.arg):
+                return False
+            page.selected = tuple(g for g in page.selected if g in self.pane.face_groups)
+            page.friends = tuple(g for g in page.friends if g in self.pane.face_groups)
+        if page.filters:
+            person, category, folder, day, world = page.filters
+            if ((person is not None and not self.members(person))
+                    or (category is not None and category not in self.pane.groups)
+                    or (folder is not None and folder not in self.viewer.groups)
+                    or (world and world not in self.viewer.collection.worlds)
+                    or (day and not self.matching(page, self.viewer.all_image_files))):
+                return False
+        if page.kind in ("photo", "subset"):
+            if page.folder:
+                page.arg = next((paths for paths in self.viewer.groups.values()
+                                 if paths and paths[0].parent == Path(page.folder)), [])
+                return bool(page.arg and Path(page.folder).is_dir())
+            allowed = set(self.viewer.all_image_files)
+            page.arg = [p for p in page.arg if p in allowed]
+            if page.kind == "photo":
+                if page.photo not in allowed or not page.photo.is_file():
+                    return False
+                if page.photo not in page.arg:
+                    page.arg = sorted(allowed, key=self.photo_order_key, reverse=True)
+            return bool(page.arg)
+        return True
+
+    def reopen(self, tab=None):
+        if not self.closed:
+            return
+        tab = tab or self.closed[-1]
+        if not any(item is tab for item in self.closed):
+            return
+        valid = self.restore_target(tab.page)
+        if not valid:
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.showText(self.home_button.mapToGlobal(self.home_button.rect().bottomLeft()),
+                              title("unavailable"), self)
+            if not self.viewer.collection.ready or self.pane.face_load_job is not None:
+                return
+        self.closed[:] = [item for item in self.closed if item is not tab]
+        self.save_closed()
+        if valid:
+            self.new_tab(tab=tab)
 
     def tab_menu(self, pos):
         i = self.tabs.tabAt(pos)
@@ -451,7 +681,7 @@ class Library(SnapWindow, QWidget):
         self.remember()
         self.host.open_library_window(replace(self.tabs.tabData(i).page))
         if i:
-            self.close_tab(i)
+            self.close_tab(i, record=False)
 
     def activate(self, i):
         if i < 0:
@@ -507,6 +737,8 @@ class Library(SnapWindow, QWidget):
         self.render(previous=self.active.past[-1])
 
     def caption(self, page):
+        if page.kind == "folders":
+            return t("viewer.bc_folders")
         if page.kind == "room":
             return t("hunt.room")
         if page.kind == "settings":
@@ -555,6 +787,18 @@ class Library(SnapWindow, QWidget):
             yield tab.page
             yield from tab.future
 
+    def prune_closed(self, allowed):
+        def keep(page):
+            if page.kind == "photo":
+                return page.photo in allowed
+            if page.kind == "subset" and not page.folder:
+                return any(p in allowed for p in page.arg)
+            return True
+        remaining = [tab for tab in self.closed if keep(tab.page)]
+        if len(remaining) != len(self.closed):
+            self.closed[:] = remaining
+            self.save_closed()
+
     def library_loaded(self):
         self.suggestion_state = None
         roots = tuple(self.host.settings.image_roots)
@@ -567,8 +811,10 @@ class Library(SnapWindow, QWidget):
                 self.active = Tab()
                 self.tabs.setTabData(0, self.active)
             self.closed.clear()
+            self.host.preferences.remove("tabs/closed")
         else:
             allowed = set(self.viewer.all_image_files)
+            self.prune_closed(allowed)
             for page in self.pages():
                 page.viewer = None
                 if page.picker and page.picker.result:
@@ -582,6 +828,7 @@ class Library(SnapWindow, QWidget):
             self.render()
 
     def forget_photo(self, path):
+        self.prune_closed(set(self.viewer.all_image_files) - {path})
         for page in self.pages():
             page.viewer = None
             if page.picker and page.picker.result:
@@ -936,7 +1183,9 @@ class Library(SnapWindow, QWidget):
                 self.active.page = Page()
                 self.render()
                 return
-        self.scroll.setVisible(not self.work)
+        self.page_area.setVisible(not self.work)
+        if page.kind != "home":
+            self.rail.hide()
         if not self.detached:
             self.host.show_workspace(page if self.work else None)
         # Keep the retiring Quick scene attached to its window until deletion.
@@ -986,6 +1235,7 @@ class Library(SnapWindow, QWidget):
             filename.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             self.body.addWidget(row(filename, button("×", lambda: self.travel(False))))
             photo = Photo()
+            photo.preferences = self.host.preferences
             photo.faceClicked.connect(self.open_photo_person)
             photo.viewport().installEventFilter(self)
             photo.setMinimumHeight(300)
@@ -999,15 +1249,19 @@ class Library(SnapWindow, QWidget):
                     if image is None:
                         photo.show_status(failed=True)
                     else:
-                        photo.show_image(image, self.viewer.visible_faces(page.photo))
+                        photo.show_image(image, self.viewer.visible_faces(page.photo), path=page.photo)
 
             def move(step):
                 page.photo = page.arg[number + step]
                 page.viewer = None
                 self.render()
 
+            left = IconButton("rotate_left", lambda: photo.turn(-90))
+            right = IconButton("rotate_right", lambda: photo.turn(90))
+            left.describe("viewer.rotate_left")
+            right.describe("viewer.rotate_right")
             self.host.tasks.run(partial(decode, page.photo), loaded, lambda error: loaded(None))
-            self.body.addWidget(row(label(f"{number + 1:,} / {len(page.arg):,}"), None, previous, following,
+            self.body.addWidget(row(label(f"{number + 1:,} / {len(page.arg):,}"), None, left, right, previous, following,
                                     button(title("similar"), lambda: self.similar(page.photo))))
         else:
             files = self.matching(page, page.arg if page.kind == "subset" else self.viewer.all_image_files)
@@ -1123,22 +1377,32 @@ class Library(SnapWindow, QWidget):
             images[key] = photo
             routes[key] = Page("photo", recent, photo=photo)
         closed = []
-        for i, tab in enumerate(reversed(self.closed[-4:])):
+        for i, tab in enumerate(reversed(self.closed)):
             key = f"restore{i}"
             closed.append(item(key, self.caption(tab.page)))
-            routes[key] = partial(self.new_tab, replace(tab.page))
-        data = dict(heroes=heroes, people=people, peopleTitle=title("recent_people"), peopleLink=title("people"),
+            routes[key] = partial(self.reopen, tab)
+        self.rail.setVisible(self.host.preferences.value("home/rail", True, type=bool))
+        sections = [key for key, enabled in self.home_layout().items() if enabled]
+        data = dict(sections=sections, sectionNames={key: title(key) for key in HOME_SECTIONS},
+                    heroes=heroes, people=people, peopleTitle=title("recent_people"), peopleLink=title("people"),
                     explore=title("explore"), all=title("photos"), actions=tiles, links=links, recent=photos,
                     recentTitle=title("recent"), month=title("month"), organize=title("organize"),
                     tools=[item("organize", self.pending_label()),
                            item("people", t("faces.manage_avatars")), item("review", t("faces.review"))],
                     closedTitle=title("restore"), closed=closed)
         callback = partial(self.quick_action, routes)
+        auto_columns = self.host.preferences.value("home/autoColumns", True, type=bool)
         if refresh:
+            if self.editor is None:
+                self.quick.rootObject().setProperty("autoColumns", auto_columns)
             self.quick.update_home(data, images, callback, self.host.tasks)
             return
         self.body.setContentsMargins(0, 0, 0, 0)
+        self.editor = None
+        self.build_guide()
         self.quick = QuickSection(self, "Home.qml", data, images, callback)
+        self.quick.rootObject().setProperty("autoColumns", auto_columns)
+        self.quick.rootObject().setProperty("viewportHeight", self.height())
         self.body.addWidget(self.quick)
 
     def collection_page(self, page):
@@ -1150,7 +1414,11 @@ class Library(SnapWindow, QWidget):
             order.addItems([title("newest"), title("oldest"), t("viewer.sort_folder"), t("viewer.sort_count")])
             order.setCurrentIndex(page.order)
             order.activated.connect(lambda i: self.navigate(replace(page, order=i, grid_scroll=0)))
-            controls.append(order)
+            search = QLineEdit()
+            search.setClearButtonEnabled(True)
+            search.setPlaceholderText(title("folder_search"))
+            search.setMaximumWidth(360)
+            controls.extend([search, order])
             if page.order < 2:
                 cards.sort(key=lambda card: max(map(self.photo_order_key, card.paths)), reverse=not page.order)
             elif page.order == 2:
@@ -1167,10 +1435,19 @@ class Library(SnapWindow, QWidget):
             card = cards[i]
             if card.key.startswith("photo:"):
                 return Page("photo", photos, photo=card.paths[0])
-            return Page("subset", card.paths, section=card.title)
+            return Page("subset", card.paths, section=card.title, folder=card.key if card.folder else "")
 
         self.make_grid(page, [(card.title, card.paths[0] if card.paths else None) for card in cards],
                        target, cards=cards)
+        if page.kind == "folders":
+            grid = self.grid
+
+            def filter_folders(text):
+                term = text.strip().casefold()
+                for i, card in enumerate(cards):
+                    grid.setRowHidden(i, term not in (card.title + " " + card.key).casefold())
+                grid.scrollToTop()
+            search.textChanged.connect(filter_folders)
 
     def make_grid(self, page, items, target, *, cards=None):
         if not items:
@@ -1180,7 +1457,7 @@ class Library(SnapWindow, QWidget):
         grid = self.grid = PortraitGrid(self.host.tasks) if portraits else ImageGrid(self.host.tasks, size=146)
         if cards:
             from crustel.ui.collection_cards import CardDelegate
-            delegate = CardDelegate(grid)
+            delegate = CardDelegate(grid, show_folder_path=page.kind == "folders")
             grid.setItemDelegate(delegate)
             grid.set_thumbnail_layout(QSize(256, 224), cards=True)
 

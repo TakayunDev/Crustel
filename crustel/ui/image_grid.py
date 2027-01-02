@@ -1703,14 +1703,24 @@ class Photo(_ImageKeys, QGraphicsView):
             with QPainter(self.viewport()) as painter:
                 draw_status(painter, self.viewport().rect(), self.palette(), self.status == "failed")
 
-    def show_image(self, image, faces=()):
+    preferences = None
+    rotation_key = None
+
+    def show_image(self, image, faces=(), *, path=None):
         self.face_press = None
         self.face_labels = faces
         self.status = None
         self.scene().clear()
         item = self.scene().addPixmap(QPixmap.fromImage(image))
         item.setTransformationMode(Qt.SmoothTransformation)
-        self.setSceneRect(item.boundingRect())
+        self.rotation_key = None
+        if path is not None and self.preferences is not None:
+            from hashlib import sha256
+            self.rotation_key = "rotation/" + sha256(str(path).encode("utf8")).hexdigest()
+            angle = self.preferences.value(self.rotation_key, 0, type=int)
+            if angle in (90, 180, 270):
+                item.setRotation(angle)
+        self.setSceneRect(item.sceneBoundingRect())
         self.zoom = 0
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
         self.readyChanged.emit(True)
@@ -1722,6 +1732,11 @@ class Photo(_ImageKeys, QGraphicsView):
         item = items[0]
         center = item.mapFromScene(self.mapToScene(self.viewport().rect().center()))
         item.setRotation((item.rotation() + degrees) % 360)
+        if self.rotation_key:
+            if item.rotation():
+                self.preferences.setValue(self.rotation_key, int(item.rotation()))
+            else:
+                self.preferences.remove(self.rotation_key)
         self.setSceneRect(item.sceneBoundingRect())
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
         if self.zoom:

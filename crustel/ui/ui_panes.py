@@ -2121,7 +2121,7 @@ class ViewerPane(QGroupBox):
                 self.photo_job = job
 
     def show_decoded(self, path, image):
-        self.photo.show_image(image, self.visible_faces(path))
+        self.photo.show_image(image, self.visible_faces(path), path=path)
         # Avoid starting speculative reads while the user holds an arrow key.
         self.prefetch_timer.start(70)
 

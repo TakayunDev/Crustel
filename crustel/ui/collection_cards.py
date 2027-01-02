@@ -136,8 +136,9 @@ class LevelToast(CollectionNotice):
 class CardDelegate(QStyledItemDelegate):
     favorite = Signal(int)
 
-    def __init__(self, grid):
+    def __init__(self, grid, *, show_folder_path=False):
         super().__init__(grid)
+        self.show_folder_path = show_folder_path
         self.grid = grid
         self.viewport = grid.viewport()
         self.viewport.installEventFilter(self)
@@ -378,12 +379,14 @@ class CardDelegate(QStyledItemDelegate):
         font.setPixelSize(11)
         p.setFont(font)
         p.setPen(QColor("#bbcee7" if dark else "#52647e"))
-        detail = card.theme or card.subtitle
+        show_path = card.folder and self.show_folder_path
+        detail = card.key if show_path else card.theme or card.subtitle
         if card.folder and card.show_progress:
             pct = f"{card.value * 100 // card.goal}%"
             p.drawText(line, Qt.AlignRight | Qt.AlignVCenter, pct)
             line.setRight(line.right()-39)
-        p.drawText(line, Qt.AlignVCenter, p.fontMetrics().elidedText(detail, Qt.ElideRight, line.width()))
+        elide = Qt.ElideMiddle if show_path else Qt.ElideRight
+        p.drawText(line, Qt.AlignVCenter, p.fontMetrics().elidedText(detail, elide, line.width()))
         if card.show_progress:
             bar = QRect(r.left()+10, r.bottom()-10, r.width()-20, 4)
             p.setPen(Qt.NoPen)

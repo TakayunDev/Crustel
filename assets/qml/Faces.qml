@@ -59,7 +59,16 @@ Item {
                         visible: !input.visible
                         y: 76; width: parent.width
                         horizontalAlignment: Text.AlignHCenter
+                        rightPadding: modelData.editable ? 18 : 0
                         text: modelData.label
+                        Text {
+                            visible: modelData.editable
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "✎"
+                            font.pixelSize: 17
+                            color: root.accent
+                        }
                         textFormat: Text.PlainText
                         font.pixelSize: 14; font.weight: Font.DemiBold
                         color: parent.checked || edit.containsMouse ? root.accent : root.ink

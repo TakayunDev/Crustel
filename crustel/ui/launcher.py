@@ -38,7 +38,7 @@ from crustel.core.library_cache import is_local_file, prune_library
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, open_manual, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.folder_controls import FolderControls
-from crustel.ui.tutorial import Tutorial
+from crustel.ui.tutorial import SEEN_FILE, Tutorial
 from crustel.ui.ui_panes import ViewerPane
 
 
@@ -365,6 +365,8 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         super().__init__()
         layout_path = layout_file or CONFIG_DIR / "window_layout.ini"
         self.layout_store = QSettings(str(layout_path), QSettings.IniFormat)
+        # Photo preferences survive a reset of window geometry.
+        self.preferences = QSettings(str(Path(layout_path).with_suffix(".library.ini")), QSettings.IniFormat)
         self.settings = settings or load_settings()
         self.apply_current_theme()
         set_language(self.settings.lang)
@@ -374,6 +376,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.tags_loading = False
         self.classifier = ClassifierPane(self.tasks)
         self.viewer = ViewerPane(self.tasks, self.classifier)
+        self.viewer.photo.preferences = self.preferences
         self.viewer.outerHistoryRequested.connect(self.travel_library)
         self.viewer.libraryPhotoChanged.connect(self.update_library_photo)
         self.viewer.libraryGalleryRequested.connect(self.open_library_gallery)
@@ -441,9 +444,9 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.refresh_language()
         self.reload()
         self.restore_layout()
-        if self.layout_store.value("interface/home", False, type=bool):
+        if self.layout_store.value("interface/home", first_run and not SEEN_FILE.exists(), type=bool):
             self.set_home(True)
-        if first_run:
+        if first_run and not self.home_enabled:
             QTimer.singleShot(0, self.tutorial.show_first_run)
 
     def find_similar(self, path):

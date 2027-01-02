@@ -676,7 +676,7 @@ class AvatarEditor(QWidget):
             self.rank_job = job = self.pane.tasks.run(
                 partial(face_groups.avatar_destination_scores, self.pane.settings, self.albums, group),
                 ready, lambda error: ready({}))
-        self.title.setText(f"{self.pane.avatar_title(group)}  #{group}  ·  "
+        self.title.setText(f"✎  {self.pane.avatar_title(group)}  #{group}  ·  "
                            f"{len(self.albums[group][1]):,} {t('worker.unit')}")
 
     def cancel_ranking(self):

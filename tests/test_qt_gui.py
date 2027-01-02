@@ -161,6 +161,161 @@ class QtGuiTests(TestCase):
             self.assertEqual(home.active.page.kind, "similar")
             self.assertEqual(run.call_count, 1)
 
+    def test_home_first_launch_without_folders(self):
+        from dataclasses import replace
+        self.close_window()
+        with patch("crustel.ui.launcher.SEEN_FILE", self.root / "unseen"):
+            self.win = SingleWindowLauncher(replace(self.settings, img_dir=""), first_run=True,
+                                            layout_file=self.root / "first.ini")
+        self.win.setAttribute(Qt.WA_DontShowOnScreen)
+        self.win.show()
+        self.app.processEvents()
+        self.assertTrue(self.win.library.guide.isVisible())
+        self.assertFalse(self.win.tutorial.isVisible())
+        self.win.library.folder_button.click()
+        self.assertEqual(self.win.library.active.page.kind, "folders")
+
+    def test_home_custom_sections_and_reset(self):
+        from PySide6.QtWidgets import QCheckBox, QPushButton
+        from crustel.ui.home import HOME_SECTIONS, Page
+        self.win.set_home(True)
+        home = self.win.library
+        home.dismiss_guide()
+        home.customize_button.click()
+
+        def click(text):
+            next(b for b in home.editor.findChildren(QPushButton) if b.text() == text).click()
+
+        from PySide6.QtCore import QPointF
+        from PySide6.QtQuick import QQuickItem
+
+        def find(item: QQuickItem, name):
+            if item.objectName() == name:
+                return item
+            for child in item.childItems():
+                match = find(child, name)
+                if match is not None:
+                    return match
+
+        def center(name):
+            item = find(home.quick.rootObject(), name)
+            return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+
+        self.win.setMinimumSize(1760, 820)
+        self.wait_for(lambda: home.quick.rootObject().property("twoColumns"))
+        home.editor.findChild(QCheckBox).click()
+        start, end = center("homeCard_recent"), center("homeCard_today")
+        self.assertGreater(end.x(), start.x())
+        preview = find(home.quick.rootObject(), "homePreview_recent")
+        card = find(home.quick.rootObject(), "homeCard_recent")
+        offset = preview.position() - card.position()
+        QTest.mousePress(home.quick, Qt.LeftButton, pos=start)
+        QTest.mouseMove(home.quick, end, 40)
+        self.assertEqual(preview.position() - card.position(), offset)
+        self.assertGreater(preview.z(), card.z())
+        self.wait_for(lambda: find(home.quick.rootObject(), "homeCard_today").x() == 0)
+        self.assertLess((center("homeCard_recent") - end).manhattanLength(), 6)
+        QTest.mouseRelease(home.quick, Qt.LeftButton, pos=end)
+        self.assertEqual(preview.x() - card.x(), offset.x())
+        self.assertEqual(center("homePreview_recent").y(), center("homeCard_recent").y())
+        self.assertLess(preview.z(), card.z())
+        QTest.mouseClick(home.quick, Qt.LeftButton, pos=center("homeCheck_recent"))
+        home.editor.findChild(QCheckBox, "autoColumns").click()
+        self.assertFalse(home.quick.rootObject().property("twoColumns"))
+        self.win.setMinimumSize(2160, 820)
+        root = home.quick.rootObject()
+        stack = find(root, "homeStack")
+        self.wait_for(lambda: stack.width() == 1550)
+        self.assertAlmostEqual(stack.x() + stack.width() / 2, root.width() / 2, delta=0.5)
+        click(t("common.save"))
+        self.assertFalse(home.rail.isVisible())
+        self.assertEqual(next(iter(home.home_layout())), "today")
+        self.assertFalse(home.home_layout()["recent"])
+        home = self.restart_window().library
+        self.assertFalse(home.quick.rootObject().property("autoColumns"))
+        self.assertFalse(home.rail.isVisible())
+        self.assertEqual(next(iter(home.home_layout())), "today")
+        self.assertFalse(home.home_layout()["recent"])
+        home.navigate(Page("photos"))
+        home.customize_home()
+        self.win.resize(860, 680)
+        self.wait_for(lambda: not home.quick.rootObject().property("twoColumns"))
+        start, end = center("homeCard_today"), center("homeCard_recent")
+        self.assertEqual(start.x(), end.x())
+        self.assertGreater(end.y(), start.y())
+        QTest.mousePress(home.quick, Qt.LeftButton, pos=start)
+        QTest.mouseMove(home.quick, end, 40)
+        self.wait_for(lambda: find(home.quick.rootObject(), "homeCard_recent").y() == 0)
+        QTest.mouseRelease(home.quick, Qt.LeftButton, pos=end)
+        self.assertEqual(center("homeCard_today").y(), end.y())
+        click(t("menu.reset_layout"))
+        click(t("common.cancel"))
+        self.assertFalse(home.rail.isVisible())
+        home.customize_home()
+        click(t("menu.reset_layout"))
+        click(t("common.save"))
+        self.assertTrue(home.rail.isVisible())
+        self.assertTrue(home.quick.rootObject().property("autoColumns"))
+        self.assertEqual(list(home.home_layout()), list(HOME_SECTIONS))
+        self.assertTrue(all(home.home_layout().values()))
+
+    def test_home_guide_shortcuts_and_folder_filter(self):
+        from PySide6.QtWidgets import QLineEdit
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        self.assertTrue(home.guide.isVisible())
+        home.dismiss_guide()
+        self.assertTrue(self.win.preferences.value("guide/seen", type=bool))
+        home.shortcuts["folders"].click()
+        self.assertEqual(home.active.page.kind, "folders")
+        self.assertFalse(home.rail.isVisible())
+        search = home.body.parentWidget().findChild(QLineEdit)
+        search.setText("missing-directory-name")
+        self.assertTrue(home.grid.isRowHidden(0))
+        search.clear()
+        self.assertFalse(home.grid.isRowHidden(0))
+        home.show_guide()
+        self.assertTrue(home.guide.isVisible())
+
+    def test_home_restart_restores_closed_photo_rotation(self):
+        from crustel.ui.home import Page
+        self.win.set_home(True)
+        home = self.win.library
+        home.new_tab(Page("photo", self.files, photo=self.files[0]))
+        self.wait_for(self.viewer.rotate_right.isEnabled)
+        self.viewer.rotate_right.click()
+        home.close_tab(1)
+        home = self.restart_window().library
+        self.wait_for(lambda: self.viewer.collection.ready)
+        home.reopen()
+        self.assertEqual(home.active.page.photo, self.files[0])
+        self.wait_for(self.viewer.rotate_right.isEnabled)
+        self.assertEqual(self.viewer.photo.scene().items()[0].rotation(), 90)
+
+    def test_home_closed_destinations_persist_and_expire(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        for kind in ("photos", "people", "photos", "home"):
+            home.new_tab(Page(kind))
+            home.close_tab(1)
+        self.assertEqual([tab.page.kind for tab in home.closed], ["people", "photos"])
+        home.closed[:] = home.load_closed()
+        self.assertEqual([tab.page.kind for tab in home.closed], ["people", "photos"])
+        home.reopen(home.closed[0])
+        self.assertEqual(home.active.page.kind, "people")
+        self.assertEqual([tab.page.kind for tab in home.load_closed()], ["photos"])
+        home.new_tab(Page("photo", self.files, photo=self.files[0]), background=True)
+        home.close_tab(2)
+        home.closed[:] = home.load_closed()
+        self.assertEqual(home.closed[-1].page.photo, self.files[0])
+        with patch.object(Path, "is_file", return_value=False):
+            home.reopen()
+        self.assertEqual(home.tabs.count(), 2)
+        self.assertEqual([tab.page.kind for tab in home.load_closed()], ["photos"])
+
     def test_home_layout_and_tabs(self):
         from crustel.ui.home import Page
         win = self.win
@@ -2192,6 +2347,9 @@ class QtGuiTests(TestCase):
         view.move_image(1)
         self.wait_for(view.rotate_right.isEnabled)
         self.assertEqual(photo.scene().items()[0].rotation(), 0)
+        view.move_image(-1)
+        self.wait_for(view.rotate_right.isEnabled)
+        self.assertEqual(photo.scene().items()[0].rotation(), 90)
         self.assertEqual(self.files[0].read_bytes(), original)
 
     def test_single_image_loading_failure_and_recovery(self):
