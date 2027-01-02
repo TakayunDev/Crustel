@@ -3,6 +3,7 @@
 
 """Remove regenerable data from a potentially shared cache directory."""
 
+from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -12,7 +13,8 @@ from zipfile import BadZipFile, ZipFile
 
 from crustel.analysis import category_names
 from crustel.core.config_manager import (
-    ELAN_MODEL, TRANSLATION_MODELS, FACE_DETECTORS, LEGACY_TAG_MODEL, SEMANTIC_MODELS, TAG_MODELS, LauncherSettings, model_repository,
+    DEFAULT_DB_PATH, ELAN_MODEL, TRANSLATION_MODELS, FACE_DETECTORS, LEGACY_TAG_MODEL, SEMANTIC_MODELS,
+    TAG_MODELS, LauncherSettings, model_repository,
 )
 
 
@@ -184,11 +186,13 @@ def _face_database(path):
     expected = {
         "members": "model path size stamp group_id",
         "names": "group_id name",
+        "avatar_names": "group_id name",
         "images": "id model path size stamp face_count",
         "faces": "id image_id ordinal x0 y0 x1 y1 score group_id",
         "meta": "key value",
         "face_rescans": "image_id",
         "face_pins": "group_id face_id",
+        "face_feedback": "face_id trust",
         "face_decisions": "model source target source_face target_face decision",
     }
     try:
@@ -231,6 +235,59 @@ def cache_files(settings: LauncherSettings, kind: str):
                     yield path
     if kind in ("results", "all"):
         yield from _analysis_files(settings, root)
+
+
+def cache_usage(settings: LauncherSettings):
+    """Logical bytes by purpose and file or model. Never follow cache links."""
+    root = settings.cache_path()
+    usage = defaultdict(Counter)
+    if not root.exists():
+        return {}
+    if not _directory(root):
+        raise NotADirectoryError(str(root))
+    files = {
+        "visual_features.npz": "visual",
+        "semantic.sqlite3": "semantic",
+        "avatar_features.sqlite3": "avatars",
+        "face_groups.sqlite3": "faces",
+        "face_thumbnails.sqlite3": "thumbnails",
+        category_names.DATABASE: "translations",
+        "collection.sqlite3": "collection",
+        "collection-state.json": "records",
+    }
+    for db_name in {settings.db_name, DEFAULT_DB_PATH.name}:
+        for model in set(TAG_MODELS) | {LEGACY_TAG_MODEL, settings.tag_model}:
+            path = Path(replace(settings, tag_model=model, db_name=db_name).db_path())
+            files.setdefault(path.name, "tags")
+
+    def add(path, kind, label):
+        try:
+            if not path.is_symlink() and path.is_file():
+                usage[kind][label] += path.stat().st_size
+        except FileNotFoundError:
+            pass  # A temporary file may disappear while scanning.
+
+    for path in root.iterdir():
+        base = re.sub(r"(?<=\.sqlite3)-(wal|shm|journal)$", "", path.name)
+        if base in files:
+            add(path, files[base], path.name)
+        else:
+            archive, _, suffix = path.name.rpartition(".")
+            if files.get(archive) in ("tags", "visual") and re.fullmatch("[a-z0-9_]{8}", suffix):
+                add(path, files[archive], path.name)
+
+    models = root / "models"
+    if _directory(models):
+        def fail(error):
+            raise error
+
+        for directory, folders, filenames in models.walk(on_error=fail):
+            folders[:] = [name for name in folders if _directory(directory / name)]
+            for name in filenames:
+                path = directory / name
+                repo = path.relative_to(models).parts[0]
+                add(path, "models", repo.removeprefix("models--").replace("--", "/"))
+    return dict(usage)
 
 
 def cache_summary(settings, kind):

@@ -15,12 +15,13 @@ from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QString
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
-    QLabel, QLineEdit, QScrollArea, QMenu, QMessageBox, QSizePolicy, QStyle,
+    QLabel, QLineEdit, QScrollArea, QMessageBox, QSizePolicy, QStyle,
     QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 import image_actions
 from image_actions.vrchat import open_world
+from crustel.ui.popup_menu import popup_menu
 from crustel.collection.memory_collection import Card, Collection, scan_library
 from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
 from crustel.collection.discoveries import combo, discover, level
@@ -296,6 +297,7 @@ class FaceNameEdit(QLineEdit):
 
 
 class ViewerPane(QGroupBox):
+    outerHistoryRequested = Signal(bool)
     semantic_progress = Signal(object, object)
     semantic_scope = Signal(object, object, int, str)
     similar = Signal(object)
@@ -304,6 +306,9 @@ class ViewerPane(QGroupBox):
     images_loaded = Signal()
     imageTrashed = Signal(object)
     photoFavoritesChanged = Signal()
+    libraryPhotoChanged = Signal(object)
+    libraryGalleryRequested = Signal(object, str)
+    libraryPersonRequested = Signal(int)
 
     def __init__(self, tasks, classifier):
         super().__init__()
@@ -445,7 +450,9 @@ class ViewerPane(QGroupBox):
         self.category_title = label(muted=True)
         self.category_label = label()
         self.category_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.category_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.category_label.setTextFormat(Qt.RichText)
+        self.category_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.category_label.linkActivated.connect(self.open_current_category)
         self.classifier.categories_changed.connect(self.refresh_category)
 
         self.details = QWidget()
@@ -523,7 +530,7 @@ class ViewerPane(QGroupBox):
         self.face_toggle.setChecked(True)
         self.face_toggle.setFocusPolicy(Qt.NoFocus)
         self.face_toggle.toggled.connect(self.refresh_face_labels)
-        self.photo.faceClicked.connect(self.classifier.open_face)
+        self.photo.faceClicked.connect(self.open_photo_face)
         self.rotation_controls = row(self.face_toggle, self.rotate_left, self.rotate_right)
         self.rotation_controls.setEnabled(False)
         self.photo.readyChanged.connect(self.rotation_controls.setEnabled)
@@ -549,8 +556,23 @@ class ViewerPane(QGroupBox):
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.prev_image = button("‹", lambda: self.move_image(-1))
         self.next_image = button("›", lambda: self.move_image(1))
+        for control in (self.prev_image, self.next_image):
+            control.setProperty("photoArrow", True)
         self.find_btn = button("", self.find)
         outer = QVBoxLayout(self)
+        self.library_photo = False
+        self.photo_name = label()
+        self.photo_name.setTextFormat(Qt.PlainText)
+        self.photo_name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.photo_like = button("♡", self.toggle_photo_favorite)
+        self.photo_like.setObjectName("photoLike")
+        self.photo_info = IconButton("info")
+        self.photo_info.setCheckable(True)
+        self.photo_close = button("×", self.switch_mode)
+        self.photo_close.setObjectName("photoClose")
+        self.photo_header = row(self.photo_name, self.photo_like, self.photo_info, self.photo_close)
+        self.photo_header.hide()
+        outer.addWidget(self.photo_header)
         self.normal_view = QWidget()
         outer.addWidget(self.normal_view)
         layout = QVBoxLayout(self.normal_view)
@@ -581,10 +603,13 @@ class ViewerPane(QGroupBox):
         self.view_modes = row(self.photo_mode, self.avatar_mode)
         self.view_modes.layout().setSpacing(2)
         self.view_modes.hide()
-        content.addWidget(row(self.crumb, self.world_input, self.analysis_count,
-                              self.analysis_remaining, self.crumb_count, self.view_modes, self.sort_btn))
+        crumb_row = row(self.crumb, self.world_input, self.analysis_count,
+                        self.analysis_remaining, self.crumb_count, self.view_modes, self.sort_btn)
+        content.addWidget(crumb_row)
         content.addWidget(self.notice)
-        content.addWidget(self.details)
+        self.info_row = row(self.details)
+        self.photo_info.toggled.connect(self.info_row.setVisible)
+        content.addWidget(self.info_row)
         content.addWidget(self.stack, 1)
         body.addLayout(content, 1)
         layout.addLayout(body, 1)
@@ -592,7 +617,12 @@ class ViewerPane(QGroupBox):
         layout.addWidget(self.semantic_status)
         layout.addWidget(row(self.status, self.world_btn, self.prev_image, self.next_image,
                              self.find_btn, self.zoom_controls, self.rotation_controls))
-        self.log.add_to(layout)
+        logs = QWidget()
+        log_layout = QVBoxLayout(logs)
+        log_layout.setContentsMargins(0, 0, 0, 0)
+        self.log.add_to(log_layout)
+        layout.addWidget(logs)
+        self.professional_controls = (toolbar, crumb_row, logs, self.manual, *self.navigation.values())
         for key, callback in [("Alt+Left", self.navigate_back), ("Alt+Right", self.navigate_forward),
                               ("Left", lambda: self.move_image(-1)), ("Right", lambda: self.move_image(1)),
                               ("Esc", self.switch_mode)]:
@@ -601,6 +631,28 @@ class ViewerPane(QGroupBox):
                 shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
         self.refresh_language()
+
+    def open_photo_face(self, group):
+        if self.library_photo:
+            self.libraryPersonRequested.emit(group)
+        else:
+            self.classifier.open_face(group)
+
+    def set_library_photo(self, enabled):
+        if self.library_photo == enabled:
+            return
+        self.library_photo = enabled
+        for widget in self.professional_controls:
+            widget.setVisible(not enabled)
+        self.photo_header.setVisible(enabled)
+        self.info_row.setVisible(not enabled or self.photo_info.isChecked())
+        self.setTitle("" if enabled else t("viewer.title"))
+        self.refresh_photo_style()
+
+    def refresh_photo_style(self):
+        from crustel.ui.library_chrome import photo_style
+        self.setStyleSheet(photo_style(QApplication.palette().window().color().lightness() < 128)
+                           if self.library_photo else "")
 
     def open_selected_avatar(self):
         pane = self.classifier
@@ -650,7 +702,10 @@ class ViewerPane(QGroupBox):
             button = event.button()
             if button in (Qt.BackButton, Qt.ForwardButton):
                 if kind != QEvent.MouseButtonRelease:
-                    if button == Qt.BackButton:
+                    forward = button == Qt.ForwardButton
+                    if not (self.forward if forward else self.history):
+                        self.outerHistoryRequested.emit(forward)
+                    elif button == Qt.BackButton:
                         self.navigate_back()
                     else:
                         self.navigate_forward()
@@ -663,7 +718,10 @@ class ViewerPane(QGroupBox):
         self.avatar_mode.setText(t("faces.edit"))
         self.sync_analysis_count()
         self.zoom_controls.refresh_language()
-        self.setTitle(t("viewer.title"))
+        self.setTitle("" if self.library_photo else t("viewer.title"))
+        self.photo_info.describe("viewer.metadata")
+        self.photo_close.setToolTip(t("common.back"))
+        self.photo_like.setToolTip(t("memory.favorites"))
         self.back_btn.describe("common.back")
         self.update_sort_label()
         self.next_btn.describe("common.forward")
@@ -748,7 +806,7 @@ class ViewerPane(QGroupBox):
         folders = self.mode == "folders"
         keys = ("folder", "count", "taken") if folders else ("filename", "taken", "modified", "size")
         current = self.folder_order if folders else self.photo_order
-        menu = QMenu(self)
+        menu = popup_menu(self)
         for key in keys:
             if menu.actions():
                 menu.addSeparator()
@@ -791,6 +849,8 @@ class ViewerPane(QGroupBox):
         self.groups = dict(sorted(self.groups.items(), key=rank, reverse=self.folder_order.startswith("-")))
 
     def order_photos(self, *, keep=True):
+        if self.library_photo:
+            return  # Keep the originating gallery's order, including similarity ranking.
         if (not self.photo_order or not self.image_files or self.mode in CARD_MODES
                 or self._search_result_badges):
             return
@@ -993,6 +1053,10 @@ class ViewerPane(QGroupBox):
             self.reveal_timer.start(16)
 
     def go(self, mode, files, number=0, folder=None, badges=None, tags=()):
+        if self.library_photo and mode == "grid":
+            caption = self.classifier.category_path(folder) if isinstance(folder, tuple) else str(folder or "")
+            self.libraryGalleryRequested.emit(files, caption or " · ".join(tags))
+            return
         if self.image_files or self.mode in SHELVES or self._result_tags:
             self.history.append(self.snapshot())
             self.history = self.history[-40:]
@@ -1117,17 +1181,18 @@ class ViewerPane(QGroupBox):
         if self.mode != mode and self.all_image_files:
             self.go(mode, [])
 
-    def shelf_cards(self):
+    def shelf_cards(self, mode=None):
+        mode = mode or self.mode
         library = self.collection
-        if self.mode == "memories":
+        if mode == "memories":
             cards = library.memories(self.all_image_files)
-        elif self.mode == "worlds":
+        elif mode == "worlds":
             cards = library.atlas()
-        elif self.mode == "awards":
+        elif mode == "awards":
             cards = library.awards(self.all_image_files, self._tag_index)
         else:
             cards = self.folder_cards(self.groups)
-            if self.mode == "favorites":
+            if mode == "favorites":
                 cards += library.atlas() + library.memories(self.all_image_files)
                 cards += library.awards(self.all_image_files, self._tag_index)
                 cards = [card for card in cards if card.key in library.favorites]
@@ -1143,6 +1208,7 @@ class ViewerPane(QGroupBox):
         liked = "photo:" + str(self.image_files[self.current_idx]) in self.collection.favorites
         self.favorite_btn.setChecked(liked)
         self.favorite_btn.setText("♥" if liked else "♡")
+        self.photo_like.setText(self.favorite_btn.text())
 
     def toggle_photo_favorite(self):
         if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
@@ -1246,7 +1312,17 @@ class ViewerPane(QGroupBox):
             self.grid.setItemDelegate(self.card_delegate if folders else self.grid.thumbnails)
             grid_size = QSize(184, 178) if folders else QSize(150, self.thumbnail_height)
             self.grid.set_thumbnail_layout(grid_size, cards=folders, fit_width=self.mode not in SHELVES)
-            self.grid.images.replace(items, cards=self.cards if folders else None)
+            model = self.grid.images
+            # A metadata refresh must not cancel the current folder slideshow or
+            # invalidate the item token held by in-flight thumbnail requests.
+            if (self.mode == "folders" and model.cards and model.items == items
+                    and all(old.folder and old.key == new.key and old.paths == new.paths
+                            for old, new in zip(model.cards, self.cards))):
+                model.cards = self.cards
+                model.folders = [card.paths for card in self.cards]
+                model.dataChanged.emit(model.index(0), model.index(len(items) - 1))
+            else:
+                model.replace(items, cards=self.cards if folders else None)
             self.grid.select(self.current_idx)
         if single or self.current_idx < 0:
             self.select(self.current_idx)
@@ -1270,7 +1346,8 @@ class ViewerPane(QGroupBox):
             self.notice.announce(t("memory.failed"))
             return
         book = library.state["hunt"]
-        grid.show_xp(index, xp, combo(book))
+        if grid is not None:
+            grid.show_xp(index, xp, combo(book))
         self.grid.viewport().update()
         self.explored.emit()
         if self.mode == "awards":
@@ -1281,7 +1358,7 @@ class ViewerPane(QGroupBox):
                 text += f"  +{len(new)-2}"
             if level(book) > level(previous):
                 message = f"★  Lv.{level(previous)} → Lv.{level(book)}    +{xp} XP"
-                self.level_toast.present(grid.window(), message + ("\n" + text if text else ""))
+                self.level_toast.present((grid or self).window(), message + ("\n" + text if text else ""))
             else:
                 self.notice.announce(f"★  Lv.{level(book)}    {text}    +{xp} XP", celebrate=True)
 
@@ -1314,6 +1391,12 @@ class ViewerPane(QGroupBox):
             text = t("viewer.image_status", idx=number + 1, total=len(self.image_files),
                      path=self.image_files[number].name)
         self.status.setText(text)
+        if self.library_photo and self.mode == "single" and number >= 0:
+            path = self.image_files[number]
+            self.photo_name.setText(path.name)
+            self.photo_name.setToolTip(str(path))
+            self.status.setText(f"{number + 1:,}  /  {len(self.image_files):,}")
+            self.libraryPhotoChanged.emit(path)
         if self.mode == "worlds" and not self.collection.ready:
             self.show_index_progress(self.scan_id, self.scan_count)
         self.status.setToolTip(str(self.image_files[number]) if number >= 0 and self.mode not in CARD_MODES else text)
@@ -1328,6 +1411,9 @@ class ViewerPane(QGroupBox):
                 self.grid.select(number)
 
     def switch_mode(self):
+        if self.library_photo and self.mode == "single":
+            self.outerHistoryRequested.emit(False)
+            return
         if self.mode in CARD_MODES:
             self._on_folder_filter_changed()
         elif self.current_idx >= 0:
@@ -1440,7 +1526,7 @@ class ViewerPane(QGroupBox):
 
     def context(self, number, pos):
         if self.mode in CARD_MODES and not self.is_photo_card(number):
-            menu = QMenu(self)
+            menu = popup_menu(self)
             menu.addAction(t("viewer.ctx_open_folder"), lambda: self.open_at(number))
             menu.exec(pos)
             menu.deleteLater()
@@ -1936,6 +2022,10 @@ class ViewerPane(QGroupBox):
             self.layout_tags()
             self.tags.verticalScrollBar().setValue(scroll)
 
+    def open_current_category(self):
+        if self.mode not in CARD_MODES and 0 <= self.current_idx < len(self.image_files):
+            self.classifier.open_category(self.image_files[self.current_idx])
+
     def refresh_category(self):
         if isinstance(self.folder, tuple) and not self._result_tags:
             title = self.classifier.category_path(self.folder)
@@ -1946,7 +2036,7 @@ class ViewerPane(QGroupBox):
             location = self.classifier.locations.get(self.image_files[self.current_idx])
         text = self.classifier.category_path(location[:2]) if location else ""
         self.category_title.setVisible(bool(text))
-        self.category_label.setText(text)
+        self.category_label.setText(f'<a href="category">{escape(text)}</a>' if text else "")
         self.category_label.setToolTip(text)
         self.category_label.setVisible(bool(text))
 
@@ -2032,7 +2122,7 @@ class ViewerPane(QGroupBox):
                 self.photo_job = job
 
     def show_decoded(self, path, image):
-        self.photo.show_image(image, self.visible_faces(path))
+        self.photo.show_image(image, self.visible_faces(path), path=path)
         # Avoid starting speculative reads while the user holds an arrow key.
         self.prefetch_timer.start(70)
 

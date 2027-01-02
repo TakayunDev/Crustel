@@ -13,6 +13,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPain
 from PySide6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
+from crustel.ui.popup_menu import popup_menu, submenu
 from crustel.core.i18n_manager import get_language, t
 from crustel.ui.image_grid import decode
 
@@ -86,7 +87,16 @@ class IconButton(QPushButton):
             p.setRenderHint(QPainter.Antialiasing)
             p.translate(15, 15)
             p.setPen(QPen(self.palette().buttonText().color(), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            if self.symbol == "search":
+            if self.symbol == "home":
+                p.drawPolyline([QPoint(x, y) for x, y in [(-9, 0), (0, -8), (9, 0)]])
+                p.drawPolyline([QPoint(x, y) for x, y in [(-7, -1), (-7, 8), (-2, 8), (-2, 2),
+                                                          (2, 2), (2, 8), (7, 8), (7, -1)]])
+            elif self.symbol == "filter":
+                for y, x in ((-5, -3), (5, 3)):
+                    p.drawLine(-9, y, x - 3, y)
+                    p.drawLine(x + 3, y, 9, y)
+                    p.drawEllipse(QPoint(x, y), 3, 3)
+            elif self.symbol == "search":
                 p.drawEllipse(-8, -8, 12, 12)
                 p.drawLine(3, 3, 8, 8)
             elif self.symbol in ("rotate_left", "rotate_right"):
@@ -476,7 +486,7 @@ def open_default(path):
 
 def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None,
                open_viewer=None, file_action=None, face_actions=()):
-    menu = QMenu(parent)
+    menu = popup_menu(parent, QMenu(parent))
     for title, callback in face_actions:
         menu.addAction(title, callback)
     if face_actions:
@@ -484,14 +494,14 @@ def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None,
     menu.addAction(t("viewer.copy_image"), lambda: parent.tasks.run(
         partial(decode, path), QGuiApplication.clipboard().setImage))
     menu.addAction(t("viewer.ctx_find_similar"), lambda: similar(path))
-    opening = menu.addMenu(t("common.open"))
+    opening = submenu(menu, t("common.open"))
     if open_viewer:
         opening.addAction(t("picker.open_in_viewer"), open_viewer)
     opening.addAction(t("viewer.open_default"), lambda: invoke(parent, partial(open_default, path)))
     for title, callback in image_actions.menu_items(path):
         opening.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
     if extra:
-        related = menu.addMenu(t("viewer.related"))
+        related = submenu(menu, t("viewer.related"))
         for title, callback in extra:
             related.addAction(title, callback)
     if file_action:

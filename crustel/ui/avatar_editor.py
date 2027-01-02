@@ -8,18 +8,21 @@ from functools import partial
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QMimeData, QTimer, Qt, Signal
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QAbstractItemView, QCheckBox, QDialog, QMenu, QSlider, QVBoxLayout, QWidget,
+    QApplication, QAbstractItemView, QCheckBox, QLineEdit, QSlider, QVBoxLayout, QWidget,
+    QTreeWidget, QTreeWidgetItem, QHeaderView,
 )
 
-from crustel.analysis import face_groups
+from crustel.ui.popup_menu import popup_menu
+from crustel.analysis import avatar_matching, face_groups
 from crustel.analysis.face_query import name_key
 from crustel.core.i18n_manager import t
 from crustel.ui.image_grid import ImageGrid, ImageList, Photo, decode
-from crustel.ui.qt_support import button, label, row
+from crustel.ui.face_pages import FacePage, face_workspace
+from crustel.ui.qt_support import ThemedComboBox, button, label, row
 
 
 def preview_photo(parent, tasks, title, path, faces):
-    dialog = QDialog(parent)
+    dialog = FacePage(parent)
     dialog.setWindowTitle(title)
     dialog.resize(960, 700)
     layout = QVBoxLayout(dialog)
@@ -40,11 +43,14 @@ def preview_photo(parent, tasks, title, path, faces):
                 photo.show_image(image, faces)
 
     job = tasks.run(partial(decode, path), loaded, lambda error: loaded(None))
-    dialog.exec()
-    closed = True
-    if job is not None:
-        job.cancel()
-    dialog.deleteLater()
+
+    def close(result):
+        nonlocal closed
+        closed = True
+        if job is not None:
+            job.cancel()
+
+    dialog.present(close)
 
 
 class SelectionList(ImageList):
@@ -59,10 +65,14 @@ class SelectionList(ImageList):
 class SelectionGrid(ImageGrid):
     model_class = SelectionList
     undoRequested = Signal()
+    redoRequested = Signal()
     dragStarted = Signal()
     dragFinished = Signal()
 
     def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Redo) or (event.key() == Qt.Key_Y and event.modifiers() == Qt.ControlModifier):
+            self.redoRequested.emit()
+            return
         if event.matches(QKeySequence.Undo):
             self.undoRequested.emit()
             return
@@ -87,14 +97,218 @@ class SelectionGrid(ImageGrid):
             drag.deleteLater()
 
 
+class AvatarTargetReview(FacePage):
+    """Choose individual unsorted detections whose best match is this avatar."""
+
+    def __init__(self, editor, source, target, candidates):
+        super().__init__(editor)
+        self.pane = editor.pane
+        self.target = target
+        albums = editor.albums
+        self.faces = {f.id: (path, f) for path in albums[source][1]
+                      for f in albums.faces.get(path, ()) if f.group == source}
+        self.candidates = sorted((c for c in candidates if c.target == target),
+                                 key=lambda c: (not c.automatic, -c.score))
+        title = f"{self.pane.avatar_title(target)}  #{target}"
+        self.setWindowTitle(f"{t('faces.for_avatar')} · {title}")
+        self.resize(850, 720)
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(f"{self.pane.avatar_title(source)}  →  {title}", heading=True))
+        samples = [(path, f) for path in albums[target][1] for f in albums.faces.get(path, ())
+                   if f.group == target]
+        samples.sort(key=lambda pair: pair[1].id != albums.pins.get(target))
+        self.samples = samples[:4]
+        self.references = ImageGrid(self.pane.tasks, size=88)
+        self.references.fit_width = False
+        self.references.setFixedHeight(150)
+        self.references.images.replace([(t("faces.reference"), (path, face.box, True))
+                                        for path, face in self.samples])
+        self.references.doubleClicked.connect(lambda index: self.open_photo(*self.samples[index.row()]))
+        layout.addWidget(self.references)
+        auto = sum(c.automatic for c in self.candidates)
+        review = len(self.candidates) - auto
+        self.include_review = QCheckBox(f"{t('faces.include_review')} ({review})")
+        self.include_review.setEnabled(bool(review))
+        self.include_review.setChecked(not auto and bool(review))
+        self.include_review.toggled.connect(self.refresh)
+        layout.addWidget(row(label(f"{t('faces.suggest_auto')} ({auto})"), self.include_review, None,
+                             button(t("faces.select_auto"), self.select_auto),
+                             button(t("faces.clear_all"), self.clear_selection)))
+        self.preview = SelectionGrid(self.pane.tasks, size=138, multiple=True)
+        self.preview.setSelectionMode(QAbstractItemView.MultiSelection)
+        self.preview.setDragEnabled(False)
+        self.preview.doubleClicked.connect(
+            lambda index: self.open_photo(*self.faces[self.visible[index.row()].face_id]))
+        layout.addWidget(self.preview, 1)
+        self.count = label()
+        self.confirm = button(t("faces.move_checked"), self.accept, True)
+        layout.addWidget(row(self.count, None, button(t("common.cancel"), self.reject), self.confirm))
+        self.visible = []
+        self.preview.selectionModel().selectionChanged.connect(self.update_count)
+        self.refresh()
+
+    def open_photo(self, path, face):
+        title = f"{self.pane.avatar_title(face.group)}  #{face.id}"
+        preview_photo(self, self.pane.tasks, title, path, [(face.box, title, face.group)])
+
+    def refresh(self):
+        keep = self.selected().get(self.target, set())
+        self.visible = [c for c in self.candidates if c.automatic or self.include_review.isChecked()]
+        items = []
+        for c in self.visible:
+            path, face = self.faces[c.face_id]
+            kind = t("faces.suggest_auto" if c.automatic else "faces.suggest_review")
+            items.append((f"{kind}  {c.score:.1%}\n#{face.id}", (path, face.box, True)))
+        self.preview.images.replace(items)
+        self.select_ids(keep)
+
+    def select_ids(self, ids):
+        selection = QItemSelection()
+        for i, c in enumerate(self.visible):
+            if c.face_id in ids:
+                index = self.preview.images.index(i)
+                selection.select(index, index)
+        self.preview.selectionModel().select(selection, QItemSelectionModel.ClearAndSelect)
+        self.update_count()
+
+    def select_auto(self):
+        self.select_ids({c.face_id for c in self.visible if c.automatic})
+
+    def clear_selection(self):
+        self.preview.clearSelection()
+
+    def update_count(self):
+        count = len(self.preview.selectedIndexes())
+        self.count.setText(t("faces.selected_count", count=count) if self.visible else t("common.no_result"))
+        self.confirm.setEnabled(count > 0)
+
+    def selected(self):
+        ids = {self.visible[i.row()].face_id for i in self.preview.selectedIndexes()}
+        return {self.target: ids} if ids else {}
+
+    def dispose(self):
+        self.references.images.replace([])
+        self.preview.images.replace([])
+        self.deleteLater()
+
+
+class AvatarReview(FacePage):
+    """Review individual detections before one reversible multi-target move."""
+
+    def __init__(self, editor, source, candidates):
+        super().__init__(editor)
+        self.setWindowTitle(t("faces.reassign"))
+        self.resize(700, 640)
+        self.pane = editor.pane
+        self.albums = editor.albums
+        self.source = source
+        self.faces = {f.id: (path, f) for path in self.albums[source][1]
+                      for f in self.albums.faces.get(path, ()) if f.group == source}
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(f"{self.pane.avatar_title(source)}  #{source}", heading=True))
+        auto = sum(c.automatic for c in candidates)
+        layout.addWidget(label(t("faces.reassign_summary", auto=auto, review=len(candidates)-auto,
+                                 skipped=len(self.faces)-len(candidates))))
+        self.preview = ImageGrid(self.pane.tasks, size=128)
+        self.preview.setFixedHeight(192)
+        self.preview.doubleClicked.connect(self.open_photo)
+        layout.addWidget(self.preview)
+        layout.addWidget(row(button(t("faces.select_auto"), lambda: self.check("auto")),
+                             button(t("faces.select_all"), lambda: self.check("all")),
+                             button(t("faces.clear_all"), lambda: self.check("none")), None))
+        self.listing = QTreeWidget()
+        self.listing.setRootIsDecorated(False)
+        self.listing.setUniformRowHeights(True)
+        self.listing.setHeaderLabels([t("faces.suggest_kind"), "ID", t("faces.move_to"),
+                                      t("faces.suggest_score"), t("faces.gap")])
+        self.listing.header().setStretchLastSection(False)
+        for column in range(5):
+            self.listing.header().setSectionResizeMode(column, QHeaderView.Stretch if column == 2
+                                                      else QHeaderView.ResizeToContents)
+        layout.addWidget(self.listing)
+        self.count = label()
+        self.confirm = button(t("faces.move_checked"), self.accept, True)
+        layout.addWidget(row(self.count, None, button(t("common.cancel"), self.reject), self.confirm))
+        self.rows = []
+        by_id = {c.face_id: c for c in candidates}
+        for fid in [*by_id, *(i for i in self.faces if i not in by_id)]:
+            c = by_id.get(fid)
+            if c:
+                text = t("faces.suggest_auto" if c.automatic else "faces.suggest_review")
+                target = f"{self.pane.avatar_title(c.target)}  #{c.target}"
+                item = QTreeWidgetItem([text, f"#{fid}", target, f"{c.score:.1%}", f"{c.gap:.1%}"])
+                item.setCheckState(0, Qt.Checked if c.automatic else Qt.Unchecked)
+                self.rows.append((item, c))
+            else:
+                item = QTreeWidgetItem([t("faces.unmatched"), f"#{fid}", "—"])
+            item.setData(0, Qt.UserRole, fid)
+            self.listing.addTopLevelItem(item)
+        self.by_id = by_id
+        self.listing.currentItemChanged.connect(self.show_pair)
+        self.listing.itemChanged.connect(self.update_count)
+        self.listing.setCurrentItem(self.listing.topLevelItem(0))
+        self.update_count()
+
+    def dispose(self):
+        self.preview.images.replace([])
+        self.deleteLater()
+
+    def show_pair(self, item, previous):
+        if item is None:
+            return
+        fid = item.data(0, Qt.UserRole)
+        path, face = self.faces[fid]
+        self.originals = [(path, face.box)]
+        items = [(f"#{fid}", (path, face.box, True))]
+        candidate = self.by_id.get(fid)
+        if candidate:
+            group = candidate.target
+            covers = self.albums.covers[group]
+            pin = self.albums.pins.get(group)
+            if pin:
+                covers = [(p, f.box) for p in self.albums[group][1] for f in self.albums.faces[p]
+                          if f.id == pin] or covers
+            path, box = covers[0]
+            self.originals.append((path, box))
+            items.append((self.pane.avatar_title(group), (path, box, True)))
+        self.preview.images.replace(items)
+
+    def open_photo(self, index):
+        path, box = self.originals[index.row()]
+        title = index.data()
+        preview_photo(self, self.pane.tasks, title, path, [(box, title, self.source)])
+
+    def check(self, mode):
+        self.listing.blockSignals(True)
+        for item, c in self.rows:
+            selected = mode == "all" or (mode == "auto" and c.automatic)
+            item.setCheckState(0, Qt.Checked if selected else Qt.Unchecked)
+        self.listing.blockSignals(False)
+        self.update_count()
+
+    def selected(self):
+        batches = {}
+        for item, c in self.rows:
+            if item.checkState(0) == Qt.Checked:
+                batches.setdefault(c.target, set()).add(c.face_id)
+        return batches
+
+    def update_count(self):
+        count = sum(map(len, self.selected().values()))
+        self.count.setText(t("faces.selected_count", count=count))
+        self.confirm.setEnabled(count > 0)
+
+
 class AvatarEditor(QWidget):
     finished = Signal()
+    groupChanged = Signal(int)
 
-    def __init__(self, pane, group):
+    def __init__(self, pane, group, *, embedded=False):
         super().__init__()
         self.pane = pane
         self.job = None
         self.history = []
+        self.future = []
         self.pending = None
         self.albums = None
         self.choices = []
@@ -104,12 +318,27 @@ class AvatarEditor(QWidget):
         self.batches = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout = face_workspace(self, layout)
+        if embedded:
+            layout.setSpacing(4)
         self.title = label()
         self.title.setMinimumWidth(0)
         self.title.setWordWrap(True)
+        self.title.setTextFormat(Qt.PlainText)
+        self.title.setCursor(Qt.IBeamCursor)
+        self.title.setToolTip(t("faces.avatar_name") + " (F2)")
+        self.name_field = QLineEdit()
+        self.name_field.setPlaceholderText(t("faces.avatar_name"))
+        self.name_field.setToolTip(t("faces.avatar_name_hint"))
+        self.name_field.hide()
+        self.name_field.editingFinished.connect(self.finish_name)
         self.undo = button("↶  Ctrl+Z", self.revert)
         self.undo.setToolTip(t("faces.review_undo"))
         self.undo.setEnabled(False)
+        self.redo = button("↷  Ctrl+Y", self.redo_edit)
+        self.redo.setToolTip(t("faces.redo"))
+        self.redo.setAccessibleName(t("faces.redo"))
+        self.redo.setEnabled(False)
         self.full = QCheckBox(t("faces.full_photo"))
         self.full.toggled.connect(self.change_view)
         self.photos = button(t("faces.photos"), self.finished.emit)
@@ -119,11 +348,17 @@ class AvatarEditor(QWidget):
         editing.setChecked(True)
         modes = row(self.photos, editing)
         modes.layout().setSpacing(2)
-        layout.addWidget(row(self.title, modes, self.full, self.undo))
+        self.selector = ThemedComboBox() if embedded else None
+        if embedded:
+            self.selector.setAccessibleName(t("faces.manage_avatars"))
+            self.selector.activated.connect(lambda i: self.follow_selection(self.selector.itemData(i)))
+            editing.hide()
+        layout.addWidget(row(*([self.selector] if embedded else []), self.title, self.name_field,
+                             modes, self.full, self.undo, self.redo))
         self.hint = label(t("faces.edit_hint"), muted=True)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
-        self.grid = SelectionGrid(pane.tasks, size=144, multiple=True)
+        self.grid = SelectionGrid(pane.tasks, size=112 if embedded else 144, multiple=True)
         self.grid.setDragEnabled(True)
         self.grid.setDefaultDropAction(Qt.MoveAction)
         self.grid.setDragDropMode(QAbstractItemView.DragOnly)
@@ -145,13 +380,18 @@ class AvatarEditor(QWidget):
         self.grid.dragFinished.connect(self.hide_targets)
         self.manual = button(t("faces.select_similar"), self.manual_mode)
         self.suggest = button(t("faces.auto_split"), self.propose)
+        self.merge = button(t("faces.merge_avatars"), self.merge_avatars)
         for tab in (self.manual, self.suggest):
             tab.setCheckable(True)
             tab.setAutoExclusive(True)
         self.manual.setChecked(True)
         self.clear = button(t("faces.deselect"), self.reset_selection)
         self.coverage = label(muted=True)
-        layout.addWidget(row(self.manual, self.suggest, self.coverage, None, self.clear))
+        self.rename_avatar = button(t("faces.avatar_name"), self.edit_name)
+        self.for_avatar = button(t("faces.for_avatar"), lambda: self.review_unsorted(self.group))
+        self.reassign = button(t("faces.reassign"), self.review_unsorted)
+        self.rename_avatar.setToolTip(t("faces.avatar_name") + " (F2)")
+        layout.addWidget(row(self.manual, self.suggest, self.merge, self.coverage, None, self.for_avatar, self.reassign))
         self.prompt = label(t("faces.choose_reference"), muted=True)
         self.prompt.setWordWrap(True)
         layout.addWidget(self.prompt)
@@ -198,14 +438,18 @@ class AvatarEditor(QWidget):
         self.count.setWordWrap(True)
         self.confirm = button("＋ " + t("faces.split"), self.save, True)
         self.move = button(t("faces.move_to"), self.choose_target)
-        layout.addWidget(row(self.count, None, self.move, self.confirm))
-        self.face_viewport = pane.face_strip.viewport()
-        self.previous_drops = self.face_viewport.acceptDrops()
-        for widget in (self.targets.viewport(), self.confirm, self.face_viewport):
+        layout.addWidget(row(self.count, self.clear, None, self.rename_avatar, self.move, self.confirm))
+        self.face_viewport = None if embedded else pane.face_strip.viewport()
+        drops = [self.targets.viewport(), self.confirm]
+        if self.face_viewport is not None:
+            self.previous_drops = self.face_viewport.acceptDrops()
+            drops.append(self.face_viewport)
+        for widget in drops:
             widget.setAcceptDrops(True)
             widget.installEventFilter(self)
         self.grid.selectionModel().selectionChanged.connect(self.update_count)
         self.grid.undoRequested.connect(self.revert)
+        self.grid.redoRequested.connect(self.redo_edit)
         # Don't reorder the grid between the two clicks of a double click.
         self.reference_timer = QTimer(self)
         self.reference_timer.setSingleShot(True)
@@ -213,14 +457,43 @@ class AvatarEditor(QWidget):
         self.grid.dragStarted.connect(self.reference_timer.stop)
         self.grid.clicked.connect(self.schedule_reference)
         self.grid.selectionModel().selectionChanged.connect(self.reference_timer.stop)
-        for key, callback in (("Ctrl+Z", self.revert), ("Esc", self.finished.emit)):
-            shortcut = QShortcut(QKeySequence(key), self)
+        for key, callback in (("Ctrl+Z", self.revert), ("Ctrl+Y", self.redo_edit), ("Esc", self.finished.emit)):
+            shortcut = QShortcut(QKeySequence(key), self.face_pages.widget(0))
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
+        self.title.installEventFilter(self)
+        self.name_field.installEventFilter(self)
         self.load(group)
         pane.faces_changed.connect(self.sync)
-        pane.avatar_selected.connect(self.follow_selection)
+        if not embedded:
+            pane.avatar_selected.connect(self.follow_selection)
         pane.face_load_failed.connect(self.finished.emit)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_F2 and not event.modifiers():
+            if not event.isAutoRepeat():
+                self.rename_avatar.click()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def edit_name(self):
+        if not self.can_edit() or self.name_field.isVisible():
+            return
+        self.name_field.setText(self.pane.avatar_name(self.group))
+        self.title.hide()
+        self.name_field.show()
+        self.name_field.setFocus()
+        self.name_field.selectAll()
+
+    def finish_name(self, *, cancel=False):
+        if self.name_field.isHidden():
+            return
+        name = self.name_field.text().strip()
+        self.name_field.hide()
+        self.title.show()
+        if not cancel:
+            self.pane.save_avatar_name(self.albums, self.group, name)
 
     def populate(self, scores):
         self.scores = scores
@@ -253,6 +526,11 @@ class AvatarEditor(QWidget):
         self.adjust.setEnabled(ready and changed and 0 < count < len(self.choices))
         self.commit.setEnabled(ready and not changed)
         self.undo.setEnabled(bool(self.history) and self.job is None)
+        self.redo.setEnabled(bool(self.future) and self.job is None)
+        can_review = self.job is None and not self.recalculate.isActive()
+        self.merge.setEnabled(can_review and len(self.groups) > 1)
+        self.reassign.setEnabled(can_review)
+        self.for_avatar.setEnabled(can_review)
 
     def manual_mode(self):
         self.cancel_job()
@@ -341,6 +619,7 @@ class AvatarEditor(QWidget):
         self.coverage.setText(t("faces.feature_count", count=count, total=len(self.choices)))
 
     def load(self, group, *, focus=True):
+        self.finish_name(cancel=True)
         self.coverage.clear()
         self.cancel_job()
         self.cached_vectors = None
@@ -352,10 +631,7 @@ class AvatarEditor(QWidget):
         self.names = {g: albums[g][0] for g in self.groups}
         self.hide_targets()
         self.destinations = self.groups[1:]
-        self.targets.images.replace([(f"#{g} · {len(albums[g][1])}", albums.covers[g][0])
-                                     for g in self.destinations])
-        self.title.setTextFormat(Qt.PlainText)
-        self.title.setText(f"{self.pane.face_title(group)}  #{group}  ·  {len(albums[group][1]):,} {t('worker.unit')}")
+        self.refresh_names()
         self.anchor = None
         self.distances = []
         self.batches = []
@@ -366,13 +642,64 @@ class AvatarEditor(QWidget):
         self.update_controls()
         self.populate({})
         self.grid.scrollToTop()
+        self.groupChanged.emit(group)
         if focus:
             self.grid.setFocus()
+
+    def refresh_names(self):
+        self.cancel_ranking()
+        self.destination_scores = {}
+        group = self.group
+        self.aliases = {g: self.pane.avatar_name(g) for g in self.groups}
+        if self.selector is not None:
+            self.selector.clear()
+            for g in sorted(self.groups, key=lambda g: (self.pane.has_custom_avatar_name(g), g)):
+                self.selector.addItem(f"{self.aliases[g] or self.pane.face_title(g)}  #{g}", g)
+            self.selector.setCurrentIndex(self.selector.findData(group))
+            self.selector.setVisible(len(self.groups) > 1)
+        self.unsorted = next((g for g in self.groups if avatar_matching.unsorted(self.aliases[g])), None)
+        # A person may still have one original group without an avatar name.
+        unnamed = [g for g, alias in self.aliases.items() if not alias.strip()]
+        self.candidate_source = self.unsorted
+        if self.unsorted is None and len(unnamed) == 1:
+            self.candidate_source = unnamed[0]
+        self.for_avatar.setVisible(self.candidate_source is not None and self.candidate_source != group
+                                   and not avatar_matching.unsorted(self.aliases[group]))
+        self.for_avatar.setToolTip(f"{self.pane.avatar_title(group)}  #{group}")
+        self.reassign.setVisible(self.unsorted is not None and any(
+            not avatar_matching.unsorted(alias) for alias in self.aliases.values()))
+        self.destinations.sort(key=self.pane.has_custom_avatar_name)
+        self.update_targets()
+        if len(self.destinations) > 1:
+            def ready(scores):
+                if self.rank_job is job:
+                    self.rank_job = None
+                    self.destination_scores = scores
+
+            self.rank_job = job = self.pane.tasks.run(
+                partial(face_groups.avatar_destination_scores, self.pane.settings, self.albums, group),
+                ready, lambda error: ready({}))
+        self.title.setText(f"✎  {self.pane.avatar_title(group)}  #{group}  ·  "
+                           f"{len(self.albums[group][1]):,} {t('worker.unit')}")
+
+    def cancel_ranking(self):
+        job = getattr(self, "rank_job", None)
+        self.rank_job = None
+        if job is not None:
+            job.cancel()
+
+    def update_targets(self):
+        self.targets.images.replace([(f"{self.aliases[g]} #{g} · {len(self.albums[g][1])}".strip(),
+                                      self.albums.covers[g][0]) for g in self.destinations])
 
     def sync(self):
         if self.albums is self.pane.face_groups:
             if any(g not in self.albums or self.albums[g][0] != name for g, name in self.names.items()):
                 self.finished.emit()
+            elif any(self.pane.avatar_name(g) != alias for g, alias in self.aliases.items()):
+                self.future.clear()
+                self.redo.setEnabled(False)
+                self.refresh_names()
             return
         group = self.pending
         self.pending = None
@@ -392,6 +719,18 @@ class AvatarEditor(QWidget):
 
     def show_targets(self):
         if self.destinations:
+            # Freeze the order for the entire drag, including when ranking finishes late.
+            rows = [self.destination_scores[f] for f in self.selected() if f in self.destination_scores]
+
+            def priority(group):
+                scores = [row[group] for row in rows if group in row]
+                return (self.pane.has_custom_avatar_name(group), avatar_matching.unsorted(self.aliases[group]),
+                        -sum(scores) / len(scores) if scores else float("inf"))
+
+            order = sorted(self.groups[1:], key=priority)
+            if order != self.destinations:
+                self.destinations = order
+                self.update_targets()
             self.targets.show()
             self.layout().activate()
             self.targets.doItemsLayout()
@@ -410,7 +749,7 @@ class AvatarEditor(QWidget):
     def preview(self, index):
         self.reference_timer.stop()
         path, face = self.choices[index.row()]
-        title = f"{self.pane.face_title(self.group)}  #{face.id}"
+        title = f"{self.pane.avatar_title(self.group)}  #{face.id}"
         preview_photo(self, self.pane.tasks, title, path, [(face.box, title, self.group)])
 
     def change_view(self):
@@ -514,14 +853,120 @@ class AvatarEditor(QWidget):
         if self.commit.isEnabled():
             self.save(batches=self.batches[1:])
 
+    def review_unsorted(self, target=None):
+        source = self.unsorted if target is None else self.candidate_source
+        if not self.can_edit() or source is None or source == target:
+            return
+        albums = self.albums
+        self.reference_timer.stop()
+        self.setEnabled(False)
+
+        def ready(result):
+            if self.job is not job:
+                return
+            self.job = None
+            self.setEnabled(True)
+            if isinstance(result, Exception):
+                self.pane.face_error(result)
+                return
+            current_source = self.unsorted if target is None else self.candidate_source
+            if not self.can_edit() or albums is not self.albums or source != current_source:
+                return
+            if target is not None and target != self.group:
+                return
+            dialog = (AvatarReview(self, source, result) if target is None else
+                      AvatarTargetReview(self, source, target, result))
+
+            def apply_moves(result):
+                try:
+                    if not result or not self.can_edit() or self.albums is not albums:
+                        return
+                    moves = dialog.selected()
+                    if not moves:
+                        return
+                    undo = face_groups.distribute_faces(self.pane.settings, albums, source, moves.values(),
+                                                         destinations=moves.keys())
+                    remaining = len(dialog.faces) - len(undo.moved)
+                    after = target if target is not None else (source if remaining else undo.targets[0])
+                    self.record_edit(source, undo, after)
+                except Exception as error:
+                    self.pane.face_error(error)
+                finally:
+                    dialog.dispose()
+
+            dialog.present(apply_moves)
+
+        self.job = job = self.pane.tasks.run(
+            partial(face_groups.suggest_avatars, self.pane.settings, albums, source), ready, ready)
+
+    def merge_avatars(self):
+        if not self.can_edit() or len(self.groups) < 2:
+            return
+        target, albums = self.group, self.albums
+        others = self.groups[1:]
+        page = FacePage(self)
+        page.setWindowTitle(t("faces.merge_avatars"))
+        layout = QVBoxLayout(page)
+        destination = label(f"{t('faces.suggest_target')}   {self.pane.avatar_title(target)}  #{target}")
+        destination.setTextFormat(Qt.PlainText)
+        layout.addWidget(destination)
+        hint = label(t("faces.merge_avatar_hint"), muted=True)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        grid = ImageGrid(self.pane.tasks, size=128, multiple=True)
+        grid.setSelectionMode(QAbstractItemView.MultiSelection)
+        grid.setMinimumHeight(180)
+        grid.images.replace([(f"{self.pane.avatar_title(g)}  #{g} · {len(albums[g][1])}",
+                              albums.covers[g][0]) for g in others])
+        layout.addWidget(grid, 1)
+        confirm = button(t("faces.merge_avatars"), page.accept, True)
+        confirm.setEnabled(False)
+        count = label()
+
+        def update():
+            n = len(grid.selectedIndexes())
+            confirm.setEnabled(n > 0)
+            count.setText(t("faces.selected_count", count=n))
+
+        grid.selectionModel().selectionChanged.connect(update)
+        update()
+        layout.addWidget(row(count, None, button(t("common.cancel"), page.reject), confirm))
+
+        def finish(result):
+            chosen = [others[index.row()] for index in grid.selectedIndexes()]
+            grid.images.replace([])
+            if (not result or not chosen or not self.can_edit() or self.albums is not albums
+                    or self.group != target or not set(chosen).issubset(self.groups[1:])
+                    or any(g not in albums or name_key(albums[g][0]) != name_key(albums[target][0])
+                           for g in chosen)):
+                return
+            try:
+                undo = face_groups.merge(self.pane.settings, [target, *chosen], target)
+            except Exception as error:
+                self.pane.face_error(error)
+                return
+            self.record_edit(target, undo, target)
+
+        page.present(finish)
+
     def choose_target(self):
-        menu = QMenu(self)
+        menu = popup_menu(self)
         for group in self.groups[1:]:
-            menu.addAction(f"{self.pane.face_title(group)}  #{group}", partial(self.save, group))
+            menu.addAction(f"{self.pane.avatar_title(group)}  #{group}", partial(self.save, group))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.move.mapToGlobal(self.move.rect().bottomLeft()))
 
     def eventFilter(self, watched, event):
+        if watched is self.title and event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            self.edit_name()
+            return True
+        if watched is self.name_field and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            if event.key() == Qt.Key_Escape:
+                event.accept()
+                if event.type() == QEvent.KeyPress:
+                    self.finish_name(cancel=True)
+                    self.grid.setFocus()
+                return True
         if watched is self.targets.viewport() and event.type() == QEvent.DragLeave:
             self.edge_scroll.stop()
             self.targets.clearSelection()
@@ -572,8 +1017,12 @@ class AvatarEditor(QWidget):
         except Exception as error:
             self.pane.face_error(error)
             return
-        self.history.append((self.group, undo))
-        self.reload(target if isinstance(undo, face_groups.MergeUndo) else self.group)
+        self.record_edit(self.group, undo, target if isinstance(undo, face_groups.MergeUndo) else self.group)
+
+    def record_edit(self, source, undo, after):
+        self.history.append((source, undo, after))
+        self.future.clear()
+        self.reload(after)
 
     def can_edit(self):
         return (self.job is None and self.pending is None and self.pane.run_btn.isEnabled()
@@ -582,17 +1031,31 @@ class AvatarEditor(QWidget):
     def revert(self):
         if not self.history or not self.can_edit():
             return
-        source, undo = self.history[-1]
+        source, undo, _ = self.history[-1]
         try:
             if isinstance(undo, face_groups.MergeUndo):
-                face_groups.undo_merge(self.pane.settings, undo)
+                redo = face_groups.undo_merge(self.pane.settings, undo, capture_redo=True)
             else:
-                face_groups.undo_distribution(self.pane.settings, undo)
+                redo = face_groups.undo_distribution(self.pane.settings, undo, capture_redo=True)
         except Exception as error:
             self.pane.face_error(error)
             return
-        self.history.pop()
+        self.future.append((self.history.pop(), redo))
         self.reload(source)
+
+    def redo_edit(self):
+        if not self.future or not self.can_edit():
+            return
+        edit, redo = self.future[-1]
+        _, undo, after = edit
+        try:
+            face_groups.redo_avatar_edit(self.pane.settings, undo, redo)
+        except Exception as error:
+            self.pane.face_error(error)
+            return
+        self.future.pop()
+        self.history.append(edit)
+        self.reload(after)
 
     def reload(self, group):
         self.pending = group
@@ -608,14 +1071,17 @@ class AvatarEditor(QWidget):
         if self.job is not None:
             self.job.cancel()
             self.job = None
+        self.setEnabled(True)
         self.grid.setEnabled(True)
         self.full.setEnabled(True)
 
     def dispose(self):
+        self.cancel_ranking()
         self.hide_targets()
-        self.face_viewport.removeEventFilter(self)
-        self.face_viewport.setAcceptDrops(self.previous_drops)
-        self.pane.avatar_selected.disconnect(self.follow_selection)
+        if self.face_viewport is not None:
+            self.face_viewport.removeEventFilter(self)
+            self.face_viewport.setAcceptDrops(self.previous_drops)
+            self.pane.avatar_selected.disconnect(self.follow_selection)
         self.pane.faces_changed.disconnect(self.sync)
         self.pane.face_load_failed.disconnect(self.finished.emit)
         self.cancel_job()

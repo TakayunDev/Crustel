@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
+from shiboken6 import isValid
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QListWidget,
                                QProgressBar, QVBoxLayout)
 
@@ -17,8 +18,12 @@ from crustel.ui.qt_support import button, label, row
 
 
 class TrophyRoom(QDialog):
-    def __init__(self, pane):
+    def __init__(self, pane, *, open_photos=None):
         super().__init__(pane)
+        self.open_photos = open_photos
+        if open_photos:
+            self.setWindowFlags(Qt.Widget)
+            self.setObjectName("libraryRoom")
         self.viewer = pane.viewer
         self.setWindowTitle(t("hunt.room"))
         self.resize(820, 520)
@@ -174,19 +179,24 @@ class TrophyRoom(QDialog):
                 continue
             self.paths.append(path)
             def loaded(image, target=widget):
-                if token == self.generation:
+                if isValid(target) and token == self.generation:
                     target.setPixmap(QPixmap.fromImage(image).scaled(254, 170, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             def failed(exc, target=widget):
-                if token == self.generation:
+                if isValid(target) and token == self.generation:
                     target.setText(t("viewer.image_failed"))
             self.jobs.append(self.viewer.tasks.run(lambda p=path: decode(p, 390), loaded, failed))
         self.open_btn.setEnabled(bool(self.paths))
 
     def open_pair(self):
+        if self.open_photos:
+            self.open_photos(list(self.paths))
+            return
         self.viewer.go("grid", self.paths, folder=(t("hunt.pairs"),))
         self.accept()
 
     def done(self, result):
+        if self.open_photos:
+            return
         self.generation += 1
         for job in self.jobs:
             job.cancel()

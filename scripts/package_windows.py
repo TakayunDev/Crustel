@@ -113,13 +113,21 @@ def package(dist: Path, version: str):
     finally:
         shutil.rmtree(manager.root)
 
+    write_portable_zip(dist, version)
+
+
+def write_portable_zip(dist, version):
+    # Only the ZIP substitutes the launcher and its Qt icon. Inno reads the original bundle.
+    root = dist / "Crustel"
+    variants = {root / "Crustel.exe": dist.parent / "build/portable.exe",
+                root / "_internal/assets/crustel.ico": dist.parent / "build/portable.ico"}
     archive = dist / f"Crustel-{version}-windows-x64.zip"
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=5) as output:
         for path in sorted(root.rglob("*")):
             if path.is_file():
                 if path.name.startswith("crustel_launcher_") and path.suffix == ".json":
                     raise ValueError("Build in a clean directory without personal settings")
-                output.write(path, path.relative_to(dist))
+                output.write(variants.get(path, path), path.relative_to(dist))
     if archive.stat().st_size >= 2**31:
         raise ValueError("Release asset is too large")
     with ZipFile(archive) as output:

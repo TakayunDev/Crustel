@@ -22,11 +22,22 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
 from crustel.core.config_manager import LauncherSettings, TAG_MODELS
 from crustel.ui.launcher import SettingsDialog, SingleWindowLauncher
+from crustel.ui.face_pages import FacePage
 from crustel.ui.qt_support import YesNoDialog
 from crustel.core.i18n_manager import get_language, set_language, t
 from crustel.ui.theme_manager import apply_theme
 from crustel.ui.tutorial import STEPS
 from crustel.ui.ui_panes import thumbnail_caption
+
+
+def respond_to_page(page_type, response):
+    def present(page, finished=None):
+        result = response(page) if callable(response) else response
+        if finished:
+            finished(result)
+        page.deleteLater()
+
+    return patch.object(page_type, "present", present)
 
 
 class QtGuiTests(TestCase):
@@ -61,6 +72,1268 @@ class QtGuiTests(TestCase):
         self.win.show()
         self.viewer = self.win.viewer
         self.wait_for(lambda: len(self.viewer.image_files) == 3 and self.viewer._visible_tags)
+
+    def test_home_window_respects_monitor_work_area(self):
+        from PySide6.QtCore import QRect
+        from crustel.ui.library_chrome import fit_window
+        bounds = QRect(-1920, 40, 1920, 1040)
+        self.assertEqual(fit_window(QRect(-1920, 0, 1920, 1080), bounds), bounds)
+        self.assertEqual(fit_window(QRect(-1400, 500, 1200, 800), bounds),
+                         QRect(-1400, 280, 1200, 800))
+        self.win.set_home(True)
+        self.app.processEvents()
+        rect = self.win.geometry()
+        with (patch.object(self.win, "isMaximized", return_value=True),
+              patch.object(self.win.screen(), "availableGeometry", return_value=rect.adjusted(0, 0, 0, -48))):
+            self.win.library.frame.fit_to_screen()
+            self.assertEqual(self.win.contentsMargins().bottom(), 48)
+        self.win.library.frame.fit_to_screen()
+        self.assertEqual(self.win.contentsMargins().bottom(), 0)
+
+    def test_home_maximized_layout_round_trip(self):
+        win = self.win
+        win.showMaximized()
+        self.wait_for(win.isMaximized)
+        for _ in range(2):
+            QTest.mouseClick(win.home_button, Qt.LeftButton)
+            self.wait_for(lambda: win.library.isVisible() and win.isMaximized())
+            self.assertFalse(win.pro_header.isVisible())
+            self.assertFalse(win.menuBar().isVisible())
+            win.library.more_button.click()
+            menu = self.app.activePopupWidget()
+            QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(menu.actions()[0]).center())
+            self.wait_for(lambda: win.pro_header.isVisible() and win.isMaximized())
+            self.assertTrue(win.menuBar().isVisible())
+            self.assertTrue(win.horizontal.isVisible())
+            self.assertFalse(win.library.isVisible())
+        win.showNormal()
+        self.wait_for(lambda: not win.isMaximized())
+
+    def test_home_more_menu_preserves_professional_menus(self):
+        from shiboken6 import isValid
+        win = self.win
+        win.set_home(True)
+        menus = (win.file_menu, win.theme_menu, win.help_menu)
+        for _ in range(3):
+            win.library.more_button.click()
+            popup = QApplication.activePopupWidget()
+            for menu in menus:
+                self.assertIn(menu.menuAction(), popup.actions())
+            QTest.mouseClick(popup, Qt.LeftButton, pos=popup.actionGeometry(popup.actions()[0]).center())
+            self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertFalse(isValid(popup))
+            self.assertFalse(win.home_enabled)
+            for menu in menus:
+                self.assertTrue(isValid(menu))
+                self.assertIn(menu.menuAction(), win.menuBar().actions())
+            win.refresh_language()
+            win.home_button.click()
+            self.assertTrue(win.home_enabled)
+            self.assertTrue(win.layout_action.isChecked())
+
+    def test_home_layout_action_recreated(self):
+        from shiboken6 import delete
+        win = self.win
+        win.set_home(True)
+        win.set_home(False)
+        delete(win.layout_action)
+        win.home_button.click()
+        self.assertTrue(win.home_enabled)
+        self.assertTrue(win.layout_action.isChecked())
+        self.assertIn(win.layout_action, win.file_menu.actions())
+        win.layout_action.trigger()
+        self.assertFalse(win.home_enabled)
+
+    def test_home_similarity(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("similar"))
+        hits = [("[95%]", self.files[2]), ("[80%]", self.files[1])]
+        with patch("crustel.ui.analysis_panes.run_similar_search_process", return_value=(hits, 0, "")) as run:
+            home.findChild(QLineEdit, "similarQuery").dropped.emit(self.files[0])
+            self.wait_for(lambda: home.grid is not None and home.active.page.picker.result is not None)
+            self.assertEqual([path for _, path in home.grid.images.items], self.files[:0:-1])
+            home.grid.clicked.emit(home.grid.images.index(0))
+            self.assertEqual(home.active.page.kind, "photo")
+            home.back.click()
+            self.assertEqual(home.active.page.kind, "similar")
+            self.assertEqual(run.call_count, 1)
+
+    def test_home_first_launch_without_folders(self):
+        from dataclasses import replace
+        self.close_window()
+        with patch("crustel.ui.launcher.SEEN_FILE", self.root / "unseen"):
+            self.win = SingleWindowLauncher(replace(self.settings, img_dir=""), first_run=True,
+                                            layout_file=self.root / "first.ini")
+        self.win.setAttribute(Qt.WA_DontShowOnScreen)
+        self.win.show()
+        self.app.processEvents()
+        self.assertTrue(self.win.library.guide.isVisible())
+        self.assertFalse(self.win.tutorial.isVisible())
+        self.win.library.folder_button.click()
+        self.assertEqual(self.win.library.active.page.kind, "folders")
+
+    def select_home_setting(self, key):
+        self.win.library.settings_button.click()
+        menu = self.app.activePopupWidget()
+        action = next(a for a in menu.actions() if a.text() == t(key))
+        menu.close()
+        action.trigger()
+
+    def test_home_custom_sections_and_reset(self):
+        from PySide6.QtWidgets import QCheckBox, QPushButton
+        from crustel.ui.home import HOME_SECTIONS, Page
+        self.win.set_home(True)
+        home = self.win.library
+        home.dismiss_guide()
+        self.select_home_setting("home.customize")
+
+        def click(text):
+            next(b for b in home.editor.findChildren(QPushButton) if b.text() == text).click()
+            if text in (t("common.save"), t("common.cancel")):
+                stack = find(home.quick.rootObject(), "homeStack")
+                visible = [item for item in stack.childItems() if item.isVisible() and item.height() > 0]
+                self.assertTrue(any(item.x() == 0 and item.y() == 0 for item in visible))
+                for item in visible:
+                    self.assertEqual(item.scale(), 1)
+
+        from PySide6.QtCore import QPointF
+        from PySide6.QtQuick import QQuickItem
+
+        def find(item: QQuickItem, name):
+            if item.objectName() == name:
+                return item
+            for child in item.childItems():
+                match = find(child, name)
+                if match is not None:
+                    return match
+
+        def center(name):
+            item = find(home.quick.rootObject(), name)
+            return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+
+        self.win.setMinimumSize(1760, 820)
+        self.wait_for(lambda: home.quick.rootObject().property("twoColumns"))
+        home.editor.findChild(QCheckBox).click()
+        start, end = center("homeCard_recent"), center("homeCard_today")
+        self.assertGreater(end.x(), start.x())
+        preview = find(home.quick.rootObject(), "homePreview_recent")
+        card = find(home.quick.rootObject(), "homeCard_recent")
+        offset = preview.position() - card.position()
+        QTest.mousePress(home.quick, Qt.LeftButton, pos=start)
+        QTest.mouseMove(home.quick, end, 40)
+        self.assertEqual(preview.position() - card.position(), offset)
+        self.assertGreater(preview.z(), card.z())
+        self.wait_for(lambda: find(home.quick.rootObject(), "homeCard_today").x() == 0)
+        self.assertLess((center("homeCard_recent") - end).manhattanLength(), 6)
+        QTest.mouseRelease(home.quick, Qt.LeftButton, pos=end)
+        self.assertEqual(preview.x() - card.x(), offset.x())
+        self.assertEqual(center("homePreview_recent").y(), center("homeCard_recent").y())
+        self.assertLess(preview.z(), card.z())
+        QTest.mouseClick(home.quick, Qt.LeftButton, pos=center("homeCheck_recent"))
+        home.editor.findChild(QCheckBox, "autoColumns").click()
+        self.assertFalse(home.quick.rootObject().property("twoColumns"))
+        self.win.setMinimumSize(2160, 820)
+        root = home.quick.rootObject()
+        stack = find(root, "homeStack")
+        self.wait_for(lambda: stack.width() == 1550)
+        self.assertAlmostEqual(stack.x() + stack.width() / 2, root.width() / 2, delta=0.5)
+        click(t("common.save"))
+        self.assertFalse(home.rail.isVisible())
+        self.assertEqual(next(iter(home.home_layout())), "today")
+        self.assertFalse(home.home_layout()["recent"])
+        home = self.restart_window().library
+        self.assertFalse(home.quick.rootObject().property("autoColumns"))
+        self.assertFalse(home.rail.isVisible())
+        self.assertEqual(next(iter(home.home_layout())), "today")
+        self.assertFalse(home.home_layout()["recent"])
+        home.navigate(Page("photos"))
+        home.customize_home()
+        self.win.resize(860, 680)
+        self.wait_for(lambda: not home.quick.rootObject().property("twoColumns"))
+        start, end = center("homeCard_today"), center("homeCard_recent")
+        self.assertEqual(start.x(), end.x())
+        self.assertGreater(end.y(), start.y())
+        QTest.mousePress(home.quick, Qt.LeftButton, pos=start)
+        QTest.mouseMove(home.quick, end, 40)
+        self.wait_for(lambda: find(home.quick.rootObject(), "homeCard_recent").y() == 0)
+        QTest.mouseRelease(home.quick, Qt.LeftButton, pos=end)
+        self.assertEqual(center("homeCard_today").y(), end.y())
+        click(t("menu.reset_layout"))
+        click(t("common.cancel"))
+        self.assertFalse(home.rail.isVisible())
+        home.customize_home()
+        click(t("menu.reset_layout"))
+        click(t("common.save"))
+        self.assertTrue(home.rail.isVisible())
+        self.assertTrue(home.quick.rootObject().property("autoColumns"))
+        self.assertEqual(list(home.home_layout()), list(HOME_SECTIONS))
+        self.assertTrue(all(home.home_layout().values()))
+
+    def test_home_rounded_popup_and_context_menus(self):
+        from crustel.ui.popup_menu import popup_menu, submenu
+        from crustel.ui.quick_access import OPTIONS
+
+        def check_corners(menu):
+            self.app.processEvents()
+            image = menu.grab().toImage()
+            bounds = image.rect()
+            self.assertEqual(image.pixelColor(bounds.center()).alpha(), 255)
+            for corner in (bounds.topLeft(), bounds.topRight(), bounds.bottomLeft(), bounds.bottomRight()):
+                self.assertEqual(image.pixelColor(corner).alpha(), 0)
+            y = bounds.center().y()
+            scale = image.devicePixelRatio()
+            self.assertTrue(0 < image.pixelColor(round(6*scale), y).alpha() < 255)
+            self.assertTrue(menu.windowFlags() & Qt.NoDropShadowWindowHint)
+            self.assertTrue(menu.testAttribute(Qt.WA_TranslucentBackground))
+            menu.close()
+
+        self.win.set_home(True)
+        home = self.win.library
+        home.rail.persist(list(OPTIONS))
+        self.win.resize(760, 710)
+        self.app.processEvents()
+        home.rail.overflow.click()
+        check_corners(self.app.activePopupWidget())
+        home.tab_menu(home.tabs.tabRect(0).center())
+        check_corners(self.app.activePopupWidget())
+        menu = popup_menu(self.viewer)
+        child = submenu(menu, "Open")
+        child.addAction("Photo")
+        child.popup(self.win.pos())
+        check_corners(child)
+        menu.popup(self.win.pos())
+        check_corners(menu)
+        self.win.set_home(False)
+        self.assertFalse(popup_menu(self.viewer).testAttribute(Qt.WA_TranslucentBackground))
+        self.assertTrue(self.win.file_menu.mask().isEmpty())
+
+    def test_home_compact_settings_and_overflow(self):
+        from crustel.ui.quick_access import OPTIONS
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.rail.persist(list(OPTIONS))
+        self.win.resize(760, 710)
+
+        def dimensions():
+            self.app.processEvents()
+            self.assertTrue(home.rail.overflow.isVisible())
+            home.rail.overflow.click()
+            menu = self.app.activePopupWidget()
+            self.assertTrue(menu.actions())
+            height = menu.actionGeometry(menu.actions()[0]).height()
+            menu.close()
+            return (home.search.height(), home.rail.height(), height, home.quick.rootObject().property("pageHeight"))
+
+        def change(save):
+            home.open_settings()
+            form = home.body.parentWidget().findChild(SettingsDialog)
+            form.compact_home.click()
+            if save:
+                form.accept()
+            else:
+                form.reject()
+            self.assertEqual(home.active.page.kind, "home")
+
+        normal = dimensions()
+        change(False)
+        self.assertFalse(home.compact)
+        self.assertEqual(home.search.height(), normal[0])
+        change(True)
+        self.assertTrue(home.compact)
+        compact = dimensions()
+        self.assertTrue(all(a < b for a, b in zip(compact, normal)), (compact, normal))
+        home = self.restart_window().library
+        self.assertTrue(home.quick.rootObject().property("dense"))
+        self.assertEqual(home.search.height(), compact[0])
+        change(True)
+        self.assertFalse(home.compact)
+        self.assertEqual(home.search.height(), normal[0])
+
+    def test_home_access_visibility_and_shortcut(self):
+        from crustel.ui.home import Page
+        self.win.set_home(True)
+        home = self.win.library
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        home.search.setFocus()
+        QTest.keyClick(home.search, Qt.Key_B, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertTrue(home.rail.isHidden())
+        home = self.restart_window().library
+        self.assertTrue(home.rail.isHidden())
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        QTest.keyClick(home.search, Qt.Key_B, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertTrue(home.rail.isVisible())
+        QTest.mouseClick(home.rail.buttons["photos"], Qt.LeftButton)
+        self.assertTrue(home.rail.buttons["photos"].isChecked())
+        home.navigate(Page("photo", self.files, photo=self.files[0]))
+        self.assertTrue(home.rail.isHidden())
+        home.back.click()
+        self.assertTrue(home.rail.isVisible())
+
+    def test_home_access_pins_order_and_overflow(self):
+        from PySide6.QtWidgets import QMenu
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        rail = home.rail
+        home.navigate(Page("folders"))
+        folder = home.grid_target(0)
+        for page in (folder, Page("person", 1)):
+            menu = QMenu(rail)
+            rail.pin_action(menu, page)
+            menu.actions()[0].trigger()
+        rail.edit.click()
+        self.assertTrue(rail.editor.isVisible())
+        rail.items.item(1).setCheckState(Qt.Unchecked)
+        rail.items.insertItem(0, rail.items.takeItem(len(rail.order) - 1))
+        rail.save.click()
+        self.assertEqual(rail.order[0], "person:1")
+        self.assertNotIn("favorites", rail.buttons)
+        self.win.resize(700, 700)
+        self.app.processEvents()
+        self.assertTrue(rail.overflow.isVisible())
+        rail.buttons["person:1"].click()
+        self.assertEqual(home.active.page.kind, "person")
+        self.assertEqual(home.active.page.arg, 1)
+        rail.open(rail.pin_key(folder))
+        self.assertEqual(home.active.page.folder, folder.folder)
+        self.assertTrue(home.active.page.arg)
+        rail = self.restart_window().library.rail
+        self.assertEqual(rail.order[0], "person:1")
+        self.assertIn(rail.pin_key(folder), rail.buttons)
+        rail.remove("person:1")
+        self.assertNotIn("person:1", rail.buttons)
+
+    def test_home_guide_shortcuts_and_folder_filter(self):
+        from PySide6.QtWidgets import QLineEdit
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        self.assertTrue(home.guide.isVisible())
+        home.dismiss_guide()
+        self.assertTrue(self.win.preferences.value("guide/seen", type=bool))
+        home.rail.buttons["folders"].click()
+        self.assertEqual(home.active.page.kind, "folders")
+        self.assertTrue(home.rail.isVisible())
+        search = home.body.parentWidget().findChild(QLineEdit)
+        search.setText("missing-directory-name")
+        self.assertTrue(home.grid.isRowHidden(0))
+        search.clear()
+        self.assertFalse(home.grid.isRowHidden(0))
+        self.select_home_setting("home.guide")
+        self.assertTrue(home.guide.isVisible())
+
+    def test_home_restart_restores_closed_photo_rotation(self):
+        from crustel.ui.home import Page
+        self.win.set_home(True)
+        home = self.win.library
+        home.new_tab(Page("photo", self.files, photo=self.files[0]))
+        self.wait_for(self.viewer.rotate_right.isEnabled)
+        self.viewer.rotate_right.click()
+        home.close_tab(1)
+        home = self.restart_window().library
+        self.wait_for(lambda: self.viewer.collection.ready)
+        home.reopen()
+        self.assertEqual(home.active.page.photo, self.files[0])
+        self.wait_for(self.viewer.rotate_right.isEnabled)
+        self.assertEqual(self.viewer.photo.scene().items()[0].rotation(), 90)
+
+    def test_home_closed_destinations_persist_and_expire(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        for kind in ("photos", "people", "photos", "home"):
+            home.new_tab(Page(kind))
+            home.close_tab(1)
+        self.assertEqual([tab.page.kind for tab in home.closed], ["people", "photos"])
+        home.closed[:] = home.load_closed()
+        self.assertEqual([tab.page.kind for tab in home.closed], ["people", "photos"])
+        home.reopen(home.closed[0])
+        self.assertEqual(home.active.page.kind, "people")
+        self.assertEqual([tab.page.kind for tab in home.load_closed()], ["photos"])
+        home.new_tab(Page("photo", self.files, photo=self.files[0]), background=True)
+        home.close_tab(2)
+        home.closed[:] = home.load_closed()
+        self.assertEqual(home.closed[-1].page.photo, self.files[0])
+        with patch.object(Path, "is_file", return_value=False):
+            home.reopen()
+        self.assertEqual(home.tabs.count(), 2)
+        self.assertEqual([tab.page.kind for tab in home.load_closed()], ["photos"])
+
+    def test_home_layout_and_tabs(self):
+        from crustel.ui.home import Page
+        win = self.win
+        self.wait_for(lambda: self.viewer.collection.ready and bool(win.classifier.groups))
+        win.home_button.click()
+        home = win.library
+        self.assertTrue(home.isVisible())
+        self.assertFalse(win.horizontal.isVisible())
+        self.assertEqual(home.tabs.count(), 1)
+        home.navigate(Page("photos"))
+        self.assertEqual(home.tabs.count(), 1)
+        self.assertEqual(len(home.gallery_view.files), 3)
+        home.search.setText("1.png")
+        home.submit(True)
+        self.assertEqual(home.tabs.count(), 2)
+        self.assertEqual(len(home.gallery_view.files), 1)
+        QTest.qWait(160)
+        QTest.mouseClick(home.gallery_view, Qt.LeftButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: self.viewer.mode == "single")
+        self.assertEqual(self.viewer.mode, "single")
+        self.assertEqual(self.viewer.image_files, [self.files[1]])
+        self.assertTrue(home.search.isVisible())
+        with patch.object(win.picker, "search") as search:
+            self.viewer.find()
+            search.assert_called_once_with(self.files[1])
+            self.assertFalse(win.horizontal.isVisible())
+            self.assertEqual(home.active.page.kind, "similar")
+            home.back.click()
+        home.back.click()
+        self.assertEqual(home.search.text(), "1.png")
+        home.close_tab(1)
+        home.reopen()
+        self.assertEqual(home.search.text(), "1.png")
+        for kind in ("people", "categories", "similar", "organize", "favorites", "worlds", "folders"):
+            home.navigate(Page(kind))
+            self.app.processEvents()
+            self.assertTrue(home.search.isVisible())
+        home.navigate(Page("photos"))
+        home.filters.click()
+        self.assertTrue(home.filter_bar.isVisible())
+        home.criteria[1].setCurrentIndex(1)
+        home.submit()
+        self.assertEqual(len(home.gallery_view.files), 3)
+        win.set_home(False)
+        self.assertTrue(win.horizontal.isVisible())
+        self.assertTrue(win.classifier.isVisible())
+        self.assertTrue(win.picker.isVisible())
+        self.assertEqual(self.viewer.mode, "grid")
+        self.assertFalse(win.layout_store.value("interface/home", type=bool))
+
+    def test_home_coalesces_background_updates(self):
+        from crustel.ui.home import Library, Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        with patch.object(Library, "home", autospec=True, side_effect=Library.home) as build:
+            self.win.set_home(True)
+            home = self.win.library
+            home.timer.stop()
+            home.home_button.setFocus()
+            home.tick()
+            home.tick()
+            self.assertEqual(build.call_count, 1)
+            home.pane.categories_changed.emit()
+            home.tick()
+            home.tick()
+            self.assertEqual(build.call_count, 1)
+            for _ in range(3):
+                home.pane.faces_changed.emit()
+                home.tick()
+            self.assertEqual(build.call_count, 1)
+            home.search.setFocus()
+            self.assertIs(home.focusWidget(), home.search)
+            home.search.setText("draft")
+            home.search.setCursorPosition(2)
+            home.tick()
+            self.assertEqual(build.call_count, 1)
+            self.assertEqual(home.search.cursorPosition(), 2)
+            home.home_button.setFocus()
+            home.tick()
+            self.assertEqual(build.call_count, 2)
+            self.assertEqual(home.search.text(), "draft")
+            home.pane.faces_changed.emit()
+            home.navigate(Page("people"))
+            home.travel(False)
+            home.tick()
+            home.tick()
+            self.assertEqual(build.call_count, 3)
+
+    def test_home_scroll_after_startup_updates(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QWheelEvent
+        self.wait_for(lambda: self.viewer.collection.ready)
+        files = self.viewer.all_image_files
+        self.viewer.all_image_files = []
+        self.win.resize(1000, 600)
+        self.win.set_home(True)
+        home = self.win.library
+        home.timer.stop()
+        home.home_button.setFocus()
+        scene = home.quick
+        bar = home.scroll.verticalScrollBar()
+        for batch in (files[:1], files[:2], files):
+            self.viewer.all_image_files = batch
+            home.library_loaded()
+            home.tick()
+            home.tick()
+            QTest.qWait(100)
+            self.assertIs(home.quick, scene)
+        self.assertGreater(bar.maximum(), 0)
+        self.assertEqual(scene.height(), scene.rootObject().property("pageHeight"))
+        for _ in range(40):
+            point = scene.mapFrom(home.scroll.viewport(), QPoint(120, 100))
+            wheel = QWheelEvent(QPointF(point), QPointF(scene.mapToGlobal(point)), QPoint(), QPoint(0, -120),
+                                Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+            self.app.sendEvent(scene, wheel)
+            if bar.value() == bar.maximum():
+                break
+        self.assertEqual(bar.value(), bar.maximum())
+        bottom = scene.mapTo(home.scroll.viewport(), QPoint(0, scene.height()))
+        self.assertLessEqual(bottom.y(), home.scroll.viewport().height())
+
+    def setup_home_people(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        fg.rename_avatar(self.settings, 1, "Sky")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        self.win.set_home(True)
+        return self.win.library
+
+    def test_home_merge_person(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton
+        home = self.setup_home_people()
+        home.navigate(Page("person", 3, section="merge_person"))
+        home.grid.grab()
+        self.wait_for(lambda: bool(home.grid.images.icons))
+        search = home.findChild(QLineEdit, "mergeSearch")
+        confirm = home.findChild(QPushButton, "mergePerson")
+        self.assertFalse(confirm.isEnabled())
+        search.setText("unknown")
+        self.assertEqual(home.grid.images.rowCount(), 0)
+        search.setText("Sky")
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        self.assertTrue(confirm.isEnabled())
+        confirm.click()
+        self.assertEqual(home.active.page.section, "photos")
+        self.assertEqual(len(home.gallery_view.files), 3)
+        saved = fg.albums(self.settings)
+        self.assertEqual([saved[i][0] for i in (1, 2, 3)], ["Raf"] * 3)
+        self.assertEqual(saved.avatar_names[1], "Sky")
+
+    def test_home_merge_ranks_similar_unnamed_before_named(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "Other")
+        home.pane.load_faces()
+        self.wait_for(lambda: home.pane.face_groups.get(2, ("",))[0] == "Other")
+        vectors = {1: np.array([1., 0.]), 2: np.array([0., 1.]), 3: np.array([.9, .1])}
+        with patch.object(fg, "group_vectors", return_value=vectors):
+            home.navigate(Page("person", 1, section="merge_person"))
+            self.wait_for(lambda: home.pane.face_groups.vectors is vectors)
+        self.assertIn("Other", home.grid.images.items[1][0])
+        search = home.findChild(QLineEdit, "mergeSearch")
+        search.setText("Other")
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        search.clear()
+        self.assertIn("Other", home.grid.images.items[1][0])
+
+    def test_home_merge_pull(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton, QComboBox
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "Other")
+        home.pane.load_faces()
+        self.wait_for(lambda: home.pane.face_groups.get(2, ("",))[0] == "Other")
+        home.navigate(Page("person", 1, section="merge_person"))
+        home.grid.selectAll()
+        direction = home.findChild(QComboBox, "mergeDirection")
+        direction.setCurrentIndex(1)
+        home.findChild(QPushButton, "mergePerson").click()
+        self.assertEqual(home.active.page.arg, 1)
+        self.assertEqual({name for name, _ in fg.albums(self.settings).values()}, {"Raf"})
+
+    def test_home_merge_ctrl_click(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "Other")
+        home.pane.load_faces()
+        self.wait_for(lambda: home.pane.face_groups.get(2, ("",))[0] == "Other")
+        home.navigate(Page("person", 3, section="merge_person"))
+        grid = home.grid
+        grid.grab()
+        first, second = [grid.visualRect(grid.images.index(i)).center() for i in (1, 0)]
+        target = grid.images.items[1][0].split("  ·")[0]
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=first)
+        for count in (2, 1, 2):
+            QTest.mouseClick(grid.viewport(), Qt.LeftButton, Qt.ControlModifier, second)
+            self.assertEqual(len(grid.selectedIndexes()), count)
+        home.findChild(QPushButton, "mergePerson").click()
+        self.assertEqual({name for name, _ in fg.albums(self.settings).values()}, {target})
+        self.assertEqual(len(home.gallery_view.files), 3)
+
+    def test_home_merge_two_unnamed_people(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QCheckBox, QPushButton
+        home = self.setup_home_people()
+        fg.rename_groups(self.settings, [2], "")
+        home.pane.load_faces()
+        self.wait_for(lambda: 2 in home.pane.face_groups and not home.pane.face_groups[2][0])
+        home.navigate(Page("person", 3, section="merge_person"))
+        home.findChild(QCheckBox, "mergeUnnamed").click()
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        confirm = home.findChild(QPushButton, "mergePerson")
+        self.assertTrue(confirm.isEnabled())
+        self.assertLess(confirm.mapTo(home, QPoint()).x(), home.width() // 2)
+        confirm.click()
+        saved = fg.albums(self.settings)
+        self.assertNotIn(3, saved)
+        self.assertEqual(saved[2][0], "")
+        self.assertEqual(len(saved[2][1]), 2)
+        self.assertEqual(saved[1][0], "Raf")
+        self.assertEqual(len(home.gallery_view.files), 2)
+
+    def test_home_merge_into_unnamed_person(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from PySide6.QtWidgets import QPushButton
+        home = self.setup_home_people()
+        home.navigate(Page("person", 1, section="merge_person"))
+        confirm = home.findChild(QPushButton, "mergePerson")
+        name = home.findChild(QLineEdit, "mergeName")
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        self.assertTrue(name.isVisible())
+        self.assertEqual(name.text(), "Raf")
+        self.assertTrue(confirm.isEnabled())
+        name.clear()
+        self.assertFalse(confirm.isEnabled())
+        name.setText("New")
+        self.assertTrue(confirm.isEnabled())
+        home.findChild(QLineEdit, "mergeSearch").setText("3")
+        self.assertFalse(confirm.isEnabled())
+        home.grid.setCurrentIndex(home.grid.images.index(0))
+        name.setText("New")
+        confirm.click()
+        self.assertEqual(home.active.page.arg, 3)
+        self.assertEqual(len(home.gallery_view.files), 3)
+        self.assertEqual({name for name, _ in fg.albums(self.settings).values()}, {"New"})
+
+    def test_home_photo_face_opens_person_and_returns(self):
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        photo = self.viewer.photo
+        path = home.pane.face_groups[1][1][0]
+        home.navigate(Page("photo", self.files, photo=path))
+        self.wait_for(lambda: not photo.status and bool(photo.face_labels))
+        box, _, group = next(iter(photo.face_rects()))
+        tabs = home.tabs.count()
+        QTest.mouseClick(photo.viewport(), Qt.LeftButton, pos=box.center())
+        self.assertEqual(home.active.page.kind, "person")
+        self.assertIn(group, home.members(home.active.page.arg))
+        self.assertEqual(len(home.gallery_view.files), 2)
+        self.assertEqual(home.tabs.count(), tabs)
+        home.back.click()
+        self.assertEqual(home.active.page.photo, path)
+        self.assertEqual(self.viewer.image_files[self.viewer.current_idx], path)
+        home.detach(home.tabs.currentIndex())
+        window = self.win.extra_windows[0]
+        from crustel.ui.image_grid import Photo
+        detached = window.findChild(Photo)
+        self.wait_for(lambda: not detached.status and bool(detached.face_labels))
+        QTest.mouseClick(detached.viewport(), Qt.LeftButton, pos=next(iter(detached.face_rects()))[0].center())
+        self.assertEqual(window.active.page.kind, "person")
+        window.close()
+        self.win.set_home(False)
+        with patch.object(home.pane, "open_face") as original:
+            photo.faceClicked.emit(group)
+            original.assert_called_once_with(group)
+
+    def test_home_shared_portrait_reuses_crop(self):
+        from crustel.analysis.face_groups import Face
+        from crustel.ui.face_covers import FaceCover
+        from crustel.ui.quick_library import load_thumbnail
+        photo = self.files[0]
+        stat = photo.stat()
+        cache = self.root / "avatar_features.sqlite3"
+        cache.touch()
+        face = Face(1, 1, (5, 5, 80, 80), .92, 1)
+        crop = FaceCover(cache, "test", ((photo, face, (stat.st_mtime_ns, stat.st_size)),))
+        image = load_thumbnail([crop, photo], 160)
+        self.assertIsNotNone(image)
+        with patch.object(FaceCover, "read_crop", side_effect=AssertionError):
+            self.assertEqual(load_thumbnail([crop, photo], 160).convertToFormat(image.format()), image)
+
+    def test_home_shared_portraits_load_visible_first(self):
+        from crustel.ui.home import Page
+        from crustel.ui.quick_library import Artwork
+        home = self.setup_home_people()
+        for g in range(4, 104):
+            home.pane.face_groups[g] = (f"Friend {g}", [self.files[0]])
+        with patch.object(home, "shared_portrait", return_value=self.files[0]) as portrait:
+            home.navigate(Page("person", 1, section="together"))
+            root = home.strip.rootObject()
+            def ready(item, key):
+                if isinstance(item, Artwork) and item.property("artKey") == key:
+                    return item.property("ready")
+                return any(ready(child, key) for child in item.childItems())
+            self.wait_for(lambda: ready(root, "group4"))
+            self.assertLess(portrait.call_count, 50)
+            strip = root.childItems()[0]
+            strip.setProperty("contentX", strip.property("contentWidth") - strip.width())
+            self.wait_for(lambda: ready(root, "group103"))
+            self.assertLess(portrait.call_count, 100)
+
+    def test_home_shared_portrait_uses_shared_photo(self):
+        from crustel.ui.home import Page
+        from crustel.ui.quick_library import Artwork
+        home = self.setup_home_people()
+        home.pane.face_groups[3][1].append(self.files[0])
+        with patch.object(home, "portrait", side_effect=lambda g: self.root / "missing.jpg" if g == 3 else self.files[0]):
+            home.navigate(Page("person", 1, section="together"))
+            def loaded(item):
+                if isinstance(item, Artwork) and item.property("artKey") == "group3":
+                    return item.property("ready")
+                return any(loaded(child) for child in item.childItems())
+            self.wait_for(lambda: loaded(home.strip.rootObject()))
+
+    def test_home_translated_tag_results(self):
+        from crustel.ui.home import Page
+        set_language("ja")
+        self.win.set_home(True)
+        home = self.win.library
+        self.viewer.set_tag_index({self.files[0]: {"sky": .9}, self.files[1]: {"custom_stars": .8}})
+        self.viewer.receive_tag_translations(home.pane.naming_version, {"custom_stars": "星の海"})
+        home.update_suggestions()
+        self.assertIn("空 (sky)", home.completion.model().stringList())
+        self.assertEqual(home.matching(Page("results", query="そら"), self.files), self.files[:1])
+        self.assertEqual(home.matching(Page("results", query="星の海"), self.files), self.files[1:2])
+        home.complete("空 (sky)")
+        self.assertEqual(home.active.page.query, "sky")
+        self.assertEqual(home.tabs.tabText(0), "空 (sky)")
+
+    def test_home_avatar_legend_reflows(self):
+        from crustel.ui.home_cards import AvatarLegend
+        legend = AvatarLegend(list("ABCDEFG"), list(range(1, 8)))
+        legend.show()
+        for width, columns in ((1100, 3), (420, 1), (720, 2)):
+            legend.resize(width, 400)
+            self.app.processEvents()
+            self.assertEqual(legend.columns, columns)
+            for i, entry in enumerate(legend.entries):
+                self.assertIs(legend.grid.itemAtPosition(*divmod(i, columns)).widget(), entry)
+                self.assertLessEqual(entry.width(), 360)
+        legend.close()
+
+    def test_home_chart_theme(self):
+        from crustel.ui.home_cards import AvatarChart, PhotoCalendar, calendar_card
+        from crustel.ui.library_chrome import library_style
+        from crustel.ui.popup_menu import colors
+        from datetime import date
+        panel = calendar_card({date(2026, 1, 1): 1})
+        panel.setObjectName("library")
+        charts = [panel.findChild(PhotoCalendar), AvatarChart([1])]
+        panel.layout().addWidget(charts[1])
+        for dark in (True, False):
+            panel.setStyleSheet(library_style(dark))
+            panel.ensurePolished()
+            for chart in charts:
+                self.assertEqual(chart.palette().windowText().color().name(), colors(dark)[3])
+                self.assertEqual(chart.palette().window().color().name(), colors(dark)[1])
+        panel.deleteLater()
+
+    def test_home_photo_calendar(self):
+        from datetime import date
+        from PySide6.QtCore import QPoint
+        from crustel.ui.home_cards import PhotoCalendar, calendar_card
+        from crustel.ui.qt_support import IconButton
+        days = {date(2012, 1, 1): 2, date(2012, 2, 29): 3, date(2012, 12, 31): 9,
+                date(2025, 3, 1): 1}
+        panel = calendar_card(days)
+        chart = panel.findChild(PhotoCalendar)
+        older, newer = panel.findChildren(IconButton)
+        self.assertFalse(newer.isEnabled())
+        older.click()
+        self.assertEqual(chart.columns, 54)
+        left, step = chart.geometry_grid()
+        for (week, weekday), day in chart.cells.items():
+            self.assertEqual(chart.day_at(QPoint(left + week * step + 3, 25 + weekday * step)), day)
+        self.assertEqual(chart.cells[9, 2], date(2012, 2, 29))
+        self.assertEqual(chart.cells[53, 0], date(2012, 12, 31))
+        self.assertFalse(chart.grab().isNull())
+        newer.click()
+        self.assertEqual(len(chart.cells), 365)
+        panel.deleteLater()
+
+    def test_home_person_profile(self):
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        home.navigate(Page("people"))
+        portrait = home.grid.images.index(0)
+        self.assertTrue(portrait.isValid())
+        self.assertIsNone(portrait.data(Qt.ToolTipRole))
+        QTest.mouseClick(home.grid.viewport(), Qt.BackButton, pos=home.grid.visualRect(portrait).center())
+        self.assertEqual(home.active.page.kind, "home")
+        home.forward.click()
+        self.assertEqual(home.active.page.kind, "people")
+        home.navigate(Page("person", 1))
+        self.assertEqual(home.members(1), [2, 1])
+        self.assertEqual(len(home.gallery_view.files), 2)
+        header, strip = home.quick, home.strip
+        strip.rootObject().action.emit("group2", 0)
+        self.wait_for(lambda: home.active.page.selected == (2,))
+        self.assertEqual(len(home.gallery_view.files), 1)
+        strip.rootObject().action.emit("group1", 0)
+        self.wait_for(lambda: len(home.gallery_view.files) == 2)
+        home.travel(False)
+        self.assertEqual(len(home.gallery_view.files), 1)
+        self.assertIs(home.strip, strip)
+        self.assertIs(home.quick, header)
+        for section in ("stats", "together", "cover", "avatars"):
+            home.navigate(Page("person", 1, section=section))
+            self.app.processEvents()
+            self.assertIs(home.quick, header)
+        self.assertTrue(header.rootObject().property("compact"))
+        self.assertLess(home.grid.base_grid.height(), 198)
+        header.rootObject().action.emit("manage", 0)
+        self.wait_for(lambda: home.avatar_editor is not None)
+        self.assertIs(home.quick, header)
+        self.assertFalse(self.win.horizontal.isVisible())
+        selector = home.avatar_editor.selector
+        selector.activated.emit(selector.findData(2))
+        self.assertEqual(home.avatar_editor.group, 2)
+        home.avatar_editor.photos.click()
+        self.wait_for(lambda: home.avatar_editor is None)
+        self.assertIs(home.quick, header)
+        self.assertEqual(len(home.gallery_view.files), 2)
+        self.win.set_home(False)
+
+    def test_home_quick_chrome_settings_and_profile_navigation(self):
+        from crustel.ui.launcher import SettingsDialog
+        from crustel.ui.quick_library import Artwork
+        win = self.win
+        self.wait_for(lambda: self.viewer.collection.ready)
+        win.set_home(True)
+        home = win.library
+        self.assertTrue(win.windowFlags() & Qt.FramelessWindowHint)
+        self.assertFalse(win.menuBar().isVisible())
+        def loaded(item):
+            if isinstance(item, Artwork):
+                return item.image is not None
+            return any(loaded(child) for child in item.childItems())
+        self.wait_for(lambda: loaded(home.quick.rootObject()))
+        scene = home.quick
+        QTest.mouseClick(scene, Qt.LeftButton, pos=QPoint(100, 105))
+        self.assertEqual(home.active.page.kind, "home")
+        self.assertIs(scene.window(), self.win)
+        self.wait_for(lambda: home.active.page.kind == "photo")
+        self.assertEqual(home.tabs.count(), 1)
+        home.back.click()
+        self.assertEqual(home.active.page.kind, "home")
+        home.forward.click()
+        self.assertEqual(home.active.page.kind, "photo")
+        self.select_home_setting("settings.title")
+        self.assertEqual(home.active.page.kind, "settings")
+        form = home.findChild(SettingsDialog)
+        self.assertFalse(form.isWindow())
+        self.assertTrue(form.isVisible())
+        form.reject()
+        self.assertEqual(home.active.page.kind, "photo")
+        home.more_button.click()
+        menu = self.app.activePopupWidget()
+        self.assertEqual(menu.actions()[0].text(), t("home.pro"))
+        menu.close()
+        menu.actions()[0].trigger()
+        self.assertTrue(win.menuBar().isVisible())
+        self.assertFalse(win.windowFlags() & Qt.FramelessWindowHint)
+
+    def test_home_cache_usage(self):
+        from crustel.ui.launcher import SettingsDialog
+        self.win.set_home(True)
+        home = self.win.library
+        home.open_settings()
+        form = home.findChild(SettingsDialog)
+        folder = self.root / "usage"
+        folder.mkdir()
+        form.cache.setText(str(folder))
+        file = folder / "face_thumbnails.sqlite3"
+        file.write_bytes(bytes(1024))
+        form.usage_btn.click()
+        self.wait_for(form.usage_refresh.isEnabled)
+        self.assertTrue(form.usage_tree.isVisible())
+        self.assertFalse(form.cache.isVisible())
+        self.assertEqual(form.usage_tree.topLevelItemCount(), 1)
+        self.assertEqual(form.usage_tree.topLevelItem(0).child(0).text(0), file.name)
+        file.write_bytes(bytes(2048))
+        form.usage_refresh.click()
+        self.wait_for(form.usage_refresh.isEnabled)
+        self.assertEqual(form.usage_tree.topLevelItem(0).toolTip(1), "2,048 B")
+        form.hide_usage()
+        self.assertTrue(form.cache.isVisible())
+        self.assertEqual(form.cache.text(), str(folder))
+
+    def test_home_world_atlas(self):
+        from PySide6.QtWidgets import QLineEdit
+        from crustel.ui.home import Page
+        from crustel.collection.memory_collection import Card
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        cards = [Card(key, key, [path], world=key) for key, path in zip(("Forest", "Ocean"), self.files)]
+        with patch.object(self.viewer, "shelf_cards", return_value=cards):
+            home.navigate(Page("worlds"))
+            self.assertFalse(self.win.horizontal.isVisible())
+            search = home.body.parentWidget().findChild(QLineEdit)
+            search.setText("ocean")
+            index = next(i for i, card in enumerate(cards) if card.world == "Ocean")
+            self.assertTrue(home.grid.isRowHidden(1-index))
+            self.assertFalse(home.grid.isRowHidden(index))
+            home.grid.clicked.emit(home.grid.images.index(index))
+            self.assertEqual(home.gallery_view.files, [self.files[1]])
+
+    def test_home_organizer_missing_names(self):
+        from PySide6.QtWidgets import QLineEdit
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        home.navigate(Page("organize"))
+        self.assertEqual(list(home.unnamed_groups("unnamed_people")), [3])
+        home.organizer.missing["unnamed_people"].click()
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        field = home.body.parentWidget().findChild(QLineEdit, "missingName")
+        field.setText("River")
+        field.returnPressed.emit()
+        self.assertEqual(home.pane.face_groups[3][0], "River")
+        self.assertFalse(list(home.unnamed_groups("unnamed_people")))
+        home.back.click()
+        self.assertFalse(home.organizer.missing["unnamed_people"].isEnabled())
+        home.organizer.missing["unnamed_avatars"].click()
+        self.assertEqual(home.grid.images.rowCount(), 2)
+        group = home.grid_target(1).arg
+        home.grid.clicked.emit(home.grid.images.index(1))
+        field = home.body.parentWidget().findChild(QLineEdit, "missingName")
+        field.setText("Mint")
+        field.returnPressed.emit()
+        self.assertEqual(home.pane.avatar_name(group), "Mint")
+        self.assertEqual(home.pane.avatar_name(1), "Sky")
+        self.assertEqual(home.grid.images.rowCount(), 1)
+
+    def test_home_organizer(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        home.navigate(Page("organize"))
+        self.assertFalse(self.win.horizontal.isVisible())
+        organizer = home.organizer
+        organizer.choices[1][0].click()
+        self.assertEqual(organizer.choices[1][0].isChecked(), home.pane.face_check.isChecked())
+        with patch.object(home.pane, "start") as start:
+            organizer.run.click()
+            start.assert_called_once_with()
+        with patch.object(fg, "suggest_merges", return_value=[fg.MergeCandidate(3, 1, .81, False)]):
+            organizer.review.click()
+            self.wait_for(lambda: organizer.face_pages.currentIndex() == 1)
+            self.assertEqual(home.pane.face_pages.currentIndex(), 0)
+            from crustel.ui.analysis_panes import FaceReviewDialog
+            dialog = organizer.findChild(FaceReviewDialog)
+            for width, height in ((1600, 960), (900, 680)):
+                self.win.resize(width, height)
+                self.app.processEvents()
+                left, right = dialog.stack, dialog.grids[2]
+                self.assertEqual(left.size(), right.size())
+                self.assertEqual(left.y(), right.y())
+                self.assertEqual(right.x() - left.geometry().right() - 1, 12)
+                self.assertEqual(dialog.grids[0].gridSize(), right.gridSize())
+            home.back.click()
+            self.assertEqual(organizer.face_pages.currentIndex(), 0)
+
+    def test_home_collection_card_clicks(self):
+        from PySide6.QtCore import QPointF
+
+        def children(item):
+            for child in item.childItems():
+                yield child
+                yield from children(child)
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.dismiss_guide()
+        for key in ("favorites", "memories", "folders", "awards", "room"):
+            with self.subTest(key=key):
+                scene = home.quick
+                QTest.qWait(80)
+                card = next(item for item in children(scene.rootObject())
+                            if item.objectName() == "collection_" + key)
+                point = card.mapToScene(QPointF(card.width() / 2, card.height() / 2)).toPoint()
+                home.scroll.ensureVisible(point.x(), point.y())
+                QTest.mouseClick(scene, Qt.LeftButton, pos=point)
+                self.wait_for(lambda: home.active.page.kind == key)
+                self.assertEqual(home.tabs.count(), 1)
+                home.back.click()
+
+    def test_home_collection_links_and_room(self):
+        from crustel.ui.home import Page
+        from crustel.ui.trophy_room import TrophyRoom
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        self.viewer._toggle_favorite_key("photo:" + str(self.files[0]))
+        for kind in ("folders", "memories", "awards", "favorites"):
+            home.navigate(Page(kind))
+            self.assertFalse(self.win.horizontal.isVisible())
+            self.assertTrue(home.grid.isVisible())
+            home.grid.grab()
+            self.assertTrue(home.grid.images.cards)
+            home.grid.clicked.emit(home.grid.images.index(0))
+            if kind == "favorites":
+                self.assertEqual(home.active.page.photo, self.files[0])
+                self.assertIn(self.files[0], self.viewer.collection.explored)
+            else:
+                self.assertEqual(home.active.page.kind, "subset")
+            home.back.click()
+            self.assertEqual(home.active.page.kind, kind)
+        home.navigate(Page("room"))
+        room = home.findChild(TrophyRoom)
+        self.assertFalse(room.isWindow())
+        self.assertTrue(room.isVisible())
+        room.paths = self.files[:2]
+        room.open_pair()
+        self.assertEqual(set(home.gallery_view.files), set(self.files[:2]))
+        self.assertFalse(self.win.horizontal.isVisible())
+
+    def test_home_photo_controls_and_professional_restore(self):
+        from crustel.ui.home import Page
+        v = self.viewer
+        self.wait_for(lambda: v.collection.ready)
+        v.photo_order = "-filename"
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("photos"))
+        home.navigate(Page("photo", self.files, photo=self.files[0]))
+        self.assertTrue(v.photo_header.isVisible())
+        self.assertFalse(v.combo.isVisible())
+        self.assertFalse(v.details.isVisible())
+        v.photo_info.click()
+        self.assertTrue(v.details.isVisible())
+        v.next_image.click()
+        self.assertEqual(home.active.page.photo, self.files[1])
+        self.assertEqual(home.tabs.tabText(home.tabs.currentIndex()), self.files[1].name)
+        v.photo_like.click()
+        self.assertIn("photo:" + str(self.files[1]), v.collection.favorites)
+        v.photo_close.click()
+        self.assertEqual(home.active.page.kind, "photos")
+        home.forward.click()
+        self.assertEqual(v.image_files[v.current_idx], self.files[1])
+        v.go("grid", self.files[:2], folder=("Album",))
+        self.assertEqual(home.active.page.kind, "subset")
+        self.assertEqual(len(home.gallery_view.files), 2)
+        home.back.click()
+        self.win.set_home(False)
+        self.assertFalse(v.photo_header.isVisible())
+        self.assertTrue(v.combo.isVisible())
+        self.assertTrue(v.log.toggle.isVisible())
+
+    def test_home_mouse_back_from_viewer(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("photos"))
+        QTest.qWait(180)
+        QTest.mouseClick(home.gallery_view, Qt.LeftButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: home.active.page.kind == "photo")
+        QTest.mouseClick(self.viewer.photo.viewport(), Qt.BackButton)
+        self.assertEqual(home.active.page.kind, "photos")
+        self.assertTrue(home.gallery_view.isVisible())
+        QTest.mouseClick(home.gallery_view, Qt.ForwardButton)
+        self.assertEqual(home.active.page.kind, "photo")
+        QTest.mouseClick(self.viewer.tags.viewport(), Qt.BackButton)
+        self.assertEqual(home.active.page.kind, "photos")
+
+    def test_home_restore_background_tabs_and_window(self):
+        from crustel.ui.home import Page
+        self.win.layout_action.trigger()
+        home = self.win.library
+        self.assertTrue(self.win.layout_store.value("interface/home", type=bool))
+        home.new_tab(Page("photos"))
+        grid = home.gallery_view
+        QTest.qWait(160)
+        QTest.mouseClick(grid, Qt.MiddleButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: home.tabs.count() == 3)
+        self.assertEqual(home.tabs.count(), 3)
+        self.assertIs(home.gallery_view, grid)
+        home.tabs.setCurrentIndex(2)
+        self.assertEqual(self.viewer.mode, "single")
+        home.detach(2)
+        self.assertEqual(home.tabs.count(), 2)
+        window = self.win.extra_windows[0]
+        self.assertTrue(window.isVisible())
+        self.assertEqual(window.active.page.kind, "photo")
+        from crustel.ui.image_grid import Photo
+        QTest.mouseClick(window.findChild(Photo).viewport(), Qt.BackButton)
+        self.assertEqual(window.active.page.kind, "home")
+        window.close()
+        self.wait_for(lambda: not self.win.extra_windows)
+        home.search.setText("0.png")
+        home.submit()
+        home.search.setText("1.png")
+        home.submit()
+        home.travel(False)
+        self.assertEqual(home.gallery_view.files[0], self.files[0])
+        home.travel(True)
+        self.assertEqual(home.gallery_view.files[0], self.files[1])
+        self.win.layout_action.trigger()
+        self.assertFalse(self.win.home_enabled)
+
+    def test_home_photo_links_stay_in_gallery(self):
+        from datetime import date, timedelta
+        from PySide6.QtCore import QPointF
+        from crustel.ui.home import title
+
+        def children(item):
+            for child in item.childItems():
+                yield child
+                yield from children(child)
+
+        self.wait_for(lambda: self.viewer.collection.ready)
+        today = date.today()
+        previous = today.replace(day=1) - timedelta(days=1)
+        files = [self.root / f"shot{i}.png" for i in range(60)]
+        self.viewer.all_image_files = files
+        for i, path in enumerate(files):
+            self.viewer.collection.info[path] = (today if i < 50 else previous, "", "")
+        self.win.set_home(True)
+        home = self.win.library
+        for key, count in (("photos", 60), ("month", 50)):
+            QTest.qWait(100)
+            scene = home.quick
+            link = next(item for item in children(scene.rootObject())
+                        if item.property("caption") == title(key))
+            point = link.mapToScene(QPointF(link.width()/2, link.height()/2)).toPoint()
+            home.scroll.ensureVisible(point.x(), point.y())
+            position = scene.mapToGlobal(point)
+            QTest.mouseClick(scene, Qt.LeftButton, pos=point)
+            self.wait_for(lambda: home.active.page.kind == key)
+            gallery = home.gallery_view
+            self.assertCountEqual(gallery.files, files[:count])
+            QTest.qWait(120)
+            QTest.mouseClick(gallery, Qt.LeftButton, pos=gallery.mapFromGlobal(position))
+            self.app.processEvents()
+            self.assertEqual(home.active.page.kind, key)
+            self.assertEqual(home.tabs.tabText(0), title(key))
+            home.back.click()
+
+    def test_home_gallery_sorts_within_day_by_capture_time(self):
+        from crustel.collection.memory_collection import scan_library
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        files = [self.root / f"VRChat_2026-12-03_{clock}_3840x2160.png"
+                 for clock in ("18-30-00.110", "08-00-00.900", "18-30-00.920")]
+        for path in files:
+            Image.new("RGB", (60, 90)).save(path)
+        sort_data = {}
+        info = scan_library(files, self.root, lambda: False, lambda _: None, sort_data=sort_data)
+        self.assertGreater(sort_data[files[2]][0], sort_data[files[0]][0])
+        self.viewer.all_image_files = files
+        self.viewer.collection.info = info
+        self.viewer.sort_data = sort_data
+        self.win.set_home(True)
+        home = self.win.library
+        home.quick.rootObject().action.emit("recent0", 0)
+        self.wait_for(lambda: home.active.page.kind == "photo")
+        newest = [files[2], files[0], files[1]]
+        self.assertEqual(home.active.page.photo, newest[0])
+        self.assertEqual(home.active.page.arg, newest)
+        home.navigate(Page("photos"))
+        self.assertEqual(home.gallery_view.files, newest)
+        home.navigate(Page("photos", order=1))
+        self.assertEqual(home.gallery_view.files, newest[::-1])
+        home.navigate(Page("photos", order=2))
+        self.assertEqual(home.gallery_view.files, sorted(files))
+
+    def test_home_gallery_dates_favorite_and_dark_theme(self):
+        from datetime import date
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        info = self.viewer.collection.info
+        for i, path in enumerate(self.files):
+            info[path] = date(2026, 12, 1 + i), "", ""
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("photos"))
+        QTest.qWait(180)
+        gallery = home.gallery_view
+        self.assertEqual(gallery.files, self.files[::-1])
+        self.assertEqual([row["day"] for row in gallery.rows(5)],
+                         ["2026-12-03", "2026-12-02", "2026-12-01"])
+        x = int(gallery.rootObject().property("cell")) - 24
+        QTest.mouseClick(gallery, Qt.LeftButton, pos=QPoint(x, 65))
+        self.assertIn("photo:" + str(self.files[2]), self.viewer.collection.favorites)
+        self.addCleanup(self.win.apply_current_theme)
+        self.win.apply_current_theme(override="dark")
+        self.assertTrue(gallery.rootObject().property("dark"))
+        self.assertTrue(home.search.palette().text().color().lightness() > 128)
+        home.navigate(Page("photos", order=1))
+        self.assertEqual(home.gallery_view.files, self.files)
+
+    def test_home_large_gallery_scrollbar(self):
+        from datetime import date
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtQuick import QQuickItem
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        for index, path in enumerate(self.files):
+            self.viewer.collection.info[path] = date(2026, 12, index+1), "", ""
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("subset", self.files * 7000))
+        gallery = home.gallery_view
+        QTest.qWait(180)
+        root = gallery.rootObject()
+        thumb = root.findChild(QQuickItem, "galleryScrollThumb")
+        self.assertGreaterEqual(thumb.height(), 48)
+        x = gallery.width() - 2
+        QTest.mousePress(gallery, Qt.LeftButton, pos=QPoint(x, 24))
+        end = QPoint(x, gallery.height() - 1)
+        self.app.sendEvent(gallery, QMouseEvent(QEvent.MouseMove, end, gallery.mapToGlobal(end),
+                                               Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+        QTest.mouseRelease(gallery, Qt.LeftButton, pos=end)
+        QTest.qWait(100)
+        self.assertAlmostEqual(thumb.y() + thumb.height(), gallery.height(), delta=2)
+        self.wait_for(lambda: root.property("scrollDate") == "2026-12-01")
+        QTest.mouseClick(gallery, Qt.LeftButton, pos=QPoint(x, 1))
+        self.assertAlmostEqual(root.property("scroll"), 0, delta=1)
+        self.wait_for(lambda: root.property("scrollDate") == "2026-12-03")
+        self.wait_for(lambda: not root.property("skipping"))
+        for _ in range(4):
+            wheel = QWheelEvent(QPoint(50, 60), gallery.mapToGlobal(QPoint(50, 60)), QPoint(),
+                                QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            self.app.sendEvent(gallery, wheel)
+        self.wait_for(lambda: root.property("scroll") > 350)
+
+    def test_home_gallery_restores_first_visible_photo(self):
+        from crustel.ui.home import Page
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.navigate(Page("subset", self.files * 300))
+        QTest.qWait(180)
+        root = home.gallery_view.rootObject()
+        root.restore(240.35)
+        QTest.qWait(100)
+        anchor = root.anchor()
+        self.assertGreater(anchor, 200)
+        home.new_tab(Page("people"))
+        home.close_tab(home.tabs.currentIndex())
+        QTest.qWait(180)
+        self.assertAlmostEqual(home.gallery_view.rootObject().anchor(), anchor, delta=0.02)
+
 
     def test_viewer_sort_preserves_selection_and_search_ranking(self):
         view = self.viewer
@@ -448,7 +1721,7 @@ class QtGuiTests(TestCase):
         self.assertIn("月の光", pane.filters.item(1).text())
         self.assertIn("夜空", pane.location.text())
         self.assertEqual(self.viewer.crumb.text(), "夜空 / 月の光")
-        self.assertEqual(self.viewer.category_label.text(), self.viewer.crumb.text())
+        self.assertIn(self.viewer.crumb.text(), self.viewer.category_label.text())
         pane.category_query.setText("SUB2")
         self.assertFalse(pane.keys)
         pane.go_up()
@@ -732,6 +2005,40 @@ class QtGuiTests(TestCase):
             dialog.auto_analyze.setChecked(False)
             self.assertFalse(dialog.values().auto_analyze)
             dialog.deleteLater()
+
+    def test_window_outline_and_resize_margin(self):
+        from crustel.ui.theme_manager import window_border_color
+        win = self.win
+        win.set_home(True)
+        frame = win.library.frame
+        for theme, active, inactive in (("bond", "#414551", "#383b45"),
+                                        ("light", "#c9ccd6", "#d5d7df")):
+            win.apply_current_theme(override=theme)
+            for focused, expected in ((True, active), (False, inactive)):
+                self.assertEqual(window_border_color(theme, focused).name(), expected)
+                with (
+                    patch.object(win, "isActiveWindow", return_value=focused),
+                    patch.object(win, "_native_border", False, create=True),
+                    patch.object(frame, "corner_radius", return_value=8),
+                ):
+                    image = win.grab().toImage()
+                    self.assertEqual(image.pixelColor(0, 50).name(), expected)
+                    self.assertNotEqual(image.pixelColor(1, 50).name(), expected)
+                    radius = 8 * image.devicePixelRatio()
+                    diagonal = int(radius * 0.293)
+                    self.assertNotEqual(image.pixelColor(0, 0).name(), expected)
+                    self.assertNotEqual(image.pixelColor(diagonal, diagonal), image.pixelColor(0, 0))
+                    win._native_border = True
+                    native = win.grab().toImage()
+                    self.assertNotEqual(native.pixelColor(0, 50).name(), expected)
+        self.assertTrue(frame.mask().contains(QPoint(7, 50)))
+        self.assertFalse(frame.mask().contains(QPoint(8, 50)))
+        win.showMaximized()
+        self.wait_for(frame.isHidden)
+        win.showNormal()
+        self.wait_for(frame.isVisible)
+        win.set_home(False)
+        self.assertTrue(frame.isHidden())
 
     def test_frame_theme_on_show_and_preview(self):
         self.win.hide()
@@ -1406,6 +2713,9 @@ class QtGuiTests(TestCase):
         view.move_image(1)
         self.wait_for(view.rotate_right.isEnabled)
         self.assertEqual(photo.scene().items()[0].rotation(), 0)
+        view.move_image(-1)
+        self.wait_for(view.rotate_right.isEnabled)
+        self.assertEqual(photo.scene().items()[0].rotation(), 90)
         self.assertEqual(self.files[0].read_bytes(), original)
 
     def test_single_image_loading_failure_and_recovery(self):
@@ -1580,6 +2890,10 @@ class QtGuiTests(TestCase):
         self.assertTrue(view.category_label.isHidden())
         self.wait_for(view.category_label.isVisible)
         self.assertIn("nature / sky", view.category_label.text())
+        label = view.category_label
+        QTest.mouseClick(label, Qt.LeftButton, pos=QPoint(5, label.height() // 2))
+        self.assertEqual(view.folder, ("nature", "sky"))
+        self.assertEqual((view.mode, view.current_idx), ("grid", 1))
 
     def test_same_world_from_grid_photo_and_search(self):
         view = self.viewer
@@ -2230,7 +3544,7 @@ class QtGuiTests(TestCase):
             QTest.keyClick(dialog.query, Qt.Key_Return)
             return dialog.result()
 
-        with patch.object(FaceTargetDialog, "exec", choose):
+        with respond_to_page(FaceTargetDialog, choose):
             actions[1][1]()
         saved = fg.albums(self.settings)
         self.assertEqual(saved.faces[self.files[0]], [before[0]._replace(group=2), before[1]])
@@ -2246,7 +3560,7 @@ class QtGuiTests(TestCase):
             view.face_actions(self.files[0], point)[2][1]()
         self.assertEqual(fg.albums(self.settings).faces[self.files[0]], [before[1]])
         self.assertEqual(len(photo.face_labels), 1)
-        with patch.object(FaceTargetDialog, "exec", choose), \
+        with respond_to_page(FaceTargetDialog, choose), \
                 patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             pane.face_strip.addRequested.emit(pane.face_keys.index(1))
         self.assertNotIn(1, fg.albums(self.settings))
@@ -2350,6 +3664,83 @@ class QtGuiTests(TestCase):
         pane.hide_sparse.click()
         self.assertEqual(pane.face_keys, [1, 2, 3])
 
+    def test_edit_avatar_label_independently_of_person(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        rows = [[av.Detection((5, 5, 80, 80), .92, v)] for v in np.eye(3)]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: rows)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(pane.face_keys.index(1))
+        editor = self.viewer.avatar_editor
+        self.wait_for(editor.isVisible)
+
+        def strip_field():
+            self.assertIsNone(self.app.activeModalWidget())
+            return next(f for f in pane.face_strip.findChildren(QLineEdit) if f.isVisible())
+
+        QTest.mouseClick(editor.title, Qt.LeftButton)
+        self.assertTrue(editor.name_field.isVisible())
+        QTest.keyClicks(editor.name_field, "Cancel")
+        QTest.keyClick(editor.name_field, Qt.Key_Escape)
+        self.assertTrue(editor.title.isVisible())
+        self.assertFalse(fg.albums(self.settings).avatar_names)
+        QTest.keyClick(editor.grid, Qt.Key_F2)
+        field = editor.name_field
+        QTest.keyClicks(field, "Sky")
+        QTest.keyClick(field, Qt.Key_Return)
+        self.assertTrue(editor.grid.isVisible())
+        self.assertIn("Raf / Sky", editor.title.text())
+        self.assertIn("Sky", pane.face_caption(1))
+        self.assertEqual(pane.face_groups[1][0], "Raf")
+        self.assertEqual(fg.albums(self.settings).avatar_names, {1: "Sky"})
+        pane.select_avatar(2)
+        self.assertNotIn("Sky", editor.title.text())
+        self.assertIn("Sky", editor.targets.images.items[0][0])
+        self.viewer.close_avatar_editor()
+        pane.leave_avatars()
+        pane.face_query.setText("sky")
+        self.wait_for(lambda: pane.face_keys == [1])
+        self.assertEqual(pane.face_caption(1), "Raf\n2")
+        pane.enter_avatars(0)
+        self.assertEqual(pane.face_keys, [2, 1])
+        pane.select_avatar(1)
+        QTest.keyClick(pane.face_strip, Qt.Key_F2)
+        field = strip_field()
+        self.assertEqual(field.selectedText(), "Sky")
+        QTest.keyClicks(field, "Cancel")
+        QTest.keyClick(field, Qt.Key_Escape)
+        self.assertEqual(fg.albums(self.settings).avatar_names, {1: "Sky"})
+        grid = pane.face_strip
+        index = grid.images.index(pane.face_keys.index(1))
+        rect = grid.itemDelegate().caption_rect(grid.visualRect(index), grid.fontMetrics())
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=rect.center())
+        field = strip_field()
+        field.clear()
+        QTest.keyClick(field, Qt.Key_Return)
+        self.app.processEvents()
+        self.assertFalse(fg.albums(self.settings).avatar_names)
+        self.assertEqual(pane.face_groups[1][0], "Raf")
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QMouseEvent
+        grid = pane.face_strip
+        self.app.setActiveWindow(self.win)
+        self.app.processEvents()
+        pos = grid.visualRect(grid.images.index(pane.face_keys.index(2))).center()
+        self.app.sendEvent(grid.viewport(), QMouseEvent(
+            QEvent.MouseMove, pos, grid.viewport().mapToGlobal(pos), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.keyClick(self.win, Qt.Key_F2)
+        field = strip_field()
+        QTest.keyClicks(field, "Snow")
+        QTest.keyClick(field, Qt.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(fg.albums(self.settings).avatar_names, {2: "Snow"})
+        self.assertEqual(pane.chosen_faces(), [1])
+
+
     def test_avatar_name_link_preserves_groups_and_filters_by_person(self):
         from crustel.ui.analysis_panes import FaceTargetDialog
         from PySide6.QtCore import QItemSelectionModel
@@ -2365,7 +3756,7 @@ class QtGuiTests(TestCase):
             dialog.avatar_btn.click()
             return dialog.result()
 
-        with patch.object(FaceTargetDialog, "exec", choose), patch("crustel.analysis.face_groups.rename") as rename:
+        with respond_to_page(FaceTargetDialog, choose), patch("crustel.analysis.face_groups.rename") as rename:
             pane.add_to_group(2)
             rename.assert_called_once_with(self.settings, 2, "Mina")
         self.assertEqual(len(pane.face_groups), 3)
@@ -2468,14 +3859,19 @@ class QtGuiTests(TestCase):
         pane.face_order.setCurrentIndex(3)
         self.assertEqual(pane.face_keys, [2, 1])
         pane.face_order.setCurrentIndex(0)
-        with patch.object(QDialog, "exec", return_value=1):
-            pane.pick_cover(0)
+        pane.pick_cover(0)
+        page = pane.face_pages.currentWidget().findChild(FacePage)
+        self.assertTrue(page.isVisible())
+        self.assertFalse(page.isWindow())
+        self.assertIsNone(self.app.activeModalWidget())
+        page.accept()
+        self.assertTrue(grid.isVisible())
         cover = grid.images.items[0][1]
         self.assertEqual(len(cover.candidates), 1)
         self.assertEqual(fg.albums(self.settings).pins[1], cover.candidates[0][1].id)
         self.assertEqual(decode(cover, 96).width(), 96)
-        with patch.object(QDialog, "exec", return_value=2):
-            pane.pick_cover(0)
+        pane.pick_cover(0)
+        pane.face_pages.currentWidget().findChild(FacePage).done(2)
         self.assertFalse(fg.albums(self.settings).pins)
         self.assertEqual(len(grid.images.items[0][1].candidates), 2)
         grid.select(1)
@@ -2486,14 +3882,14 @@ class QtGuiTests(TestCase):
         self.assertEqual(pane.chosen_faces(), [2])
         self.assertTrue(pane.combine_checked.isEnabled())
         prompts = []
-        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted), \
+        with respond_to_page(MergeFacesDialog, QDialog.Accepted), \
                 patch.object(YesNoDialog, "exec", lambda dialog: prompts.append(dialog.text()) or QMessageBox.No):
             pane.combine_checked.click()
         self.assertIn("Mina", prompts[0])
         self.assertIn(pane.face_title(2), prompts[0])
         self.assertEqual(fg.albums(self.settings)[1][0], "Mina")
         self.assertTrue(grid.organizing)
-        with patch.object(MergeFacesDialog, "exec", return_value=QDialog.Accepted), \
+        with respond_to_page(MergeFacesDialog, QDialog.Accepted), \
                 patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             pane.combine_checked.click()
         self.assertEqual(pane.face_keys, [2])
@@ -2549,7 +3945,7 @@ class QtGuiTests(TestCase):
             self.app.processEvents()
             self.assertEqual(pane.face_keys, [1, 3, 2])
             self.assertCountEqual(pane.chosen_faces(), [1, 3])
-            with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Accepted):
+            with respond_to_page(MergeFacesDialog, MergeFacesDialog.Accepted):
                 pane.merge_btn.click()
             self.assertEqual(pane.face_keys, [1, 2])
             self.assertEqual(pane.face_anchor, 1)
@@ -2604,6 +4000,41 @@ class QtGuiTests(TestCase):
             dialog.confirm.click()
             ask.assert_called_once()
         self.assertEqual(dialog.result(), dialog.DialogCode.Accepted)
+
+    def test_home_merge_column_filters(self):
+        from PySide6.QtCore import QPoint
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from crustel.ui.analysis_panes import SuggestedMergesDialog
+        home = self.setup_home_people()
+        candidates = [fg.MergeCandidate(2, 1, .96, True), fg.MergeCandidate(3, 1, .81, False)]
+        with patch.object(fg, "suggest_merges", return_value=candidates):
+            home.navigate(Page("organize", "suggest"))
+            self.wait_for(lambda: home.organizer.face_pages.currentIndex() == 1)
+        dialog = home.organizer.findChild(SuggestedMergesDialog)
+        listing = dialog.listing
+        header = listing.header()
+        self.assertEqual(listing.topLevelItem(0).candidate, candidates[0])
+        QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=QPoint(
+            header.sectionViewportPosition(3) + 10, header.height() // 2))
+        self.app.processEvents()
+        self.assertEqual(listing.topLevelItem(0).candidate, candidates[1])
+        dialog.kind_filter.setCurrentIndex(2)
+        dialog.select_all.click()
+        self.assertEqual(dialog.selected(), candidates[1:])
+        dialog.source_filter.setText("3")
+        dialog.target_filter.setText("sky")
+        self.assertEqual(dialog.selected(), candidates[1:])
+        dialog.score_filter.setValue(90)
+        self.assertFalse(dialog.confirm.isEnabled())
+        self.assertFalse(dialog.pair.images.items)
+        dialog.reset_filters.click()
+        self.assertEqual(dialog.selected(), candidates)
+        dialog.score_filter.setValue(90)
+        dialog.clear_all.click()
+        dialog.reset_filters.click()
+        self.assertEqual(dialog.selected(), candidates[1:])
+        home.back.click()
 
     def test_sort_face_merge_candidates_by_destination(self):
         from crustel.analysis import face_groups as fg
@@ -2733,6 +4164,189 @@ class QtGuiTests(TestCase):
         pane.rename_group(2, "Kai")
         self.assertNotIn("#1", pane.face_caption(1))
 
+    def test_review_unsorted_avatars_and_undo_multiple_targets(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.avatar_editor import AvatarReview
+
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((5, 5, 55, 55), .92, np.array([1., 0.]))
+        b = av.Detection((90, 5, 140, 55), .92, np.array([0., 1.]))
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a], [b], [a, b]])):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2], "Raf")
+        albums = fg.albums(self.settings)
+        first, second = albums.faces[self.files[2]]
+        source = fg.split_avatar(self.settings, albums, 1, [first.id])
+        fg.move_face(self.settings, second, source)
+        fg.rename_avatar(self.settings, source, "未分類")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(0)
+        editor = self.viewer.avatar_editor
+        self.assertFalse(editor.reassign.isHidden())
+        received = []
+
+        def review(dialog):
+            received.append(dialog.selected())
+            dialog.check("none")
+            received.append(dialog.confirm.isEnabled())
+            dialog.check("auto")
+            return dialog.DialogCode.Accepted
+
+        with respond_to_page(AvatarReview, review):
+            editor.reassign.click()
+            self.wait_for(lambda: editor.job is None and editor.pending is None)
+        self.assertEqual(received, [{1: {first.id}, 2: {second.id}}, False])
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [1, 2])
+        editor.undo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [source, source])
+        self.assertEqual(editor.group, source)
+        editor.redo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [1, 2])
+        self.assertFalse(editor.redo.isEnabled())
+
+    def test_avatar_drag_ranks_destinations_by_selected_faces(self):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        detections = [[av.Detection((5, 5, 55, 55), .92, np.array(v))]
+                      for v in ([1., 0.], [0., 1.], [.8, .6])]
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: detections)):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2, 3], "Taka")
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(0)
+        pane.select_avatar(1)
+        editor = self.viewer.avatar_editor
+        self.wait_for(lambda: editor.rank_job is None)
+        editor.grid.selectAll()
+        editor.show_targets()
+        self.assertEqual(editor.destinations, [3, 2])
+        self.assertIn("#3", editor.targets.images.items[0][0])
+        editor.hide_targets()
+        pane.save_avatar_name(pane.face_groups, 3, "Blue")
+        pane.save_avatar_name(pane.face_groups, 2, "Taka")
+        self.wait_for(lambda: editor.rank_job is None)
+        editor.show_targets()
+        self.assertEqual(editor.destinations, [2, 3])
+        editor.hide_targets()
+        pane.face_order.setCurrentIndex(pane.face_order.findData("id_desc"))
+        self.wait_for(lambda: pane.face_keys == [2, 1, 3])
+        self.assertEqual(pane.chosen_faces(), [1])
+
+    def test_choose_unsorted_faces_for_specific_avatar(self):
+        self.check_avatar_candidates("未分類")
+
+    def test_avatar_candidates_from_one_unnamed_group(self):
+        self.check_avatar_candidates("")
+
+    def check_avatar_candidates(self, source_alias):
+        from crustel.analysis import avatar_features as av, face_groups as fg
+        from crustel.ui.avatar_editor import AvatarTargetReview
+        pane = self.win.classifier
+        self.wait_for(lambda: self.files[0] in pane.locations)
+        a = av.Detection((5, 5, 55, 55), .92, np.array([1., 0.]))
+        b = av.Detection((90, 5, 140, 55), .92, np.array([0., 1.]))
+        c = av.Detection((160, 5, 210, 55), .92, np.array([.8, .6]))
+        with patch.object(av, "make_encoder", return_value=(4, lambda *_: [[a], [b], [a, b, c]])):
+            fg.classify(self.files, self.root, self.settings.tag_model, self.settings.image_roots)
+        fg.rename_groups(self.settings, [1, 2, 3], "Taka")
+        fg.rename_avatar(self.settings, 1, "Egypt 1")
+        if source_alias:
+            fg.rename_avatar(self.settings, 3, source_alias)
+        else:
+            fg.rename_avatar(self.settings, 2, "Egypt 2")
+        first, second, third = fg.albums(self.settings).faces[self.files[2]]
+        for face in (first, second):
+            fg.move_face(self.settings, face, 3)
+        pane.load_faces()
+        self.wait_for(lambda: len(pane.face_groups) == 3)
+        pane.split_avatar(0)
+        pane.select_avatar(1)
+        editor = self.viewer.avatar_editor
+        self.assertFalse(editor.for_avatar.isHidden())
+        states = []
+
+        def choose(dialog):
+            dialog.show()
+            self.app.processEvents()
+            states.append(([c.face_id for c in dialog.visible], dialog.confirm.isEnabled()))
+            grid = dialog.preview
+            grid.doItemsLayout()
+            QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=grid.visualRect(grid.images.index(0)).center())
+            dialog.include_review.click()
+            states.append(([c.face_id for c in dialog.visible], dialog.selected()))
+            dialog.clear_selection()
+            dialog.select_auto()
+            states.append(dialog.selected())
+            return dialog.DialogCode.Accepted
+
+        with respond_to_page(AvatarTargetReview, choose):
+            editor.for_avatar.click()
+            self.wait_for(lambda: editor.job is None and editor.pending is None)
+        self.assertEqual(states, [([first.id], False), ([first.id, third.id], {1: {first.id}}), {1: {first.id}}])
+        self.assertEqual(editor.group, 1)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [1, 3, 3])
+        editor.undo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual([f.group for f in pane.face_groups.faces[self.files[2]]], [3, 3, 3])
+        self.assertTrue(editor.for_avatar.isHidden())
+
+    def test_home_gallery_avatar_editor(self):
+        from crustel.ui.home import Page
+        from crustel.core.i18n_manager import t
+        home = self.setup_home_people()
+        home.navigate(Page("photos"))
+        QTest.qWait(180)
+        gallery = home.gallery_view
+        group = home.pane.face_groups.faces[gallery.files[0]][0].group
+        QTest.mouseClick(gallery, Qt.RightButton, pos=QPoint(60, 80))
+        self.wait_for(lambda: self.app.activePopupWidget() is not None)
+        menu = self.app.activePopupWidget()
+        action = next(a for a in menu.actions() if a.text() == t("faces.edit"))
+        menu.close()
+        action.trigger()
+        self.assertEqual(home.avatar_editor.group, group)
+        self.assertFalse(self.win.horizontal.isVisible())
+        home.back.click()
+        self.assertIsNone(home.avatar_editor)
+        self.assertEqual(home.active.page.kind, "photos")
+
+    def test_home_avatar_merge_and_auto_classify(self):
+        from crustel.ui.home import Page
+        from crustel.ui.image_grid import ImageGrid
+        home = self.setup_home_people()
+        home.navigate(Page("person", 1, section="merge_avatars"))
+        editor = home.avatar_editor
+        self.assertFalse(self.win.horizontal.isVisible())
+        self.assertEqual(editor.face_pages.currentIndex(), 1)
+        page = editor.face_pages.currentWidget().findChild(FacePage)
+        grid = page.findChild(ImageGrid)
+        self.assertEqual(grid.images.rowCount(), 1)
+        grid.selectAll()
+        page.accept()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(editor.groups, [1])
+        self.assertEqual(len(editor.choices), 2)
+        self.assertEqual(editor.pane.avatar_name(1), "Sky")
+        self.assertIn(3, editor.albums)
+        editor.undo.click()
+        self.wait_for(lambda: editor.pending is None)
+        self.assertEqual(editor.groups, [1, 2])
+        editor.redo.click()
+        self.wait_for(lambda: editor.pending is None)
+        home.tick()
+        home.tick()
+        self.assertIs(home.avatar_editor, editor)
+        home.navigate(Page("person", 1, section="auto"))
+        editor = home.avatar_editor
+        self.wait_for(lambda: editor.job is None)
+        self.assertEqual(len(editor.batches), 2)
+
     def test_avatar_editor_proposals_moves_and_history(self):
         from crustel.analysis import avatar_features as av, face_groups as fg
         pane = self.win.classifier
@@ -2830,13 +4444,23 @@ class QtGuiTests(TestCase):
         self.assertEqual(drop.acceptProposedAction.call_count, 2)
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(len(pane.face_groups[3][1]), 2)
-        for expected in (2, 3, 1):
-            QTest.keyClick(editor.grid, Qt.Key_Z, Qt.ControlModifier)
-            self.assertIsNotNone(editor.pending, pane.log.toPlainText())
-            self.wait_for(lambda: editor.pending is None and len(pane.face_groups) == expected)
-        self.assertEqual(len(editor.choices), 3)
-        self.assertFalse(editor.history)
-        self.assertEqual(fg.albums(self.settings)[1], ("Raf", self.files))
+        final_faces = fg.albums(self.settings).faces
+        for cycle in range(2):
+            for expected in (2, 3, 1):
+                QTest.keyClick(editor.grid, Qt.Key_Z, Qt.ControlModifier)
+                self.assertIsNotNone(editor.pending, pane.log.toPlainText())
+                self.wait_for(lambda: editor.pending is None and len(pane.face_groups) == expected)
+            self.assertEqual(len(editor.choices), 3)
+            self.assertFalse(editor.history)
+            self.assertEqual(fg.albums(self.settings)[1], ("Raf", self.files))
+            self.assertTrue(editor.redo.isEnabled())
+            if cycle == 0:
+                for expected in (3, 2, 2):
+                    QTest.keyClick(editor.grid, Qt.Key_Y, Qt.ControlModifier)
+                    self.assertIsNotNone(editor.pending, pane.log.toPlainText())
+                    self.wait_for(lambda: editor.pending is None and len(pane.face_groups) == expected)
+                self.assertFalse(editor.redo.isEnabled())
+                self.assertEqual(fg.albums(self.settings).faces, final_faces)
         editor.suggest.click()
         self.wait_for(lambda: editor.job is None)
         editor.select_ids(editor.batches[1] | editor.batches[2])
@@ -2849,6 +4473,8 @@ class QtGuiTests(TestCase):
         editor.commit.click()
         self.wait_for(lambda: editor.pending is None)
         self.assertEqual(len(pane.face_groups), 2)
+        self.assertFalse(editor.future)
+        self.assertFalse(editor.redo.isEnabled())
 
     def test_face_review_keeps_reference_until_person_changes(self):
         from crustel.analysis import face_groups as fg
@@ -2901,30 +4527,34 @@ class QtGuiTests(TestCase):
         self.wait_for(lambda: len(pane.face_keys) == 3)
         candidates = [fg.MergeCandidate(2, 1, .96, True), fg.MergeCandidate(3, 1, .81, False)]
         dialog = FaceReviewDialog(pane, candidates, lambda: True)
-        dialog.show()
-        self.wait_for(dialog.isActiveWindow)
+        dialog.present()
+        self.assertFalse(dialog.isWindow())
+        self.app.setActiveWindow(dialog.window())
+        self.wait_for(dialog.window().isActiveWindow)
         QTest.keyClick(dialog, Qt.Key_F1)
         self.assertTrue(dialog.manual.popup.isVisible())
         QTest.keyClick(dialog.manual.close_button, Qt.Key_Escape)
         self.assertFalse(dialog.manual.popup.isVisible())
         self.app.processEvents()
-        self.wait_for(dialog.isActiveWindow)
+        self.app.setActiveWindow(dialog.window())
         grid = dialog.grids[0]
         self.assertTrue(dialog.wide.isChecked())
-        from PySide6.QtWidgets import QDialog, QListWidget, QPushButton
+        from PySide6.QtWidgets import QListWidget, QPushButton
         from crustel.ui.image_grid import Photo, decode
 
         wide = decode(grid.images.items[0][1])
         self.assertGreater(wide.width(), decode(grid.review_source[1][0]).width())
 
-        def inspect_photo(window):
-            photo = window.findChild(Photo)
-            self.wait_for(lambda: photo.status is None)
-            self.assertEqual(photo.face_labels[0][0], (5, 5, 80, 80))
-            self.assertEqual(photo.face_labels[0][2], 2)
-
-        with patch.object(QDialog, "exec", inspect_photo):
-            QTest.keyClick(dialog, Qt.Key_1)
+        QTest.keyClick(dialog, Qt.Key_1)
+        preview = pane.face_pages.currentWidget().findChild(FacePage)
+        self.assertFalse(dialog.isVisible())
+        self.assertFalse(preview.isWindow())
+        photo = preview.findChild(Photo)
+        self.wait_for(lambda: photo.status is None)
+        self.assertEqual(photo.face_labels[0][0], (5, 5, 80, 80))
+        self.assertEqual(photo.face_labels[0][2], 2)
+        preview.accept()
+        self.assertTrue(dialog.isVisible())
         with patch.object(dialog, "open_photo") as opened:
             QTest.keyClick(dialog, Qt.Key_5)
             opened.assert_called_once_with(dialog.grids[2], dialog.grids[2].images.index(0))
@@ -2954,7 +4584,7 @@ class QtGuiTests(TestCase):
         self.assertFalse(dialog.wide.isVisible())
         self.assertFalse(dialog.actions[0].isVisible())
         self.assertEqual(dialog.totals_labels["merge"].text(), "2")
-        self.assertLess(dialog.height(), 378)
+        self.assertFalse(dialog.comparison.isVisible())
         for expected in ({1, 3}, {1, 2, 3}):
             QTest.keyClick(dialog, Qt.Key_Z, Qt.ControlModifier)
             self.assertEqual(set(fg.albums(self.settings)), expected)
@@ -2970,7 +4600,7 @@ class QtGuiTests(TestCase):
             self.assertEqual(dialog.queue[0].source, 3)
             dialog.decide("merge")
             return dialog.DialogCode.Accepted
-        with patch.object(fg, "suggest_merges", return_value=candidates), patch.object(FaceReviewDialog, "exec", resume):
+        with patch.object(fg, "suggest_merges", return_value=candidates), respond_to_page(FaceReviewDialog, resume):
             pane.review_btn.click()
             self.wait_for(lambda: len(pane.face_keys) == 2)
         self.assertEqual(set(pane.face_keys), {1, 2})
@@ -2987,7 +4617,7 @@ class QtGuiTests(TestCase):
             buttons[t("faces.restore_selected")].click()
             self.assertEqual(listing.count(), 0)
 
-        with patch.object(QDialog, "exec", clear_pairs):
+        with respond_to_page(FacePage, clear_pairs):
             pane.manage_different()
         self.assertEqual(fg.albums(self.settings).decisions, {})
 
@@ -3024,11 +4654,11 @@ class QtGuiTests(TestCase):
             return dialog.DialogCode.Accepted
 
         with patch.object(fg, "suggest_merges", return_value=candidates):
-            with patch.object(SuggestedMergesDialog, "exec", return_value=SuggestedMergesDialog.Rejected):
+            with respond_to_page(SuggestedMergesDialog, SuggestedMergesDialog.Rejected):
                 pane.suggest_btn.click()
                 self.wait_for(pane.suggest_btn.isEnabled)
             self.assertEqual(set(fg.albums(self.settings)), {1, 2, 3})
-            with patch.object(SuggestedMergesDialog, "exec", approve_review):
+            with respond_to_page(SuggestedMergesDialog, approve_review):
                 pane.suggest_btn.click()
                 self.wait_for(lambda: len(pane.face_keys) == 2)
         self.assertEqual(set(fg.albums(self.settings)), {1, 2})
@@ -3115,8 +4745,11 @@ class QtGuiTests(TestCase):
         grid.selectionModel().select(grid.images.index(1), QItemSelectionModel.Select)
         pane.face_count.setValue(2)
         self.assertFalse(pane.merge_btn.isHidden())
-        with patch.object(MergeFacesDialog, "exec", return_value=MergeFacesDialog.Rejected):
-            pane.merge_btn.click()
+        pane.merge_btn.click()
+        page = pane.face_pages.currentWidget().findChild(MergeFacesDialog)
+        self.assertTrue(page.isVisible())
+        QTest.keyClick(page, Qt.Key_Escape)
+        self.assertTrue(grid.isVisible())
         self.assertEqual(len(fg.albums(self.settings)), 2)
 
         def choose_target(dialog):
@@ -3133,7 +4766,7 @@ class QtGuiTests(TestCase):
             pane.commit_merge([1, 2], 2)
         self.assertEqual(len(fg.albums(self.settings)), 2)
         self.assertIsNone(pane.last_merge)
-        with patch.object(MergeFacesDialog, "exec", choose_target), \
+        with respond_to_page(MergeFacesDialog, choose_target), \
                 patch.object(YesNoDialog, "exec", return_value=QMessageBox.Yes):
             grid.context_menu(1, grid.mapToGlobal(grid.rect().center()))
             menu = grid.findChild(QMenu)
@@ -3260,7 +4893,8 @@ class QtGuiTests(TestCase):
         from PySide6.QtWidgets import QMenu
         grid._menu(grid.visualRect(grid.images.index(0)).center())
         menu = grid.findChild(QMenu)
-        self.assertIn(t("faces.rename"), menu.actions()[0].text())
+        self.assertIn(t("faces.person_name"), menu.actions()[0].text())
+        self.assertIn(t("faces.avatar_name"), [action.text() for action in menu.actions()])
         menu.hide()
         menu.actions()[0].trigger()
         editor = next(e for e in grid.viewport().findChildren(QLineEdit) if not e.isHidden())
@@ -5027,6 +6661,9 @@ class QtGuiTests(TestCase):
         self.assertTrue(delegate.timer.isActive())
         delegate.advance()
         self.assertTrue(delegate.fade.isActive())
+        # Indexing can finish before the queued preview is delivered.
+        self.viewer.refresh_collection()
+        self.assertEqual(delegate.slide, 1)
         grid.grab()
         self.wait_for(lambda: paths[1] in grid.images.icons)
         self.app.sendEvent(viewport, QEvent(QEvent.Leave))

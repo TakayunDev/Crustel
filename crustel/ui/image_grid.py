@@ -8,15 +8,17 @@ from random import shuffle
 from threading import Event
 from time import monotonic
 
+from shiboken6 import isValid
 from PIL import Image, ImageOps
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import (QAbstractListModel, QEvent, QItemSelection, QItemSelectionModel,
                             QModelIndex, QPersistentModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QLineEdit, QMenu, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
+    QApplication, QLineEdit, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
 
+from crustel.ui.popup_menu import popup_menu
 from crustel.core.i18n_manager import t
 from crustel.ui.face_covers import FaceCover, crop_face
 
@@ -126,6 +128,8 @@ class ImageList(QAbstractListModel):
             return text
         if role == Qt.ToolTipRole:
             if self.cards is None:
+                if isinstance(path, (FaceCover, tuple)):
+                    return None
                 return str(path)
             card = self.cards[index.row()]
             if card.folder:
@@ -258,7 +262,7 @@ class ImageList(QAbstractListModel):
                 del self.pending[path]
 
     def _loaded(self, items, size, number, path, image):
-        if self.items is not items or self.size != size:
+        if not isValid(self) or self.items is not items or self.size != size:
             return
         self.pending.pop(path, None)
         self.icons[path] = QIcon(QPixmap.fromImage(image)) if image else QIcon()
@@ -1038,6 +1042,21 @@ class FaceDelegate(PreviewDelegate):
     def preview_enabled(self):
         return not self.view.images.stop_comparison.is_set() and super().preview_enabled
 
+    avatar_edit = None
+
+    def edit_avatar(self, index, name, save):
+        self.avatar_edit = name, save
+        try:
+            self.view.edit(index)
+        finally:
+            self.avatar_edit = None
+
+    def setModelData(self, editor, model, index):
+        if hasattr(editor, "save_avatar"):
+            editor.save_avatar(editor.text().strip())
+        else:
+            super().setModelData(editor, model, index)
+
     def setEditorData(self, editor, index):
         # Qt also calls this when a background thumbnail finishes loading.
         if not editor.property("nameInitialized"):
@@ -1047,9 +1066,16 @@ class FaceDelegate(PreviewDelegate):
     def createEditor(self, parent, option, index):
         self.dismiss()
         editor = QLineEdit(parent)
-        editor.setMaxLength(80)
+        if self.avatar_edit is not None:
+            name, editor.save_avatar = self.avatar_edit
+            editor.setText(name)
+            editor.selectAll()
+            editor.setProperty("nameInitialized", True)
+            editor.setToolTip(t("faces.avatar_name_hint"))
+        else:
+            editor.setMaxLength(80)
         editor.setAlignment(Qt.AlignCenter)
-        editor.setPlaceholderText(t("faces.name"))
+        editor.setPlaceholderText(t("faces.avatar_name" if self.avatar_edit else "faces.name"))
         editor.setStyleSheet("QLineEdit { padding: 0; margin: 0; min-height: 0; }")
         return editor
 
@@ -1220,6 +1246,7 @@ class FaceStrip(ImageGrid):
     historyRequested = Signal(int)
     avatarsRequested = Signal(int)
     manageRequested = Signal(int)
+    avatarNameRequested = Signal(int)
     coverRequested = Signal(int)
     splitRequested = Signal(int)
     checksChanged = Signal()
@@ -1240,6 +1267,7 @@ class FaceStrip(ImageGrid):
         self.grid_height = 0
         self.reference = -1
         self.avatar_counts = {}
+        self.avatar_management = False
         self.organizing = False
         self.range_anchor = QPersistentModelIndex()
         self.range_press = False
@@ -1320,7 +1348,10 @@ class FaceStrip(ImageGrid):
             if index.isValid():
                 self.setFocus()
                 # Changing selection would re-sort similar faces and close the editor.
-                self.edit(index)
+                if self.avatar_management:
+                    self.avatarNameRequested.emit(index.row())
+                else:
+                    self.edit(index)
 
     def add_hovered(self):
         if self.hover_point is not None:
@@ -1337,8 +1368,9 @@ class FaceStrip(ImageGrid):
         index = self.images.index(number)
         if not index.isValid() or not self.images.editable:
             return
-        menu = QMenu(self)
-        rename = menu.addAction(t("faces.rename_person" if number in self.avatar_counts else "faces.rename") + "\tF2")
+        menu = popup_menu(self)
+        person_key = "faces.rename_person" if number in self.avatar_counts else "faces.person_name"
+        rename = menu.addAction(t(person_key) + ("" if self.avatar_management else "\tF2"))
         items = self.images.items
         def begin_edit():
             if items is self.images.items and self.images.editable:
@@ -1352,6 +1384,9 @@ class FaceStrip(ImageGrid):
             menu.aboutToHide.connect(menu.deleteLater)
             menu.popup(position)
             return
+
+        avatar_action = t("faces.avatar_name") + ("\tF2" if self.avatar_management else "")
+        menu.addAction(avatar_action, lambda: items is self.images.items and self.avatarNameRequested.emit(number))
 
         def add_to_group():
             if items is self.images.items and self.images.editable:
@@ -1396,6 +1431,11 @@ class FaceStrip(ImageGrid):
             index = self.indexAt(pos)
             if self.itemDelegate().avatar_rect(index).contains(pos):
                 self.avatarsRequested.emit(index.row())
+                event.accept()
+                return
+            if (self.avatar_management and index.isValid() and self.images.editable
+                    and self.itemDelegate().caption_rect(self.visualRect(index), self.fontMetrics()).contains(pos)):
+                self.avatarNameRequested.emit(index.row())
                 event.accept()
                 return
             if self.itemDelegate().pencil_rect(index).contains(pos):
@@ -1459,6 +1499,14 @@ class FaceStrip(ImageGrid):
         if step:
             if not event.isAutoRepeat():
                 self.historyRequested.emit(step)
+            event.accept()
+            return
+        if self.avatar_management and event.key() == Qt.Key_F2 and not event.modifiers():
+            if not event.isAutoRepeat() and self.images.editable and self.state() != QAbstractItemView.EditingState:
+                selected = self.selectedIndexes()
+                index = selected[0] if len(selected) == 1 else self.currentIndex()
+                if index.isValid():
+                    self.avatarNameRequested.emit(index.row())
             event.accept()
             return
         if event.key() == Qt.Key_F3 and not event.modifiers():
@@ -1656,14 +1704,24 @@ class Photo(_ImageKeys, QGraphicsView):
             with QPainter(self.viewport()) as painter:
                 draw_status(painter, self.viewport().rect(), self.palette(), self.status == "failed")
 
-    def show_image(self, image, faces=()):
+    preferences = None
+    rotation_key = None
+
+    def show_image(self, image, faces=(), *, path=None):
         self.face_press = None
         self.face_labels = faces
         self.status = None
         self.scene().clear()
         item = self.scene().addPixmap(QPixmap.fromImage(image))
         item.setTransformationMode(Qt.SmoothTransformation)
-        self.setSceneRect(item.boundingRect())
+        self.rotation_key = None
+        if path is not None and self.preferences is not None:
+            from hashlib import sha256
+            self.rotation_key = "rotation/" + sha256(str(path).encode("utf8")).hexdigest()
+            angle = self.preferences.value(self.rotation_key, 0, type=int)
+            if angle in (90, 180, 270):
+                item.setRotation(angle)
+        self.setSceneRect(item.sceneBoundingRect())
         self.zoom = 0
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
         self.readyChanged.emit(True)
@@ -1675,6 +1733,11 @@ class Photo(_ImageKeys, QGraphicsView):
         item = items[0]
         center = item.mapFromScene(self.mapToScene(self.viewport().rect().center()))
         item.setRotation((item.rotation() + degrees) % 360)
+        if self.rotation_key:
+            if item.rotation():
+                self.preferences.setValue(self.rotation_key, int(item.rotation()))
+            else:
+                self.preferences.remove(self.rotation_key)
         self.setSceneRect(item.sceneBoundingRect())
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
         if self.zoom:

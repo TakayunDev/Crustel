@@ -166,7 +166,11 @@ def scan_library(files, cache, stopped, progress, workers=4, *, sort_data=None):
                         taken = stat.st_mtime
                         if path.name.lower().startswith("vrchat_"):
                             try:
-                                taken = datetime.strptime(path.name[7:26], "%Y-%m-%d_%H-%M-%S").timestamp()
+                                stamp = datetime.strptime(path.name[7:26], "%Y-%m-%d_%H-%M-%S")
+                                fraction = re.match(r"\.(\d{1,6})(?=[_.]|$)", path.name[26:])
+                                if fraction:
+                                    stamp = stamp.replace(microsecond=int(fraction[1].ljust(6, "0")))
+                                taken = stamp.timestamp()
                             except (ValueError, OSError, OverflowError):
                                 pass
                         sort_data[path] = (taken, stat.st_mtime_ns, stat.st_size)

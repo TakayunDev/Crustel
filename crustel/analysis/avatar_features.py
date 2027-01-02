@@ -29,6 +29,26 @@ class Detection(NamedTuple):
     box: tuple[int, int, int, int]
     score: float
     vector: np.ndarray
+    outfit: np.ndarray | None = None
+
+
+def outfit_descriptor(image, box, others):
+    """Local color and contrast across the neckline, shoulders and chest."""
+    x, y, r, b = box
+    w, h = r - x, b - y
+    cx = (x + r) // 2
+    left, top, right, bottom = cx - int(.8*w), b, cx + int(.8*w), b + int(1.25*h)
+    if min(w, h) < 24 or left < 0 or right > image.width or bottom > image.height:
+        return None
+    if any(x1 < right and x2 > left and y1 < bottom and y2 > top for x1, y1, x2, y2 in others):
+        return None
+    crop = image.crop((left, top, right, bottom)).convert("RGB").resize((48, 36), Image.Resampling.BILINEAR)
+    blocks = np.asarray(crop, dtype=np.float32).reshape(3, 12, 4, 12, 3) / 255
+    color = blocks.mean(axis=(1, 3)) - .5
+    contrast = blocks.std(axis=(1, 3))
+    vector = np.concatenate([color.ravel(), contrast.ravel()])
+    norm = np.linalg.norm(vector)
+    return vector / norm if norm > 1e-5 else None
 
 
 def make_detector(cache, device):
@@ -103,7 +123,8 @@ def make_encoder(model_id, cache):
                 # Reject detector hits with no eye/hair evidence in the crop
                 # (posters, patterns) instead of grouping them as people.
                 if seen >= .20:
-                    result[i].append(Detection(stored, score, vector))
+                    outfit = outfit_descriptor(images[i], stored, (box for box, _, _ in faces[i]))
+                    result[i].append(Detection(stored, score, vector, outfit))
         return result
 
     # Retain originals for cropping, so cap resident full-resolution frames.
@@ -124,9 +145,9 @@ def pack(faces):
     if not faces:
         return None
     data = np.empty(len(faces), dtype=[("box", "<i4", 4), ("score", "<f4"),
-                                      ("vector", "<f2", (len(faces[0].vector),))])
+                                      ("vector", "<f2", (len(faces[0].vector),)), ("outfit", "<f2", 72)])
     for i, face in enumerate(faces):
-        data[i] = tuple(face)
+        data[i] = (*face[:3], face.outfit if face.outfit is not None else 0)
     buffer = BytesIO()
     np.save(buffer, data, allow_pickle=False)
     return buffer.getvalue()
@@ -135,8 +156,14 @@ def pack(faces):
 def unpack(blob):
     if blob is None:
         return []
-    return [Detection(tuple(map(int, box)), float(score), vector)
-            for box, score, vector in np.load(BytesIO(blob), allow_pickle=False)]
+    rows = np.load(BytesIO(blob), allow_pickle=False)
+    result = []
+    for row in rows:
+        outfit = row["outfit"] if "outfit" in rows.dtype.names else None
+        if outfit is not None and not outfit.any():
+            outfit = None
+        result.append(Detection(tuple(map(int, row["box"])), float(row["score"]), row["vector"], outfit))
+    return result
 
 
 def extract(pending, model_id, directory, db, rows):

@@ -12,17 +12,19 @@ import sys
 from dataclasses import replace
 
 from PySide6.QtCore import QByteArray, QEvent, QLocale, QSettings, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QCursor, QIcon
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QShortcut
+from shiboken6 import isValid
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
-    QVBoxLayout, QWidget,
+    QProgressBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from crustel.core.viewer_limits import PROFILES, RANGES, ViewerLimits, resolve_limits
 from crustel.core.runtime import MANIFEST, Runtimes, recommended
 from crustel.ui.runtime_setup import configure
 from crustel.ui.analysis_panes import ClassifierPane, PickerPane
+from crustel.ui.library_chrome import SnapWindow
 from crustel.collection.discoveries import level
 from crustel.collection.transfer import export_collection, read_collection, unpack_state, write_json
 from crustel.ui.trophy_room import TrophyRoom
@@ -36,7 +38,7 @@ from crustel.core.library_cache import is_local_file, prune_library
 from crustel.ui.qt_support import ThemedComboBox, Tasks, YesNoDialog, button, label, open_manual, row
 from crustel.ui.theme_manager import apply_theme, apply_window_frame, theme_icon
 from crustel.ui.folder_controls import FolderControls
-from crustel.ui.tutorial import Tutorial
+from crustel.ui.tutorial import SEEN_FILE, Tutorial
 from crustel.ui.ui_panes import ViewerPane
 
 
@@ -53,6 +55,11 @@ def _resource_path(relative_path: str) -> Path:
     """Resolve a bundled resource path in source and PyInstaller builds."""
     bundle_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
     return bundle_dir / relative_path
+
+
+def _app_icon():
+    filename = "crustel.ico" if getattr(sys, "frozen", False) else "crustel-dev.ico"
+    return QIcon(str(_resource_path(f"assets/{filename}")))
 
 
 def _load_app_version() -> str:
@@ -136,8 +143,9 @@ class SettingsDialog(QDialog, FolderControls):
         form.addRow(t("settings.img_dir"), self.folder_controls(settings))
         self.cache = QLineEdit(settings.cache_dir)
         self.db = QLineEdit(settings.db_name)
+        self.usage_btn = button(t("usage.title"), self.show_usage)
         form.addRow(t("settings.cache_dir"), row(
-            self.cache, button(t("common.browse"), lambda: self.browse(self.cache))))
+            self.cache, button(t("common.browse"), lambda: self.browse(self.cache)), self.usage_btn))
         form.addRow(t("settings.db_name"), self.db)
         self.model = ThemedComboBox()
         for model in TAG_MODELS:
@@ -173,6 +181,10 @@ class SettingsDialog(QDialog, FolderControls):
         self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
         self.auto_analyze.setChecked(settings.auto_analyze)
         form.addRow(self.auto_analyze)
+        self.compact_home = QCheckBox(t("settings.compact_home"))
+        self.compact_home.setChecked(self.launcher.preferences.value("home/compact", False, type=bool))
+        self.accepted.connect(lambda: self.launcher.set_home_compact(self.compact_home.isChecked()))
+        form.addRow(self.compact_home)
         if getattr(sys, "frozen", False) and MANIFEST.is_file():
             form.addRow(button(t("runtime.title"), lambda: configure(self)))
         self.cpu_limit, self.cpu_percent = self.limit_slider("settings.cpu_limit", 1, settings.cpu_percent)
@@ -195,6 +207,92 @@ class SettingsDialog(QDialog, FolderControls):
                     button(t("performance.details"), self.viewer_details)))
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+        self.usage_panel = QWidget()
+        panel = QVBoxLayout(self.usage_panel)
+        self.usage_total = label("", heading=True)
+        self.usage_path = label("", muted=True)
+        self.usage_path.setTextFormat(Qt.PlainText)
+        self.usage_path.setWordWrap(True)
+        self.usage_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.usage_refresh = button(t("usage.refresh"), self.show_usage)
+        panel.addWidget(row(button("‹  " + t("common.back"), self.hide_usage), self.usage_total,
+                            None, self.usage_refresh))
+        panel.addWidget(self.usage_path)
+        self.usage_tree = QTreeWidget()
+        self.usage_tree.setHeaderLabels([t("usage.title"), t("usage.size"), "%", ""])
+        self.usage_tree.setStyleSheet("QTreeWidget::item { padding: 5px 0; }")
+        self.usage_tree.setMinimumHeight(320)
+        self.usage_tree.setAlternatingRowColors(True)
+        self.usage_tree.header().setStretchLastSection(False)
+        self.usage_tree.header().setSectionResizeMode(0, self.usage_tree.header().ResizeMode.Stretch)
+        self.usage_tree.setColumnWidth(1, 124)
+        self.usage_tree.setColumnWidth(2, 72)
+        self.usage_tree.setColumnWidth(3, 112)
+        panel.addWidget(self.usage_tree, 1)
+        note = label(t("usage.note"), muted=True)
+        note.setWordWrap(True)
+        panel.addWidget(note)
+        form.addRow(self.usage_panel)
+        form.setRowVisible(self.usage_panel, False)
+        self.usage_request = None
+
+    def hide_usage(self):
+        self.usage_request = None
+        self.layout().setRowVisible(self.usage_panel, False)
+        for i in self.settings_rows:
+            self.layout().setRowVisible(i, True)
+
+    def show_usage(self):
+        from crustel.core.cache_cleanup import cache_usage
+        form = self.layout()
+        if self.usage_panel.isHidden():
+            self.settings_rows = [i for i in range(form.rowCount()) if form.isRowVisible(i)]
+            for i in self.settings_rows:
+                form.setRowVisible(i, False)
+            form.setRowVisible(self.usage_panel, True)
+        settings = replace(self.settings, cache_dir=self.cache.text(), db_name=self.db.text())
+        self.usage_path.setText(str(settings.cache_path().absolute()))
+        self.usage_tree.clear()
+        self.usage_total.setText(t("common.loading"))
+        self.usage_refresh.setEnabled(False)
+        request = self.usage_request = object()
+
+        def display(usage, error=None):
+            if not isValid(self) or self.usage_request is not request:
+                return
+            self.usage_refresh.setEnabled(True)
+            if error:
+                self.usage_total.setText(t("common.error"))
+                self.usage_path.setText(str(error))
+                return
+            total = sum(sum(items.values()) for items in usage.values())
+            fmt = QLocale().formattedDataSize
+            self.usage_total.setText(t("usage.total", size=fmt(total)))
+
+            def item(parent, text, size):
+                percent = size * 100 / total if total else 0
+                node = QTreeWidgetItem(parent, [text, fmt(size, 2), f"{percent:.1f}%"])
+                node.setToolTip(0, text)
+                node.setToolTip(1, f"{size:,} B")
+                for col in (1, 2):
+                    node.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+                return node
+
+            for key, parts in sorted(usage.items(), key=lambda pair: -sum(pair[1].values())):
+                size = sum(parts.values())
+                group = item(self.usage_tree, t("usage." + key), size)
+                bar = QProgressBar()
+                bar.setTextVisible(False)
+                bar.setRange(0, 1000)
+                bar.setValue(round(size * 1000 / total) if total else 0)
+                bar.setStyleSheet("QProgressBar { margin: 9px; border: 0; background: rgba(130,135,160,50);"
+                                  "border-radius: 3px; } QProgressBar::chunk { background: #817ae8; border-radius: 3px; }")
+                self.usage_tree.setItemWidget(group, 3, bar)
+                for name, size in parts.most_common():
+                    item(group, name, size)
+                group.setExpanded(key == "models")
+
+        self.launcher.tasks.run(lambda: cache_usage(settings), display, lambda error: display({}, error))
 
     def viewer_details(self):
         profile = self.viewer_profile.currentData()
@@ -238,6 +336,8 @@ class SettingsDialog(QDialog, FolderControls):
         self.download_btn.setText(t("settings.downloading"))
 
         def finish(error=None):
+            if not isValid(self):
+                return
             self.downloading = False
             self.setEnabled(True)
             self.download_btn.setText(t("settings.redownload"))
@@ -266,7 +366,7 @@ class SettingsDialog(QDialog, FolderControls):
                        db_name=self.db.text(), tag_model=self.model.currentData()).normalized()
 
 
-class SingleWindowLauncher(QMainWindow):
+class SingleWindowLauncher(SnapWindow, QMainWindow):
     DEFAULT_COLUMNS = (860, 455)
     DEFAULT_PANELS = (500, 250)
 
@@ -274,19 +374,27 @@ class SingleWindowLauncher(QMainWindow):
         super().__init__()
         layout_path = layout_file or CONFIG_DIR / "window_layout.ini"
         self.layout_store = QSettings(str(layout_path), QSettings.IniFormat)
+        # Photo preferences survive a reset of window geometry.
+        self.preferences = QSettings(str(Path(layout_path).with_suffix(".library.ini")), QSettings.IniFormat)
         self.settings = settings or load_settings()
         self.apply_current_theme()
         set_language(self.settings.lang)
-        self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
+        self.setWindowIcon(_app_icon())
         self.tasks = Tasks(self, resolve_limits(self.settings.viewer_profile, self.settings.viewer_custom))
         self.tag_generation = 0
         self.tags_loading = False
         self.classifier = ClassifierPane(self.tasks)
         self.viewer = ViewerPane(self.tasks, self.classifier)
+        self.viewer.photo.preferences = self.preferences
+        self.viewer.outerHistoryRequested.connect(self.travel_library)
+        self.viewer.libraryPhotoChanged.connect(self.update_library_photo)
+        self.viewer.libraryGalleryRequested.connect(self.open_library_gallery)
         self.picker = PickerPane(self.tasks, self.classifier, self.viewer)
         self.tutorial = Tutorial(self, self.edit_settings)
         self.analysis_prompt = None
         self.viewer.images_loaded.connect(self.clean_library)
+        self.viewer.images_loaded.connect(self.library_loaded)
+        self.viewer.imageTrashed.connect(self.forget_photo)
         self.viewer.imageTrashed.connect(self.clean_library)
         self.classifier.classified.connect(self.clean_library)
         self.viewer.images_loaded.connect(self.check_new_images)
@@ -295,14 +403,18 @@ class SingleWindowLauncher(QMainWindow):
         self.image_timer.timeout.connect(self.poll_images)
         self.image_timer.start(5000)
         self.tutorial.finished.connect(self.check_new_images)
-        self.viewer.similar.connect(self.picker.search)
+        self.viewer.similar.connect(self.find_similar)
         self.picker.openResults.connect(
             lambda items, index, single: self.viewer.show_search_results(items, index, single=single))
         self.classifier.selected.connect(self.viewer.show_category)
         self.classifier.classified.connect(self.reload_tags)
         self.classifier.tags_updated.connect(self.viewer.add_tags)
         self.classifier.preview_discarded.connect(self.reload_tags)
+        self.library = None
+        self.home_enabled = False
+        self.extra_windows = []
         self.create_menus()
+        self.layout_action = None
         self.lang = ThemedComboBox()
         for code, name in LANGUAGE_NAMES.items():
             self.lang.addItem(name, code)
@@ -316,7 +428,10 @@ class SingleWindowLauncher(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         box = QVBoxLayout(central)
-        box.addWidget(row(label("Crustel", heading=True), self.info, self.room_btn, self.reload_btn, self.lang))
+        self.home_button = button("", lambda: self.set_home(True))
+        self.pro_header = row(label("Crustel", heading=True), self.info, self.home_button,
+                              self.room_btn, self.reload_btn, self.lang)
+        box.addWidget(self.pro_header)
         self.horizontal = horizontal = QSplitter()
         self.sidebar = vertical = QSplitter(Qt.Vertical)
         for splitter in (horizontal, vertical):
@@ -338,8 +453,208 @@ class SingleWindowLauncher(QMainWindow):
         self.refresh_language()
         self.reload()
         self.restore_layout()
-        if first_run:
+        if self.layout_store.value("interface/home", first_run and not SEEN_FILE.exists(), type=bool):
+            self.set_home(True)
+        if first_run and not self.home_enabled:
             QTimer.singleShot(0, self.tutorial.show_first_run)
+
+    def find_similar(self, path):
+        if self.home_enabled:
+            self.library.similar(path)
+        else:
+            self.picker.search(path)
+
+    def viewer_state(self):
+        v = self.viewer
+        return (v.scan_id, v.snapshot(), list(v.history), list(v.forward), v.grid.zoom_level,
+                v.grid.verticalScrollBar().value())
+
+    def library_loaded(self):
+        if self.home_enabled:
+            self.pro_viewer = self.viewer_state()
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.library_loaded()
+
+    def forget_photo(self, path):
+        if self.home_enabled:
+            self.pro_viewer = self.viewer_state()
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.forget_photo(path)
+
+    def restore_viewer(self, state):
+        v = self.viewer
+        if state and v.scan_id == state[0]:
+            _, snapshot, history, forward, zoom, position = state
+            v.history, v.forward = list(history), list(forward)
+            v.apply(snapshot)
+            v.grid.restore_zoom(zoom)
+            v.grid.keep_scroll(position)
+
+    def sync_layout_action(self):
+        if self.layout_action is None or not isValid(self.layout_action):
+            self.layout_action = QAction(self)
+            self.layout_action.setCheckable(True)
+            self.layout_action.triggered.connect(self.set_home)
+        if self.layout_action not in self.file_menu.actions():
+            self.file_menu.addAction(self.layout_action)
+        self.layout_action.setText(t("home.layout"))
+        self.layout_action.setChecked(self.home_enabled)
+
+    def set_home(self, enabled):
+        from crustel.ui.home import Library
+        if enabled == self.home_enabled:
+            return
+        visible = self.isVisible()
+        handle = self.windowHandle()
+        maximized = self.isMaximized()
+        native_switch = (visible and handle is not None and QApplication.platformName() == "windows"
+                         and not (self.isFullScreen() or self.isMinimized()))
+        if native_switch and maximized:
+            # Change the frame on the restored window. Hiding a maximized
+            # Quick window can leave its previous surface on screen.
+            self.showNormal()
+        self.home_enabled = enabled
+        # Each layout keeps its own translation toggle when sharing the viewer.
+        if enabled:
+            self.pro_translate = self.viewer.translate_tags.isChecked()
+            self.viewer.translate_tags.setChecked(getattr(self, "home_translate", True))
+        else:
+            self.home_translate = self.viewer.translate_tags.isChecked()
+            self.viewer.translate_tags.setChecked(self.pro_translate)
+        if native_switch:
+            # Keep the exposed Qt Quick surface alive while Windows changes
+            # the caption. QWidget.setWindowFlag would hide the entire window.
+            hint = Qt.FramelessWindowHint
+            flags = self.windowFlags()
+            self.overrideWindowFlags(flags | hint if enabled else flags & ~hint)
+            handle.setFlag(hint, enabled)
+            self.refresh_native_frame()
+        else:
+            geometry = self.normalGeometry() if self.isMaximized() else self.geometry()
+            state = self.windowState()
+            self.setWindowFlag(Qt.FramelessWindowHint, enabled)
+            self.setGeometry(geometry)
+            self.setWindowState(state)
+        self.menuBar().setVisible(not enabled)
+        margin = 0 if enabled else self.style().pixelMetric(self.style().PixelMetric.PM_LayoutLeftMargin)
+        self.centralWidget().layout().setContentsMargins(margin, margin, margin, margin)
+        self.layout_store.setValue("interface/home", enabled)
+        self.sync_layout_action()
+        self.pro_header.setVisible(not enabled)
+        for shortcut in self.viewer.findChildren(QShortcut):
+            if shortcut.key().toString() in ("Alt+Left", "Alt+Right"):
+                shortcut.setEnabled(not enabled)
+        if enabled:
+            self.pro_viewer = self.viewer_state()
+            self.pro_split = self.horizontal.saveState(), self.sidebar.saveState()
+            if self.library is None:
+                self.library = Library(self)
+                self.centralWidget().layout().insertWidget(1, self.library)
+            else:
+                self.library.render()
+            self.library.show()
+            self.library.frame.setVisible(not self.isMaximized())
+            self.library.tick()
+        else:
+            from crustel.ui.popup_menu import style_menu
+            for child in self.menuBar().findChildren(QMenu):
+                style_menu(child, None)
+            self.library.remember()
+            self.library.hide()
+            self.library.frame.hide()
+            self.viewer.set_library_photo(False)
+            if self.viewer.avatar_editor is not None and self.library.active.page.kind == "manage":
+                self.viewer.close_avatar_editor()
+            self.horizontal.show()
+            self.viewer.show()
+            self.sidebar.setVisible(bool(self.sidebar.count()))
+            for pane in self.panels:
+                if not pane.isWindow():
+                    pane.show()
+            self.horizontal.restoreState(self.pro_split[0])
+            self.sidebar.restoreState(self.pro_split[1])
+            self.restore_viewer(self.pro_viewer)
+        if native_switch:
+            if maximized:
+                self.showMaximized()
+            self.library.frame.schedule_fit()
+            apply_window_frame(self, self._frame_theme)
+            self.update()
+        elif visible:
+            self.show()
+        self.layout_store.sync()
+
+    def open_library_window(self, page):
+        from crustel.ui.home import Library
+        window = Library(self, detached=True)
+        window.setAttribute(Qt.WA_DeleteOnClose)
+        window.setWindowTitle("Crustel")
+        window.setWindowIcon(self.windowIcon())
+        self.extra_windows.append(window)
+        window.destroyed.connect(lambda: self.extra_windows.remove(window))
+        window.resize(self.size())
+        window.show()
+        window.navigate(page)
+
+    def open_work_page(self, page):
+        self.set_home(True)
+        self.library.navigate(page)
+        self.raise_()
+        self.activateWindow()
+
+    def show_workspace(self, page):
+        self.viewer.set_library_photo(page is not None and page.kind == "photo")
+        self.horizontal.setVisible(page is not None)
+        if page is None:
+            return
+        v, c = self.viewer, self.classifier
+        kind = page.kind
+        panel = c if kind == "manage" else None
+        for pane in self.panels:
+            if not pane.isWindow():
+                pane.setVisible(pane is panel)
+            elif pane is panel:
+                pane.raise_()
+        self.sidebar.setVisible(panel is not None and not panel.isWindow())
+        if kind != "manage" and v.avatar_editor is not None:
+            v.close_avatar_editor()
+        if page.viewer and page.viewer[0] == v.scan_id and kind != "manage":
+            self.restore_viewer(page.viewer)
+            return
+        v.history.clear()
+        v.forward.clear()
+        if kind == "photo":
+            files = page.arg
+            if page.photo in files:
+                v.apply(("single", None, files, files.index(page.photo), {}, ()))
+        elif kind == "sentence" and page.query:
+            v.semantic_mode.setChecked(True)
+            v.tag_input.setText(page.query)
+            v.search_sentence(page.query)
+        elif kind == "manage" and page.arg in c.face_groups:
+            group = page.arg
+            if c.face_load_job is not None or not c.run_btn.isEnabled() or c.face_pages.currentIndex():
+                return
+            c.faces.setChecked(True)
+            c.avatar_parent = group
+            c.similar_faces.setChecked(False)
+            c.refresh_edited_faces([group], navigating=True)
+            if group not in c.face_keys:
+                return
+            c.select_avatar(group)
+            if page.section == "cover":
+                c.pick_cover(c.face_keys.index(group))
+            elif page.section == "merge":
+                c.add_to_group(group)
+            elif page.section == "similar":
+                c.leave_avatars()
+                c.similar_faces.setChecked(True)
+                c.sort_faces()
+            else:
+                c.split_avatar(c.face_keys.index(group))
+
 
     def fit_face_grid(self):
         grid = self.classifier.face_strip
@@ -418,8 +733,10 @@ class SingleWindowLauncher(QMainWindow):
         for key, grid in self.thumbnail_grids.items():
             store.setValue(key, grid.zoom_level)
         # Detaching a pane removes its slot from the splitter.
-        store.setValue("columns", self.horizontal.saveState() if self.sidebar.count() else self.column_state)
-        store.setValue("panels", self.sidebar.saveState() if self.sidebar.count() == 2 else self.panel_state)
+        store.setValue("interface/home", self.home_enabled)
+        store.setValue("columns", self.pro_split[0] if self.home_enabled else
+                       self.horizontal.saveState() if self.sidebar.count() else self.column_state)
+        store.setValue("panels", self.pro_split[1] if self.home_enabled else self.sidebar.saveState() if self.sidebar.count() == 2 else self.panel_state)
         for key, pane in (("picker", self.picker), ("classifier", self.classifier)):
             if pane.isWindow():
                 store.setValue(key, pane.saveGeometry())
@@ -428,6 +745,8 @@ class SingleWindowLauncher(QMainWindow):
         store.sync()
 
     def reset_layout(self):
+        if self.home_enabled:
+            self.set_home(False)
         self.layout_store.clear()
         self.classifier.face_strip.grid_height = 0
         self.classifier.toggle_face_grid()
@@ -740,6 +1059,11 @@ class SingleWindowLauncher(QMainWindow):
                 theme = "dark" if dark else "light"
         self._frame_theme = theme
         apply_theme(app, theme)
+        if hasattr(self, "viewer") and self.viewer.library_photo:
+            self.viewer.refresh_photo_style()
+        for window in [getattr(self, "library", None), *getattr(self, "extra_windows", ())]:
+            if window:
+                window.refresh_palette()
         if self.isVisible():
             apply_window_frame(self, theme)
 
@@ -775,6 +1099,11 @@ class SingleWindowLauncher(QMainWindow):
         self.help_menu.setTitle(t("menu.help"))
         for key, action in self.actions_by_key.items():
             action.setText(t(key))
+        self.sync_layout_action()
+        self.home_button.setText(t("home.home"))
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.refresh_language()
         self.reload_btn.setText(t("common.reload"))
         self.refresh_level()
         self.update_info()
@@ -804,11 +1133,22 @@ class SingleWindowLauncher(QMainWindow):
         self.info.setToolTip("\n".join((summary, *self.settings.extra_img_dirs)))
 
     def edit_settings(self):
+        if self.home_enabled and not self.tutorial.isVisible():
+            self.library.open_settings()
+            return
         owner = self.tutorial if self.tutorial.isVisible() else self
         dialog = SettingsDialog(owner, self.settings, self)
         if dialog.exec() == QDialog.Accepted:
             self.apply_settings(dialog.values())
         dialog.deleteLater()
+
+    def set_home_compact(self, enabled):
+        if self.preferences.value("home/compact", False, type=bool) == enabled:
+            return
+        self.preferences.setValue("home/compact", enabled)
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.apply_density()
 
     def apply_settings(self, updated):
         if updated != self.settings:
@@ -1015,7 +1355,29 @@ class SingleWindowLauncher(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def open_library_gallery(self, files, caption):
+        from crustel.ui.home import Page
+        self.library.navigate(Page("subset", list(files), section=caption or "photos"))
+
+    def update_library_photo(self, path):
+        home = self.library
+        if self.home_enabled and home and home.active.page.kind == "photo":
+            home.active.page.photo = path
+            home.tabs.setTabText(home.tabs.currentIndex(), path.name)
+
+    def travel_library(self, forward):
+        if self.home_enabled:
+            home = self.library
+            if not forward and not home.active.past and home.active.page.kind == "photo":
+                from crustel.ui.home import Page
+                home.navigate(Page("photos"))
+            else:
+                home.travel(forward)
+
     def mousePressEvent(self, event):
+        if self.home_enabled and event.button() in (Qt.BackButton, Qt.ForwardButton):
+            self.travel_library(event.button() == Qt.ForwardButton)
+            return
         if event.button() == Qt.BackButton:
             self.viewer.navigate_back()
         elif event.button() == Qt.ForwardButton:
@@ -1025,6 +1387,8 @@ class SingleWindowLauncher(QMainWindow):
 
     def closeEvent(self, event):
         self.image_timer.stop()
+        for window in list(self.extra_windows):
+            window.close()
         self.save_layout()
         for pane in self.panels:
             if pane.isWindow():
@@ -1080,6 +1444,7 @@ class WindowedStderr:
 
 def main():
     app = QApplication(sys.argv)
+    app.setWindowIcon(_app_icon())
     app.setApplicationName("Crustel")
     app.setStyle("Fusion")
     if sys.argv[1:] == ["--uninstall-cache"]:
@@ -1090,7 +1455,9 @@ def main():
         import shiboken6
         from PySide6.QtCore import qVersion
         from crustel.analysis.worker import _restore_redirected_stdio
+        from crustel.ui.quick_library import check_components
         _restore_redirected_stdio()
+        check_components()
         if sys.stdout:
             print(json.dumps({"PySide6": PySide6.__file__, "shiboken6": shiboken6.__file__,
                               "Qt": qVersion(), "platform": app.platformName()}))

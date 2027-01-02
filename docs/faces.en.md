@@ -3,7 +3,7 @@
 
 # Face groups, names and merges
 
-In **Image analysis**, open the gear menu, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face and choose **Rename**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory until you explicitly delete **Face group data**.
+In **Image analysis**, open the gear menu, select **Faces** and click **Start analysis**. Select both options to analyze categories first and then faces. You can also run either option on its own. Right-click a face in the people list and choose **Rename person**, or select it and press **F2**. Edit the label directly and press Enter to save or Esc to cancel. Save a blank name to restore the number. Repeat after analyzing new images. Groups and names are stored per model in `face_groups.sqlite3` in the cache directory until you explicitly delete **Face group data**.
 
 Run **Faces** once to upgrade existing albums. Face positions are re-detected with the new model, and names and merged groups are inherited from the nearest previous face in each photo. Each image has an ID and a detection count. Each detection has its own face ID, bounding box, face-detection confidence score and group ID. The same avatar in different photos has distinct face IDs.
 
@@ -24,12 +24,32 @@ Use **⋯** in the face list to set the merge warning threshold (default: fewer 
 
 ## Multiple avatars for one person
 
-Select one person or avatar and click **Organize avatars** at the top of the viewer. You can also open it from the face context menu. Click **Photos** to return. Switch groups by clicking an avatar in the face list in Image Analysis. Each confirmed edit is saved immediately. Use **Ctrl+Z** repeatedly to undo edits before closing the workspace.
+**Person and avatar names** are stored separately. For example, the person “Raf” can have avatars called “Sky” and “Snow”. In **Organize avatars**, select a group and click **Edit avatar name**, or right-click an individual avatar card. Save an empty value to remove only the avatar name. Press **F2** in either avatar view to edit the avatar name.
+
+The face list groups by person name and also supports searches by avatar name. New groups created by splitting start with a blank avatar name. Merging keeps the destination avatar name. Undoing a merge restores the original names.
+
+Select one person or avatar and click **Organize avatars** at the top of the viewer. You can also open it from the face context menu. Click **Photos** to return. Switch groups by clicking an avatar in the face list in Image Analysis. Each confirmed edit is saved immediately. Use **Ctrl+Z** to undo splits, moves and merges and **Ctrl+Y** to redo them before closing the workspace. A new edit clears the redo history.
 
 - **Select similar**. Click a reference face to select matches at 86% similarity or higher. Use **Minimum similarity** to change the cutoff. Moving the slider replaces the selection. Adjust with Ctrl-click, Shift-click or Space. Leave at least one face behind and click or drop onto **+ Split into another avatar**.
-- Drop onto another avatar of the same person in the face list or in the bottom panel that appears while dragging. Hover near either edge of the panel to scroll. You can also use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
+- Drop onto another avatar of the same person in the face list or in the bottom panel that appears while dragging. The panel ranks destinations by average similarity to the selected faces and keeps the order fixed during the drag. Hover near either edge of the panel to scroll. You can also use **Move to…**. Moving all faces merges the whole group, including hidden photos. Linking or merging matching names skips the name warning.
 - **Auto split** uses cached features. Move **Split detail** to the right for stricter matching. Changing the slider rebuilds the preview and replaces manual adjustments. Click a candidate thumbnail, adjust the selection and click **Update candidate**. Removed faces go to group 1, or group 2 if editing group 1. The confirmation button shows how many groups the current avatar will become. For example, splitting one of 19 avatars into four changes the person total from 19 to 22. Nothing is saved until you click **Split into 4 avatars**. Group 1 keeps the original ID and each remaining group becomes a new avatar with the same name.
 - **Full photos** switches the thumbnails. Photos containing multiple faces retain individual crops. Double-click to view the original with the selected face marked.
+
+### Sort unclassified faces
+
+New faces are compared with individual examples, first to identify a person and then an avatar. Uncertain people remain unnamed. If the person is clear but the avatar is ambiguous, the face goes into that person's **Unclassified** group. This label excludes the group from reference examples. Manual moves, splits and merges receive more weight than new automatic assignments.
+
+1. Open **Organize avatars** and click **Sort unclassified**. This appears when the person has both an Unclassified group and another avatar. To review an existing group, set its avatar name to **Unclassified**.
+2. Select a row to compare the source and destination. Double-click a thumbnail to see the original. Suggestions are checked by default. Check additional review rows as needed. Unmatched faces stay in the source group.
+3. Click **Move checked faces**. Use **Ctrl+Z** before closing the editor to undo the batch.
+
+To review one destination, select it in **Organize avatars** and click **Candidates for this avatar**. If there is no unclassified group and exactly one group has no avatar name, candidates come from that group. Only faces whose best match is this avatar appear. Compare the thumbnails with the reference photos, click the faces you want and choose **Move checked faces**. **Include review items** shows less certain matches. Hiding them also removes them from the selection.
+
+Suggestions require an adjusted similarity of at least 85% and a lead of at least four percentage points. Person identification on new photos requires 88% and the same lead over the next person. These scores measure similarity, not accuracy.
+
+New scans record color and contrast around the neckline, shoulders and chest when the upper body is visible. Clothing helps distinguish avatars of the same person only when both photos have usable clothing features. Existing photos still work with face features alone. Run a full face analysis to add clothing features to older photos.
+
+### Add an avatar to a person
 
 1. Name the first avatar with **F2**.
 2. Hover over another avatar in the face list and press **F3**.
@@ -37,7 +57,7 @@ Select one person or avatar and click **Organize avatars** at the top of the vie
 
 Groups with the same name share one person card. The count excludes duplicate photos. Unnamed groups remain separate. Click a card for all photos, or click its number badge to choose avatars. Ctrl-click to select several. Choose **All** to reset the filter.
 
-Double-click a card or right-click **Manage avatars** to work with individual groups. Press **Backspace** or use the back button to return to people. **F2** renames all groups on a person card or just one group in the avatar view. The comparison ignores case and character width. Give different people distinct names in the avatar view.
+Double-click a card or right-click **Manage avatars** to work with individual groups. Press **Backspace** or use the back button to return to people. **F2** edits the person name in the people list and the avatar name in the avatar view. To change the person for one avatar, right-click it and choose **Rename person**. The comparison ignores case and character width. Give different people distinct names in the avatar view.
 
 ## Name groups and remove detections
 
