@@ -129,10 +129,9 @@ class SetupProgress(QWidget):
         self.show()
 
 
-class RuntimeCard(QRadioButton):
-    def __init__(self, variant, preferred, parent):
+class ChoiceCard(QRadioButton):
+    def __init__(self, name, description, preferred, parent, preview=None):
         super().__init__(parent)
-        self.variant = variant
         self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet("""
             QRadioButton { background: palette(base); border: 2px solid palette(mid);
@@ -145,12 +144,17 @@ class RuntimeCard(QRadioButton):
             QLabel#recommendation { background: palette(highlight); color: palette(highlighted-text);
                                     border-radius: 5px; padding: 2px 8px; }
         """)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(46, 14, 18, 14)
+        content = QHBoxLayout(self)
+        content.setContentsMargins(46, 14, 18, 14)
+        content.setSpacing(18)
+        layout = QVBoxLayout()
+        content.addLayout(layout, 1)
         layout.setSpacing(6)
+        if preview is not None:
+            content.addWidget(preview)
+            layout.addStretch()
         header = QHBoxLayout()
         header.setSpacing(12)
-        name = "CPU" if variant == "cpu" else "NVIDIA GPU"
         title = QLabel(name)
         title.setStyleSheet("font-size: 16px; font-weight: 600;")
         header.addWidget(title)
@@ -164,20 +168,31 @@ class RuntimeCard(QRadioButton):
         self.state = QLabel()
         header.addWidget(self.state)
         layout.addLayout(header)
-        self.detail = QLabel(t("runtime." + variant))
+        self.detail = QLabel(description)
+        self.detail.setWordWrap(preview is not None)
         layout.addWidget(self.detail)
+        if preview is not None:
+            layout.addStretch()
+        self.setAccessibleDescription(description)
         for label in self.findChildren(QLabel):
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
-
-    def set_ready(self, ready):
-        self.state.setText(t("runtime.installed" if ready else "runtime.missing"))
-        self.setAccessibleDescription(self.state.text() + " " + self.detail.text())
 
     def sizeHint(self):
         return self.layout().sizeHint() if self.layout() else super().sizeHint()
 
     def hitButton(self, pos):
         return self.rect().contains(pos)
+
+
+class RuntimeCard(ChoiceCard):
+    def __init__(self, variant, preferred, parent):
+        name = "CPU" if variant == "cpu" else "NVIDIA GPU"
+        super().__init__(name, t("runtime." + variant), preferred, parent)
+        self.variant = variant
+
+    def set_ready(self, ready):
+        self.state.setText(t("runtime.installed" if ready else "runtime.missing"))
+        self.setAccessibleDescription(self.state.text() + " " + self.detail.text())
 
 
 def configure(parent=None):
