@@ -9,12 +9,12 @@ from datetime import date
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QEvent, QSize, QTimer, Signal, QSignalBlocker
+from PySide6.QtCore import Qt, QDate, QEvent, QItemSelectionModel, QPointF, QRectF, QSize, QTimer, Signal, QSignalBlocker
 from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
                            QPen, QShortcut)
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QCompleter, QFrame, QGridLayout, QStyledItemDelegate, QStyle, QLineEdit,
-    QFileDialog, QMenu, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabBar, QVBoxLayout, QWidget,
+    QApplication, QAbstractItemView, QCheckBox, QCompleter, QFrame, QGridLayout, QStyledItemDelegate, QStyle, QLineEdit,
+    QFileDialog, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QSpinBox, QTabBar, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
@@ -33,6 +33,7 @@ def title(key):
 
 HOME_SECTIONS = ("recent", "today", "recent_people", "explore", "links", "organize", "restore")
 HOME_LINKS = ("favorites", "memories", "folders", "awards")
+START_PAGES = ("home", "photos", "people", "categories", "folders", "favorites", "worlds", "memories", "awards", "month", "similar", "organize", "room")
 COLLECTION_PAGES = (*HOME_LINKS, "worlds")
 
 
@@ -150,6 +151,14 @@ class GalleryDelegate(QStyledItemDelegate):
             icon = model.previews.get(path)
         painter.save()
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        selected_avatar = (self.parent().objectName() in ("avatarSelectionGrid", "personMergeGrid")
+                           and bool(option.state & QStyle.State_Selected))
+        if selected_avatar:
+            tint = QColor(option.palette.highlight().color())
+            tint.setAlpha(38)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(tint)
+            painter.drawRoundedRect(option.rect.adjusted(3, 3, -3, -3), 10, 10)
         rect = option.rect.adjusted(6, 6, -6, -30)
         if self.portraits:
             side = min(rect.width(), rect.height()) - 8
@@ -172,8 +181,20 @@ class GalleryDelegate(QStyledItemDelegate):
             painter.drawPixmap(rect, pixmap, source)
             painter.setClipping(False)
         if option.state & (QStyle.State_MouseOver | QStyle.State_Selected):
-            painter.setPen(QPen(QColor("#38aca5"), 3))
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(option.palette.highlight().color() if selected_avatar else QColor("#38aca5"), 3))
             painter.drawPath(shape)
+        if selected_avatar:
+            center = QPointF(rect.right() - 5, rect.top() + 5)
+            painter.setPen(QPen(option.palette.base().color(), 1.5))
+            painter.setBrush(option.palette.highlight().color())
+            painter.drawEllipse(QRectF(center.x() - 10, center.y() - 10, 20, 20))
+            painter.setPen(QPen(option.palette.highlightedText().color(), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            tick = QPainterPath(center + QPointF(-4, 0))
+            tick.lineTo(center + QPointF(-1, 3))
+            tick.lineTo(center + QPointF(5, -3))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(tick)
         painter.setPen(option.palette.text().color())
         caption = option.rect.adjusted(5, option.rect.height() - 28, -5, -2)
         painter.drawText(caption, Qt.AlignCenter, option.fontMetrics.elidedText(text, Qt.ElideRight, caption.width()))
@@ -214,6 +235,7 @@ class Library(SnapWindow, QWidget):
         host.picker.state_changed.connect(self.search_state_changed)
         self.organizer = None
         self.avatar_editor = None
+        self.avatar_details_panel = None
         self.gallery_view = None
         self.grid = None
         self.work = False
@@ -261,7 +283,7 @@ class Library(SnapWindow, QWidget):
         self.forward.setToolTip("Alt+→")
         self.filters = IconButton("filter", self.toggle_filters)
         self.filters.setCheckable(True)
-        self.home_button = IconButton("home", lambda: self.navigate(Page()))
+        self.home_button = IconButton("home", lambda: self.navigate(self.start_page()))
         self.folder_button = IconButton("folder", lambda: self.open(Page("folders")))
         self.similar_button = IconButton("view", lambda: self.open(Page("similar")))
         self.settings_button = IconButton("settings", self.settings_menu)
@@ -273,7 +295,10 @@ class Library(SnapWindow, QWidget):
         box.addWidget(self.rail)
         box.addWidget(self.rail.editor)
         QShortcut(QKeySequence(SHORTCUT), self, activated=self.toggle_access)
-        self.criteria = [ThemedComboBox() for _ in range(5)]
+        from crustel.ui.library_calendar import DateRangeFilter
+        self.date_range = DateRangeFilter()
+        self.criteria = [ThemedComboBox(), ThemedComboBox(), ThemedComboBox(),
+                         self.date_range, ThemedComboBox()]
         for control in self.criteria:
             control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.clear_button = button(title("clear"), self.clear_filters)
@@ -316,7 +341,7 @@ class Library(SnapWindow, QWidget):
                             ("Alt+Left", lambda: self.travel(False)), ("Alt+Right", lambda: self.travel(True))):
             QShortcut(QKeySequence(key), self, activated=action)
         self.apply_density()
-        self.new_tab()
+        self.new_tab(self.start_page())
         self.refresh_language()
 
     def resizeEvent(self, event):
@@ -356,6 +381,8 @@ class Library(SnapWindow, QWidget):
         self.setStyleSheet(library_style(QApplication.palette().window().color().lightness() < 128, self.compact))
         if hasattr(self, "rail"):
             self.rail.refresh()
+        if hasattr(self, "date_range"):
+            self.date_range.refresh()
         for section in self.findChildren(QuickSection):
             section.refresh_palette()
             if section.rootObject().property("dense") is not None:
@@ -393,6 +420,13 @@ class Library(SnapWindow, QWidget):
             menu.aboutToHide.connect(restore_menus)
         menu.addAction(host.file_menu.menuAction())
         menu.addAction(host.theme_menu.menuAction())
+        start = submenu(menu, title("start_page"))
+        selected = self.start_page().kind
+        for kind in START_PAGES:
+            item = start.addAction(self.caption(Page(kind)))
+            item.setCheckable(True)
+            item.setChecked(kind == selected)
+            item.triggered.connect(lambda checked=False, k=kind: self.host.preferences.setValue("home/start_page", k))
         language = submenu(menu, host.lang.currentText())
         for i in range(host.lang.count()):
             item = language.addAction(host.lang.itemText(i))
@@ -409,6 +443,10 @@ class Library(SnapWindow, QWidget):
         if self.closed:
             menu.addAction(title("restore"), self.reopen)
         self.rail.popup(self.more_button, menu)
+
+    def start_page(self):
+        kind = self.host.preferences.value("home/start_page", "home")
+        return Page(kind if kind in START_PAGES else "home")
 
     def home_layout(self):
         store = self.host.preferences
@@ -554,7 +592,7 @@ class Library(SnapWindow, QWidget):
                 self.tabs.moveTab(new, old)
 
     def new_tab(self, page=None, background=False, tab=None):
-        tab = tab or Tab(page or Page())
+        tab = tab or Tab(page or self.start_page())
         with QSignalBlocker(self.tabs):
             i = self.tabs.addTab(self.caption(tab.page))
             self.tabs.setTabData(i, tab)
@@ -594,7 +632,7 @@ class Library(SnapWindow, QWidget):
                 page.filters = tuple(page.filters)
                 page.selected = tuple(page.selected)
                 page.friends = tuple(page.friends)
-                if page.filters and len(page.filters) != 5:
+                if page.filters and len(page.filters) not in (5, 6):
                     continue
                 if page.kind == "photo":
                     page.photo = Path(page.arg)
@@ -637,12 +675,13 @@ class Library(SnapWindow, QWidget):
             page.selected = tuple(g for g in page.selected if g in self.pane.face_groups)
             page.friends = tuple(g for g in page.friends if g in self.pane.face_groups)
         if page.filters:
-            person, category, folder, day, world = page.filters
+            person, category, folder, day, world, end = (*page.filters, None)[:6]
             if ((person is not None and not self.members(person))
                     or (category is not None and category not in self.pane.groups)
                     or (folder is not None and folder not in self.viewer.groups)
                     or (world and world not in self.viewer.collection.worlds)
-                    or (day and not self.matching(page, self.viewer.all_image_files))):
+                    or any(value and (not isinstance(value, str) or not QDate.fromString(value, Qt.ISODate).isValid())
+                           for value in (day, end))):
                 return False
         if page.kind in ("photo", "subset"):
             if page.folder:
@@ -724,6 +763,8 @@ class Library(SnapWindow, QWidget):
             page.viewer = self.host.viewer_state()
 
     def travel(self, forward):
+        if self.avatar_details_panel is not None and not self.avatar_details_panel.flush():
+            return
         tab = self.active
         source, dest = (tab.future, tab.past) if forward else (tab.past, tab.future)
         if source:
@@ -742,6 +783,8 @@ class Library(SnapWindow, QWidget):
             self.navigate(page)
 
     def navigate(self, page):
+        if self.avatar_details_panel is not None and not self.avatar_details_panel.flush():
+            return
         self.remember()
         if page.kind == "results":
             self.active.page.draft = None
@@ -795,7 +838,7 @@ class Library(SnapWindow, QWidget):
             state.append(self.face_revision)
         if page.kind in ("categories", "results") or page.filters:
             state.append(self.category_revision)
-        if page.kind in ("home", "photos", "month", "person", "results", "subset"):
+        if page.kind in ("home", "photos", "month", "people", "person", "results", "subset"):
             state.extend((v.scan_id, len(v.all_image_files), bool(v.collection and v.collection.ready)))
         if page.kind == "month":
             state.append(date.today().replace(day=1))
@@ -831,7 +874,7 @@ class Library(SnapWindow, QWidget):
             with QSignalBlocker(self.tabs):
                 while self.tabs.count() > 1:
                     self.tabs.removeTab(1)
-                self.active = Tab()
+                self.active = Tab(self.start_page())
                 self.tabs.setTabData(0, self.active)
             self.closed.clear()
             self.host.preferences.remove("tabs/closed")
@@ -961,29 +1004,39 @@ class Library(SnapWindow, QWidget):
 
     def toggle_filters(self):
         if not self.filters.isChecked():
+            self.date_range.popup.hide()
             self.filter_bar.hide()
             return
         lib = self.viewer.collection
-        days = sorted({str(v[0]) for v in lib.info.values()}, reverse=True) if lib else []
+        days = {v[0] for v in lib.info.values() if v[0]} if lib else set()
         choices = [
             (title("people"), [(self.pane.face_title(ids[0]), ids[0]) for ids in self.people()]),
             (t("viewer.category"), [(self.pane.category_label(k), k) for k in self.pane.groups]),
             (title("folders"), [(str(k), k) for k in self.viewer.groups]),
-            (title("day"), [(d, d) for d in days]),
+            ("", ()),
             (title("world"), [(lib.world_name(k), k) for k in lib.worlds] if lib else []),
         ]
         for i, (control, (name, items)) in enumerate(zip(self.criteria, choices)):
+            filters = self.active.page.filters
+            value = filters[i] if i < len(filters) else (filters[3] if i == 5 and len(filters) == 5 else None)
+            if control is self.date_range:
+                control.calendar.days = days
+                end = filters[5] if len(filters) == 6 else value
+                control.set_range(value, end)
+                continue
             control.clear()
             control.addItem(name)
-            for text, value in items:
-                control.addItem(text, value)
-            if self.active.page.filters:
-                control.setCurrentIndex(max(0, control.findData(self.active.page.filters[i])))
+            for text, entry in items:
+                control.addItem(text, entry)
+            control.setCurrentIndex(max(0, control.findData(value)))
         self.filter_bar.show()
 
     def clear_filters(self):
         for control in self.criteria:
-            control.setCurrentIndex(0)
+            if control is self.date_range:
+                control.set_range(None, None)
+            else:
+                control.setCurrentIndex(0)
         if self.active.page.filters:
             self.navigate(replace(self.active.page, filters=(), grid_scroll=0))
 
@@ -998,7 +1051,12 @@ class Library(SnapWindow, QWidget):
 
         for i, value in enumerate(page.filters):
             if value is not None:
-                chip = button(self.criteria[i].currentText() + "   ×", partial(remove, i))
+                if i in (3, 5):
+                    caption = (title("date_from" if i == 3 else "date_to") + ": " + value
+                               if len(page.filters) == 6 else value)
+                else:
+                    caption = self.criteria[i].currentText()
+                chip = button(caption + "   ×", partial(remove, i))
                 chip.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
                 self.chip_layout.addWidget(chip, 0, i)
         self.chip_bar.setVisible(bool(page.filters))
@@ -1006,7 +1064,11 @@ class Library(SnapWindow, QWidget):
     def submit(self, new=False):
         text = self.search.text().strip()
         text = self.tag_queries.get(text, text)
-        filters = tuple(c.currentData() for c in self.criteria) if self.filters.isChecked() else ()
+        filters = ((*[c.currentData() for c in self.criteria[:3]],
+                    self.date_range.start, self.criteria[4].currentData(), self.date_range.end)
+                   if self.filters.isChecked() else ())
+        if len(filters) == 6 and filters[3] and filters[5] and filters[3] > filters[5]:
+            filters = (*filters[:3], filters[5], filters[4], filters[3])
         if not any(filters):
             filters = ()
         page = Page("results", query=text, filters=filters)
@@ -1119,7 +1181,7 @@ class Library(SnapWindow, QWidget):
             start = date.today().replace(day=1)
             files = [p for p in files if p in lib.info and lib.info[p][0].replace(day=1) == start]
         if page.filters:
-            person, category, folder, day, world = page.filters
+            person, category, folder, day, world, end = (*page.filters, None)[:6]
             if person is not None:
                 allowed = set(self.paths(self.members(person)))
                 files = [p for p in files if p in allowed]
@@ -1129,15 +1191,20 @@ class Library(SnapWindow, QWidget):
             if folder is not None:
                 allowed = set(v.groups.get(folder, []))
                 files = [p for p in files if p in allowed]
-            if day or world:
-                files = [p for p in files if p in lib.info and (not day or str(lib.info[p][0]) == day)
+            if day or end or world:
+                legacy_day = len(page.filters) == 5
+                files = [p for p in files if lib and p in lib.info
+                         and (not (day or end) or lib.info[p][0] is not None)
+                         and (not day or (str(lib.info[p][0]) == day if legacy_day else str(lib.info[p][0]) >= day))
+                         and (not end or str(lib.info[p][0]) <= end)
                          and (not world or lib.info[p][1] == world)]
         words = page.query.casefold().split()
         if not words:
             return files
         labels = defaultdict(list)
+        details = self.avatar_details_map()
         for g, (_, paths) in c.face_groups.items():
-            text = c.avatar_title(g).casefold()
+            text = self.avatar_search_text(g, details).casefold()
             if any(w in text for w in words):
                 for p in paths:
                     labels[p].append(text)
@@ -1160,13 +1227,16 @@ class Library(SnapWindow, QWidget):
 
     def link(self, caption, page):
         control = QPushButton(caption)
-        control.clicked.connect(lambda: self.open(replace(page)))
+        def resolve():
+            return replace(page() if callable(page) else page)
+
+        control.clicked.connect(lambda: self.open(resolve()))
         control.setContextMenuPolicy(Qt.CustomContextMenu)
 
         def options(pos):
             menu = popup_menu(control)
-            menu.addAction(title("new"), lambda: self.new_tab(replace(page)))
-            menu.addAction(title("window"), lambda: self.host.open_library_window(replace(page)))
+            menu.addAction(title("new"), lambda: self.new_tab(resolve()))
+            menu.addAction(title("window"), lambda: self.host.open_library_window(resolve()))
             menu.popup(control.mapToGlobal(pos))
             menu.aboutToHide.connect(menu.deleteLater)
 
@@ -1177,6 +1247,11 @@ class Library(SnapWindow, QWidget):
         self.body.addWidget(row(label(text, section=True), None, *controls))
 
     def render(self, *, previous=None):
+        if self.avatar_details_panel is not None:
+            panel = self.avatar_details_panel
+            if isValid(panel) and not panel.flush() and getattr(panel, "page", None) is self.active.page:
+                return
+            self.avatar_details_panel = None
         if self.organizer is not None:
             self.organizer.finish_review()
             self.organizer = None
@@ -1275,7 +1350,8 @@ class Library(SnapWindow, QWidget):
             filename = label(page.photo.name)
             filename.setTextFormat(Qt.PlainText)
             filename.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            self.body.addWidget(row(filename, button("×", lambda: self.travel(False))))
+            self.body.addWidget(row(filename, button(title("similar"), lambda: self.similar(page.photo), True),
+                                    button("×", lambda: self.travel(False))))
             photo = Photo()
             photo.preferences = self.host.preferences
             photo.faceClicked.connect(self.open_photo_person)
@@ -1303,8 +1379,7 @@ class Library(SnapWindow, QWidget):
             left.describe("viewer.rotate_left")
             right.describe("viewer.rotate_right")
             self.host.tasks.run(partial(decode, page.photo), loaded, lambda error: loaded(None))
-            self.body.addWidget(row(label(f"{number + 1:,} / {len(page.arg):,}"), None, left, right, previous, following,
-                                    button(title("similar"), lambda: self.similar(page.photo))))
+            self.body.addWidget(row(label(f"{number + 1:,} / {len(page.arg):,}"), None, left, right, previous, following))
         else:
             files = self.matching(page, page.arg if page.kind == "subset" else self.viewer.all_image_files)
             self.heading(self.caption(page), *([self.link(title("sentence"), Page("sentence", query=page.query))]
@@ -1363,8 +1438,6 @@ class Library(SnapWindow, QWidget):
         today = date.today()
         anniversary = [p for p in recent if p in info and info[p][0].year == today.year - 1
                        and (info[p][0].month, info[p][0].day) == (today.month, today.day)]
-        favorites = [p for p in recent if lib and "photo:" + str(p) in lib.favorites]
-        picks = anniversary or favorites or recent
         images = {}
         routes = {"photos": Page("photos"), "month": Page("month"),
                   "room": Page("room"), "review": Page("organize", "review"),
@@ -1372,18 +1445,6 @@ class Library(SnapWindow, QWidget):
 
         def item(key, text):
             return {"id": key, "label": text}
-
-        heroes = []
-        for i in range(min(4, len(picks))):
-            photo = picks[(today.toordinal() + i) % len(picks)]
-            key = f"hero{i}"
-            images[key] = photo
-            routes[key] = Page("photo", picks, photo=photo)
-            heroes.append(dict(item(key, title("year" if anniversary else "today")),
-                               date=str(info[photo][0]) if photo in info else photo.name, cta=title("photo")))
-        if not heroes:
-            text = t("viewer.no_images") if self.host.settings.image_roots else t("settings.no_folder")
-            heroes.append(dict(item("setup", text), date="Crustel", cta=t("common.settings")))
 
         rank = {p: i for i, p in enumerate(recent)}
         groups = self.people()
@@ -1437,7 +1498,7 @@ class Library(SnapWindow, QWidget):
             routes[key] = partial(self.reopen, tab)
         sections = [key for key, enabled in self.home_layout().items() if enabled]
         data = dict(sections=sections, sectionNames={key: title(key) for key in HOME_SECTIONS},
-                    heroes=heroes, people=people, peopleTitle=title("recent_people"), peopleLink=title("people"),
+                    people=people, peopleTitle=title("recent_people"), peopleLink=title("people"),
                     explore=title("explore"), all=title("photos"), actions=tiles, links=links, recent=photos,
                     recentTitle=title("recent"), month=title("month"), organize=title("organize"),
                     tools=[item("organize", self.pending_label()),
@@ -1449,12 +1510,15 @@ class Library(SnapWindow, QWidget):
             self.guide.update_progress(self)
             if self.editor is None:
                 self.quick.rootObject().setProperty("autoColumns", auto_columns)
+            self.quick.slideshow.rebuild(recent)
             self.quick.update_home(data, images, callback, self.host.tasks)
             return
         self.body.setContentsMargins(0, 0, 0, 0)
         self.editor = None
         self.build_guide()
-        self.quick = QuickSection(self, "Home.qml", data, images, callback)
+        from crustel.ui.home_slideshow import Slideshow
+        slideshow = Slideshow(self, recent)
+        self.quick = QuickSection(self, "Home.qml", data, images, callback, slideshow=slideshow)
         self.quick.rootObject().setProperty("autoColumns", auto_columns)
         self.quick.rootObject().setProperty("viewportHeight", self.height())
         self.body.addWidget(self.quick)
@@ -1512,12 +1576,14 @@ class Library(SnapWindow, QWidget):
                 grid.scrollToTop()
             search.textChanged.connect(filter_cards)
 
-    def make_grid(self, page, items, target, *, cards=None, select=None):
+    def make_grid(self, page, items, target, *, cards=None, select=None, multiple=False):
         if not items:
             self.body.addWidget(label(t("viewer.no_images"), muted=True))
             return
         portraits = page.kind == "people" or page.section == "avatars"
         grid = self.grid = PortraitGrid(self.host.tasks) if portraits else ImageGrid(self.host.tasks, size=146)
+        if multiple:
+            grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
         if cards:
             from crustel.ui.collection_cards import CardDelegate
             delegate = CardDelegate(grid, show_folder_path=page.kind == "folders")
@@ -1556,10 +1622,10 @@ class Library(SnapWindow, QWidget):
                     self.viewer.explore(grid, index, entry.photo)
             self.open(entry)
 
-        grid.clicked.connect(activate)
+        (grid.doubleClicked if multiple else grid.clicked).connect(activate)
         grid.entered.connect(lambda index: grid.setCursor(Qt.PointingHandCursor))
         QShortcut(QKeySequence("Return"), grid, context=Qt.WidgetShortcut,
-                  activated=lambda: grid.clicked.emit(grid.currentIndex()) if grid.currentIndex().isValid() else None)
+                  activated=lambda: activate(grid.currentIndex()) if grid.currentIndex().isValid() else None)
         grid.setContextMenuPolicy(Qt.CustomContextMenu)
 
         def menu_at(pos):
@@ -1647,7 +1713,7 @@ class Library(SnapWindow, QWidget):
                 self.render()
                 return
             if avatar:
-                c.save_avatar_name(albums, selected, value)
+                self.rename_avatar_preserving_details(albums, selected, value)
             else:
                 c.rename_group(selected, value)
             if (c.avatar_name(selected) if avatar else albums[selected][0]) == value:
@@ -1673,12 +1739,45 @@ class Library(SnapWindow, QWidget):
             return
         groups = self.people()
         c = self.pane
-        entries = [(ids[0], len(self.paths(ids))) for ids in groups]
-        entries.sort(key=lambda pair: (not c.face_groups[pair[0]][0], -pair[1]))
-        self.heading(title("people"), self.link(t("faces.merge"), Page("organize", "suggest")),
+        page = self.active.page
+        order = self.host.preferences.value("home/people_order", 0, type=int)
+        order = order if 0 <= order <= 6 else 0
+        sort = ThemedComboBox()
+        sort.setObjectName("peopleSort")
+        sort.setAccessibleName(t("faces.sort"))
+        sort.addItems([title("people_order_default"), title("people_order_most"), t("faces.fewest"),
+                       title("people_order_name_asc"), title("people_order_name_desc"),
+                       t("faces.taken"), t("faces.taken_asc")])
+        sort.setCurrentIndex(order)
+
+        def change_order(index):
+            self.host.preferences.setValue("home/people_order", index)
+            page.grid_scroll = 0
+            self.render()
+
+        sort.activated.connect(change_order)
+        info = self.viewer.collection.info if self.viewer.collection else {}
+        entries = []
+        for ids in groups:
+            paths = self.paths(ids)
+            latest = (max((info[p][0] for p in paths if p in info and info[p][0]), default=None)
+                      if order in (5, 6) else None)
+            entries.append((ids[0], len(paths), latest))
+        if order == 0:
+            entries.sort(key=lambda entry: (not c.face_groups[entry[0]][0], -entry[1], entry[0]))
+        elif order in (1, 2):
+            entries.sort(key=lambda entry: (entry[1] if order == 2 else -entry[1], entry[0]))
+        elif order in (3, 4):
+            entries.sort(key=lambda entry: name_key(c.face_title(entry[0])), reverse=order == 4)
+            entries.sort(key=lambda entry: not c.face_groups[entry[0]][0])
+        else:
+            entries.sort(key=lambda entry: (entry[2] is None,
+                                            (entry[2] or date.min).toordinal() * (-1 if order == 5 else 1),
+                                            entry[0]))
+        self.heading(title("people"), sort, self.link(t("faces.merge"), Page("organize", "suggest")),
                      self.link(t("faces.review"), Page("organize", "review")))
         self.make_grid(self.active.page, [(f"{c.face_title(g)}  ·  {count:,}", partial(self.portrait, g))
-                                         for g, count in entries], lambda i: Page("person", entries[i][0]))
+                                         for g, count, _ in entries], lambda i: Page("person", entries[i][0]))
 
     def categories(self):
         c = self.pane
@@ -1706,6 +1805,9 @@ class Library(SnapWindow, QWidget):
 
         def activate(key, mode):
             path = files[int(key)]
+            if mode == 5:
+                self.similar(path)
+                return
             if page.section == "cover" and mode == 0:
                 self.save_cover(page, path)
                 return
@@ -1721,11 +1823,11 @@ class Library(SnapWindow, QWidget):
                 groups = list(dict.fromkeys(face.group for face in getattr(albums, "faces", {}).get(path, ())
                                             if face.group in albums))
                 if groups:
-                    choices = submenu(menu, t("faces.edit")) if len(groups) > 1 else menu
+                    choices = submenu(menu, t("faces.select_similar")) if len(groups) > 1 else menu
                     members = self.members(page.arg) if page.kind == "person" else ()
                     for group in groups:
                         caption = (f"{self.pane.avatar_title(group)}  #{group}" if len(groups) > 1
-                                   else t("faces.edit"))
+                                   else t("faces.select_similar"))
                         person = page.arg if group in members else group
                         entry = Page("person", person, section="edit", selected=(group,))
                         choices.addAction(caption, partial(self.navigate, entry))
@@ -1773,7 +1875,7 @@ class Library(SnapWindow, QWidget):
         data = dict(title=c.face_title(page.arg), name=c.face_groups[page.arg][0],
                     details="    ·    ".join(filter(None, (t("viewer.folder_count", count=len(files)),
                                                           t("home.avatar_count", n=len(ids)), span))),
-                    change=title("cover"), icon=t("faces.cover"), manage=t("faces.edit"),
+                    change=title("cover"), icon=t("faces.cover"), manage=t("faces.select_similar"),
                     section=page.section, sections=[dict(id=k, label=title(k)) for k in sections])
 
         def options():
@@ -1793,8 +1895,11 @@ class Library(SnapWindow, QWidget):
         routes["more"] = options
         def activate(key, mode):
             if key == "manage":
-                if not self.avatar_editor or mode:
-                    self.quick_action({key: section_page("edit")}, key, mode)
+                if self.avatar_editor and not mode:
+                    self.avatar_editor.manual.click()
+                else:
+                    chosen = tuple(g for g in self.active.page.selected if g in ids)
+                    self.quick_action({key: replace(section_page("edit"), selected=chosen[:1])}, key, mode)
             elif key in sections or key == "cover":
                 self.quick_action({key: section_page(key)}, key, mode)
             else:
@@ -1811,12 +1916,14 @@ class Library(SnapWindow, QWidget):
         files = self.paths(ids)
         if page.section in ("edit", "auto", "merge_avatars"):
             from crustel.ui.avatar_editor import AvatarEditor
-            group = page.selected[0] if len(page.selected) == 1 and page.selected[0] in ids else page.arg
+            selected_groups = tuple(g for g in page.selected if g in ids)
+            group = selected_groups[0] if selected_groups else page.arg
             action, page.section = page.section, "edit"
             header = self.quick.rootObject()
             header.setProperty("compact", True)
             header.setProperty("section", "avatars")
-            editor = self.avatar_editor = AvatarEditor(c, group, embedded=True)
+            editor = self.avatar_editor = AvatarEditor(c, group, embedded=True,
+                                                      rename_avatar=self.rename_avatar_preserving_details)
             self.body.addWidget(editor, 1)
 
             def selected(current):
@@ -1833,7 +1940,7 @@ class Library(SnapWindow, QWidget):
             if action == "auto":
                 editor.suggest.click()
             elif action == "merge_avatars":
-                editor.merge.click()
+                editor.merge_avatars(preselected=selected_groups if len(selected_groups) > 1 else ())
             return
         if page.section == "merge_person":
             self.merge_person_page(page, ids)
@@ -1869,20 +1976,94 @@ class Library(SnapWindow, QWidget):
                 allowed = set().union(*(shared for _, shared in others))
             files = [p for p in files if p in allowed]
         elif page.section == "avatars":
-            group = page.selected[0] if len(page.selected) == 1 and page.selected[0] in ids else page.arg
-            def edit(g, section="edit"):
-                return replace(page, section=section, selected=(g,), grid_scroll=0)
+            from crustel.ui.avatar_details import AvatarDetailsPanel
 
-            controls = []
-            if len(c.face_groups[group][1]) > 1:
-                controls.append(self.link(t("faces.auto_split"), edit(group, "auto")))
-            if len(ids) > 1:
-                controls.append(self.link(t("faces.merge_avatars"), edit(group, "merge_avatars")))
+            def edit(g, section="edit"):
+                selected = page.selected if section == "merge_avatars" and len(page.selected) > 1 else (g,)
+                return replace(page, section=section, selected=selected, grid_scroll=0)
+
+            def current():
+                return page.selected[0] if page.selected else page.arg
+
+            manual = self.link(t("faces.select_similar"), lambda: edit(current()))
+            manual.setObjectName("selectedAvatarManual")
+            auto = self.link(t("faces.auto_split"), lambda: edit(current(), "auto"))
+            auto.setObjectName("selectedAvatarAuto")
+            merge = self.link(t("faces.merge_avatars"), lambda: edit(current(), "merge_avatars"))
+            merge.setObjectName("selectedAvatarMerge")
+            detach = button(title("detach_avatar"), lambda: self.detach_avatars(page, page.selected, ids))
+            detach.setObjectName("detachSelectedAvatars")
+            detach.setToolTip(title("detach_avatar_hint"))
+            selected_count = label(muted=True)
             self.quick.rootObject().setProperty("compact", True)
             self.body.addWidget(row(label(t("home.avatar_count", n=len(ids)), muted=True),
-                                    self.link(t("faces.edit"), edit(group)), *controls, None))
+                                    selected_count, manual, auto, merge, detach, None))
+            hint = label(title("avatar_select_hint"), muted=True)
+            hint.setWordWrap(True)
+            self.body.addWidget(hint)
+            initial = tuple(g for g in page.selected if g in ids) or (page.arg,)
             self.make_grid(page, [(f"{c.avatar_name(g) or c.face_title(g)}  ·  {len(c.face_groups[g][1])}",
-                                   self.portrait(g)) for g in ids], lambda i: edit(ids[i]))
+                                   self.portrait(g)) for g in ids], lambda i: edit(ids[i]), multiple=True)
+            grid = self.grid
+            grid.setObjectName("avatarSelectionGrid")
+
+            def update_captions():
+                if not isValid(grid) or self.grid is not grid or grid.images.rowCount() != len(ids):
+                    return
+                for i, group in enumerate(ids):
+                    if group not in c.face_groups:
+                        continue
+                    caption = f"{c.avatar_name(group) or c.face_title(group)}  ·  {len(c.face_groups[group][1])}"
+                    _, source = grid.images.items[i]
+                    grid.images.items[i] = caption, source
+                    index = grid.images.index(i)
+                    grid.images.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.ToolTipRole])
+
+            panel = self.avatar_details_panel = AvatarDetailsPanel(self, update_captions)
+            panel.page = page
+            splitter = QSplitter(Qt.Horizontal)
+            splitter.setObjectName("avatarDetailsSplit")
+            splitter.setChildrenCollapsible(False)
+            self.body.removeWidget(grid)
+            splitter.addWidget(grid)
+            splitter.addWidget(panel)
+            splitter.setStretchFactor(0, 3)
+            splitter.setStretchFactor(1, 1)
+            splitter.setSizes([800, 320])
+            self.body.addWidget(splitter, 1)
+
+            def selection_changed():
+                if self.grid is not grid or self.active.page is not page or grid.images.rowCount() != len(ids):
+                    return
+                chosen = tuple(ids[index.row()] for index in sorted(grid.selectedIndexes(),
+                                                                    key=lambda index: index.row()))
+                if not panel.set_groups(chosen):
+                    with QSignalBlocker(grid.selectionModel()):
+                        grid.clearSelection()
+                        for g in panel.groups:
+                            if g in ids:
+                                grid.selectionModel().select(grid.images.index(ids.index(g)), QItemSelectionModel.Select)
+                    return
+                page.selected = chosen
+                count = len(page.selected)
+                selected_count.setText(t("faces.selected_count", count=count))
+                single = count == 1
+                manual.setEnabled(single)
+                auto.setEnabled(single and len(c.face_groups[current()][1]) > 1)
+                merge.setEnabled(count > 0 and len(ids) > 1)
+                detach.setEnabled(count > 0 and bool(name_key(c.face_groups[page.arg][0]))
+                                  and c.run_btn.isEnabled() and c.face_load_job is None)
+
+            model = grid.selectionModel()
+            for g in initial:
+                if g in ids:
+                    index = grid.images.index(ids.index(g))
+                    model.select(index, QItemSelectionModel.Select)
+            if initial[0] in ids:
+                model.setCurrentIndex(grid.images.index(ids.index(initial[0])), QItemSelectionModel.NoUpdate)
+            model.selectionChanged.connect(selection_changed)
+            selection_changed()
+            grid.keep_scroll(page.grid_scroll)
             return
         else:
             if not keep_strip:
@@ -1891,6 +2072,54 @@ class Library(SnapWindow, QWidget):
                 files = self.paths(set(page.selected).intersection(ids))
         self.strip.rootObject().setProperty("selection", list(page.friends if page.section == "together" else page.selected))
         self.gallery(page, self.matching(page, files) if page.filters else files)
+
+    def detach_avatars(self, page, selected, ids):
+        """Remove the person association, keeping each avatar and its detections intact."""
+        from crustel.analysis import face_groups
+        if self.avatar_details_panel is not None and not self.avatar_details_panel.flush():
+            return
+        c = self.pane
+        albums = c.face_groups
+        selected = tuple(dict.fromkeys(selected))
+        person = name_key(albums.get(page.arg, ("", ()))[0])
+        revision = self.face_revision
+
+        def valid():
+            return (self.active.page is page and albums is c.face_groups and revision == self.face_revision
+                    and c.run_btn.isEnabled() and c.face_load_job is None
+                    and bool(person) and bool(selected) and set(selected) <= set(ids)
+                    and ids == self.members(page.arg)
+                    and all(g in albums and name_key(albums[g][0]) == person for g in selected))
+
+        if not valid():
+            return
+        if QMessageBox.question(self, title("detach_avatar"),
+                                t("home.detach_avatar_confirm", count=len(selected)),
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        if not valid():
+            return
+        try:
+            face_groups.rename_groups(c.settings, selected, "")
+        except Exception as error:
+            c.face_error(error)
+            return
+        remaining = [g for g in ids if g not in selected]
+        for g in selected:
+            albums[g] = "", albums[g][1]
+        # A person page is addressed by one of its avatar IDs. Keep the old
+        # person's page open if any members remain, even if its original ID left.
+        if remaining:
+            page.arg = page.arg if page.arg in remaining else remaining[0]
+            page.selected = (page.arg,)
+            page.grid_scroll = 0
+        else:
+            self.active.page = Page("people", section="unnamed_people", selected=selected[:1])
+        if c.avatar_parent in selected:
+            c.avatar_parent = remaining[0] if remaining else None
+        c.last_merge = None
+        c.refresh_edited_faces(remaining[:1] or list(selected))
+        self.render()
 
     def merge_person_page(self, page, ids):
         from crustel.analysis import face_groups
@@ -1908,6 +2137,7 @@ class Library(SnapWindow, QWidget):
         search.setObjectName("mergeSearch")
         search.setPlaceholderText(title("merge_search"))
         search.setClearButtonEnabled(True)
+        search.setToolTip(title("merge_tag_hint"))
         unnamed = QCheckBox(t("faces.unnamed"))
         unnamed.setObjectName("mergeUnnamed")
         direction = ThemedComboBox()
@@ -1915,6 +2145,7 @@ class Library(SnapWindow, QWidget):
         direction.addItems([title("merge_push"), title("merge_pull")])
         self.body.addWidget(row(direction, search, unnamed))
         grid = self.grid = PortraitGrid(self.host.tasks)
+        grid.setObjectName("personMergeGrid")
         grid.setItemDelegate(GalleryDelegate(grid, True))
         grid.set_thumbnail_layout(QSize(146, 170))
         grid.setMinimumHeight(200)
@@ -1941,6 +2172,22 @@ class Library(SnapWindow, QWidget):
         source_name = albums[page.arg][0].strip()
         names = {name_key(n) for n, _ in albums.values() if n}
 
+        searchable = {}
+        details = self.avatar_details_map()
+
+        def search_text(group):
+            if group not in searchable:
+                # Image tags are suggestions, not verified attributes of the face.
+                # Include translations and manually linked avatar details.
+                tags = {tag for path in albums[group][1]
+                        for tag in self.viewer._tag_index.get(path.absolute(), {})}
+                terms = set(tags)
+                for tag in tags:
+                    terms.update(self.viewer.tag_names.terms(tag))
+                searchable[group] = name_key(" ".join((self.avatar_search_text(group, details), str(group),
+                                                       " ".join(terms))))
+            return searchable[group]
+
         def filter_people(text):
             if albums is not c.face_groups or revision != self.face_revision:
                 self.render()
@@ -1952,7 +2199,8 @@ class Library(SnapWindow, QWidget):
             key = name_key(text)
             visible[:] = [group for group in candidates
                           if not (unnamed.isChecked() and albums[group[0]][0])
-                          and (not key or any(key in name_key(c.avatar_title(g)) or key == str(g) for g in group))]
+                          and (not key or any(all(word in search_text(g) for word in key.split())
+                                              for g in group))]
             grid.images.replace([cards[group[0]] for group in visible])
             grid.scrollToTop()
 
@@ -2112,6 +2360,17 @@ class Library(SnapWindow, QWidget):
 
         def toggle(key, mode):
             current = self.active.page
+            if friends and key in groups and mode:
+                self.quick_action({key: Page("person", groups[key])}, key, mode)
+                return
+            if not friends and key in groups and mode == 4:
+                from PySide6.QtGui import QCursor
+                menu = popup_menu(self)
+                menu.addAction(title("avatar_details"), lambda: self.navigate(
+                    replace(current, section="avatars", selected=(groups[key],), grid_scroll=0)))
+                menu.aboutToHide.connect(menu.deleteLater)
+                menu.popup(QCursor.pos())
+                return
             values = list(current.friends if friends else current.selected)
             group = groups.get(key)
             if key == "all":
@@ -2123,20 +2382,95 @@ class Library(SnapWindow, QWidget):
             target = replace(current, **{"friends" if friends else "selected": tuple(values)}, grid_scroll=0)
             self.quick_action({key: target}, key, mode)
 
-        bar = self.strip = QuickSection(self, "Faces.qml", {"entries": items}, images, toggle)
+        bar = self.strip = QuickSection(self, "Faces.qml", {"entries": items, "friends": friends}, images, toggle)
         if not friends:
             bar.rootObject().renamed.connect(partial(self.rename_avatar, albums))
         self.body.addWidget(bar)
 
+    def avatar_details_map(self):
+        try:
+            data = json.loads(self.host.preferences.value("avatars/details", "{}"))
+            return data if isinstance(data, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    def avatar_details(self, group, data=None):
+        local = getattr(self.pane.face_groups, "avatar_details", {}).get(group)
+        if local is not None:
+            return dict(local)
+        alias = name_key(self.pane.avatar_name(group))
+        data = self.avatar_details_map() if data is None else data
+        details = data.get(alias, {}) if alias else {}
+        return details if isinstance(details, dict) else {}
+
+    def avatar_search_text(self, group, data=None):
+        details = self.avatar_details(group, data)
+        return " ".join((self.pane.avatar_title(group), details.get("original", ""), details.get("features", "")))
+
+    def save_avatar_details(self, groups, updates, *, new_name=None):
+        from crustel.analysis import avatar_matching, face_groups
+        c = self.pane
+        albums = c.face_groups
+        if (not groups or any(g not in albums for g in groups)
+                or not c.run_btn.isEnabled() or c.face_load_job is not None):
+            return False
+        if new_name is not None and len(groups) == 1:
+            self.rename_avatar_preserving_details(albums, groups[0], new_name)
+            if c.avatar_name(groups[0]) != new_name:
+                return False
+        data = self.avatar_details_map()
+        local = {}
+        shared = set()
+        for group in groups:
+            alias = name_key(c.avatar_name(group))
+            if not updates:
+                continue
+            if not alias or avatar_matching.unsorted(alias) or group in albums.avatar_details:
+                entry = dict(self.avatar_details(group, data))
+                entry.update(updates)
+                local[group] = {key: entry.get(key, "") for key in ("original", "features")}
+            else:
+                shared.add(alias)
+        if local:
+            try:
+                face_groups.save_avatar_group_details(c.settings, local)
+            except Exception as error:
+                c.face_error(error)
+                return False
+            albums.avatar_details.update(local)
+        for alias in shared:
+            previous = data.get(alias, {})
+            entry = dict(previous) if isinstance(previous, dict) else {}
+            entry.update(updates)
+            if any(entry.values()):
+                data[alias] = entry
+            else:
+                data.pop(alias, None)
+        if shared:
+            self.host.preferences.setValue("avatars/details", json.dumps(data, ensure_ascii=False))
+        return True
+
+    def rename_avatar_preserving_details(self, albums, group, text):
+        text = text.strip()
+        if group not in albums or albums is not self.pane.face_groups:
+            return
+        old_alias = name_key(self.pane.avatar_name(group))
+        details = None
+        if old_alias != name_key(text) and group not in albums.avatar_details:
+            previous = self.avatar_details(group)
+            if any(previous.get(key, "") for key in ("original", "features")):
+                details = {key: previous.get(key, "") for key in ("original", "features")}
+        self.pane.save_avatar_name(albums, group, text, preserve_details=details)
+
     def rename_avatar(self, albums, group, text):
-        self.pane.save_avatar_name(albums, group, text.strip())
+        self.rename_avatar_preserving_details(albums, group, text)
         self.render()
 
     def stats(self, files, days, ids):
         lib = self.viewer.collection
         worlds = Counter(lib.info[p][1] for p in files if p in lib.info and lib.info[p][1])
         from crustel.ui.home_cards import AvatarChart, AvatarLegend, calendar_card, card
-        summary, box = card()
+        summary, box = card(quiet=True)
         box.addWidget(row(label(t("viewer.folder_count", count=len(files)), section=True), None,
                           label(t("memory.days", n=len(days))), label(t("home.avatar_count", n=len(ids)))))
         if worlds:
@@ -2147,9 +2481,9 @@ class Library(SnapWindow, QWidget):
                               label(t("viewer.folder_count", count=visits))))
         self.body.addWidget(summary)
         if days:
-            self.body.addWidget(calendar_card(days))
+            self.body.addWidget(calendar_card(days, quiet=True))
 
-        panel, layout = card()
+        panel, layout = card(quiet=True)
         layout.addWidget(label(title("avatar_breakdown"), section=True))
         counts = [len(self.pane.face_groups[g][1]) for g in ids]
         chart = AvatarChart(counts)

@@ -8,9 +8,17 @@ from PySide6.QtWidgets import QApplication, QMenu
 
 
 def colors(dark):
-    return (
-        ("#10121a", "#1b1e2b", "#303449", "#f1f3f9", "#2b3046", "#9da5ff") if dark else
-        ("#f7f8fc", "#ffffff", "#e3e6f2", "#182033", "#eaedfb", "#524bd4"))
+    palette = QApplication.palette()
+    bg = palette.window().color()
+    surface = palette.base().color()
+    accent = palette.link().color()
+    highlight = palette.highlight().color()
+    weight = 0.18 if dark else 0.10
+    hover = QColor.fromRgbF(surface.redF() * (1-weight) + highlight.redF()*weight,
+                            surface.greenF() * (1-weight) + highlight.greenF()*weight,
+                            surface.blueF() * (1-weight) + highlight.blueF()*weight)
+    return tuple(color.name() for color in (bg, surface, palette.mid().color(),
+                                            palette.windowText().color(), hover, accent))
 
 
 SHADOW = 10

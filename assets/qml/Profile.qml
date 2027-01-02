@@ -5,13 +5,16 @@ import QtQuick
 Item {
     id: root
     property bool dark: false
+    property color line: dark ? "#35394a" : "#e2e5f1"
+    property color hoverColor: dark ? "#303655" : "#e3e5ff"
+    property color primary: "#5853db"
     property bool compact: false
     property bool dense: false
     property string section: pageData.section
-    readonly property color ink: dark ? "#f1f3f9" : "#182033"
-    readonly property color muted: dark ? "#abb4cd" : "#596580"
-    readonly property color accent: dark ? "#a3acff" : "#534bd2"
-    readonly property color background: dark ? "#10121a" : "#f7f8fc"
+    property color ink: dark ? "#f1f3f9" : "#182033"
+    property color muted: dark ? "#abb4cd" : "#596580"
+    property color accent: dark ? "#a3acff" : "#534bd2"
+    property color background: dark ? "#10121a" : "#f7f8fc"
     signal action(string key, int mode)
     signal renamed(string text)
     implicitHeight: tabs.y + tabs.height
@@ -68,7 +71,8 @@ Item {
         height: 61
         Text {
             id: name
-            text: pageData.title + "  ✎"
+            objectName: "profileNameLabel"
+            text: pageData.title + (pageData.name && pageData.name.trim() ? "" : "  ✎")
             font.pixelSize: 25; font.bold: true
             color: nameTap.containsMouse ? root.accent : root.ink
             visible: !field.visible
@@ -115,7 +119,7 @@ Item {
                 radius: 19
                 height: 38
                 width: actionText.width + 32
-                color: index ? (root.dark ? "#252a40" : "#e9ebf8") : "#5853db"
+                color: index ? root.hoverColor : root.primary
                 Text { id: actionText; anchors.centerIn: parent; text: modelData; color: index ? root.ink : "white"; font.pixelSize: 14 }
                 Hit {
                     key: index ? "more" : "manage"; caption: modelData
@@ -124,7 +128,7 @@ Item {
             }
         }
     }
-    Rectangle { y: tabs.y + tabs.height - 1; height: 1; width: parent.width; color: root.dark ? "#35394a" : "#e2e5f1" }
+    Rectangle { y: tabs.y + tabs.height - 1; height: 1; width: parent.width; color: root.line }
     Flow {
         id: tabs
         x: 10

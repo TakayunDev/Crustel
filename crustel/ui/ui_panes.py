@@ -566,11 +566,13 @@ class ViewerPane(QGroupBox):
         self.photo_name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.photo_like = button("♡", self.toggle_photo_favorite)
         self.photo_like.setObjectName("photoLike")
+        self.photo_similar = button("", self.find, True)
+        self.photo_similar.setObjectName("photoSimilar")
         self.photo_info = IconButton("info")
         self.photo_info.setCheckable(True)
         self.photo_close = button("×", self.switch_mode)
         self.photo_close.setObjectName("photoClose")
-        self.photo_header = row(self.photo_name, self.photo_like, self.photo_info, self.photo_close)
+        self.photo_header = row(self.photo_name, self.photo_similar, self.photo_like, self.photo_info, self.photo_close)
         self.photo_header.hide()
         outer.addWidget(self.photo_header)
         self.normal_view = QWidget()
@@ -645,6 +647,7 @@ class ViewerPane(QGroupBox):
         for widget in self.professional_controls:
             widget.setVisible(not enabled)
         self.photo_header.setVisible(enabled)
+        self.find_btn.setVisible(not enabled)
         self.info_row.setVisible(not enabled or self.photo_info.isChecked())
         self.setTitle("" if enabled else t("viewer.title"))
         self.refresh_photo_style()
@@ -758,6 +761,8 @@ class ViewerPane(QGroupBox):
             self.update_tag_translation()
         self.tag_help.refresh_language()
         self.find_btn.setText(t("viewer.to_similar"))
+        self.photo_similar.setText(t("home.similar"))
+        self.photo_similar.setToolTip(t("home.similar"))
         self.refresh_folders()
         self.render()
 
@@ -1367,6 +1372,7 @@ class ViewerPane(QGroupBox):
         self.prev_image.setEnabled(number > 0)
         self.next_image.setEnabled(0 <= number < len(self.image_files) - 1)
         self.find_btn.setEnabled(number >= 0 and self.mode not in CARD_MODES)
+        self.photo_similar.setEnabled(number >= 0 and self.mode == "single")
         card = self.cards[number] if self.mode in CARD_MODES and number >= 0 else None
         self.world_btn.setVisible(bool(card and card.world))
         if number < 0:

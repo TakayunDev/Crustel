@@ -12,9 +12,10 @@ from crustel.core.i18n_manager import get_language, t
 from crustel.ui.qt_support import IconButton, button, label, row
 
 
-def card():
+def card(*, quiet=False):
     panel = QFrame()
     panel.setObjectName("summaryCard")
+    panel.setProperty("quiet", quiet)
     box = QVBoxLayout(panel)
     box.setContentsMargins(18, 14, 18, 14)
     box.setSpacing(8)
@@ -326,8 +327,8 @@ class PhotoCalendar(QWidget):
                 p.drawRoundedRect(QRectF(x+1, y+1, step-2, step-2), 2, 2)
 
 
-def calendar_card(days):
-    panel, box = card()
+def calendar_card(days, *, quiet=False):
+    panel, box = card(quiet=quiet)
     chart = PhotoCalendar(days)
     years = sorted({day.year for day in days})
     index = len(years) - 1

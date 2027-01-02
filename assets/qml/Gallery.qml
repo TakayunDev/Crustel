@@ -5,6 +5,8 @@ import QtQuick
 Item {
     id: root
     property bool dark: false
+    property color ink: dark ? "#d9def1" : "#343c57"
+    property color accent: dark ? "#a3acff" : "#5048d5"
     property real scroll: Math.max(0, list.contentY - list.originY)
     property int zoom: pageData.zoom
     readonly property int columns: Math.max(1, Math.floor((list.width + 14) / (188 + zoom * 28)))
@@ -76,14 +78,17 @@ Item {
             list.contentY = row.y + (position - Math.floor(position)) * row.height
         list.returnToBounds()
     }
+    property int layoutColumns: 0
     onColumnsChanged: relayout.restart()
     Timer {
         id: relayout
         interval: 80
         onTriggered: {
+            if (root.layoutColumns === root.columns) return
             wheelMotion.stop()
             let position = root.anchor()
             root.initialPosition = -1
+            root.layoutColumns = root.columns
             list.model = gallerySource.rows(root.columns)
             root.restore(position)
         }
@@ -133,7 +138,7 @@ Item {
                 visible: text !== ""
                 font.pixelSize: 17
                 font.weight: Font.DemiBold
-                color: root.dark ? "#d9def1" : "#343c57"
+                color: root.ink
             }
             Row {
                 id: pictures
@@ -191,6 +196,17 @@ Item {
                                 key: String(tile.number)
                                 caption: root.skipping ? "" : gallerySource.name(tile.number)
                                 onSelected: (route, mode) => root.action(route, mode)
+                            }
+                            Rectangle {
+                                anchors { left: parent.left; top: parent.top; margins: 9 }
+                                radius: 8; width: similarLabel.implicitWidth + 16; height: 32
+                                color: "#bd12162e"
+                                visible: photoHover.hovered || similarHit.containsMouse || similarHit.activeFocus
+                                Text { id: similarLabel; anchors.centerIn: parent; text: tile.width >= 220 ? pageData.similar : "⌕"; color: "white"; font.pixelSize: tile.width >= 220 ? 12 : 22 }
+                                Hit {
+                                    id: similarHit; caption: pageData.similar
+                                    onSelected: root.action(String(tile.number), 5)
+                                }
                             }
                             Rectangle {
                                 anchors { right: parent.right; top: parent.top; margins: 9 }
@@ -275,7 +291,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: track.containsMouse || track.pressed ? 14 : 10
             radius: width / 2
-            color: track.pressed ? (root.dark ? "#a3acff" : "#5048d5") : "#929ab5"
+            color: track.pressed ? root.accent : "#929ab5"
             height: Math.min(track.height, Math.max(48, list.visibleArea.heightRatio * track.height))
             y: track.range > 0 ? track.travel * Math.min(1, root.scroll / track.range) : 0
         }
