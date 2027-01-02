@@ -262,7 +262,7 @@ class Library(SnapWindow, QWidget):
         self.home_button = IconButton("home", lambda: self.navigate(Page()))
         self.folder_button = IconButton("folder", lambda: self.open(Page("folders")))
         self.similar_button = IconButton("view", lambda: self.open(Page("similar")))
-        self.settings_button = IconButton("settings", self.open_settings)
+        self.settings_button = IconButton("settings", self.settings_menu)
         self.more_button = IconButton("more", self.more_menu)
         self.toolbar = row(self.back, self.forward, self.home_button, self.folder_button, self.search,
                            self.similar_button, self.filters, self.settings_button, self.more_button)
@@ -403,8 +403,6 @@ class Library(SnapWindow, QWidget):
         access.setChecked(host.preferences.value("home/rail", True, type=bool))
         access.triggered.connect(self.set_access_visible)
         menu.addSeparator()
-        menu.addAction(title("customize"), self.customize_home)
-        menu.addAction(title("guide"), self.show_guide)
         menu.addAction(host.help_menu.menuAction())
         if self.closed:
             menu.addAction(title("restore"), self.reopen)
@@ -473,7 +471,7 @@ class Library(SnapWindow, QWidget):
         hint = label(title("arrange"), muted=True)
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        self.body.insertWidget(1, panel)
+        self.body.insertWidget(0, panel)
 
     def show_guide(self):
         self.guide_open = True
@@ -482,11 +480,13 @@ class Library(SnapWindow, QWidget):
         self.guide.setVisible(True)
         self.scroll.verticalScrollBar().setValue(0)
 
-    def toggle_guide(self):
-        if self.guide.isVisible() and not self.scroll.verticalScrollBar().value():
-            self.dismiss_guide()
-        else:
-            self.show_guide()
+    def settings_menu(self):
+        menu = popup_menu(self)
+        menu.addAction(t("settings.title"), self.open_settings)
+        menu.addSeparator()
+        menu.addAction(title("customize"), self.customize_home)
+        menu.addAction(title("guide"), self.show_guide)
+        self.rail.popup(self.settings_button, menu)
 
     def dismiss_guide(self):
         self.guide_open = False
@@ -1357,7 +1357,7 @@ class Library(SnapWindow, QWidget):
         images = {}
         routes = {"photos": Page("photos"), "month": Page("month"),
                   "room": Page("room"), "review": Page("organize", "review"),
-                  "setup": self.settings_button.click, "organize": Page("organize")}
+                  "setup": self.open_settings, "organize": Page("organize")}
 
         def item(key, text):
             return {"id": key, "label": text}
@@ -1442,9 +1442,6 @@ class Library(SnapWindow, QWidget):
             return
         self.body.setContentsMargins(0, 0, 0, 0)
         self.editor = None
-        self.customize_button = button("✎  " + title("customize"), self.customize_home)
-        help_button = button("?  " + title("guide"), self.toggle_guide)
-        self.body.addWidget(row(None, self.customize_button, help_button))
         self.build_guide()
         self.quick = QuickSection(self, "Home.qml", data, images, callback)
         self.quick.rootObject().setProperty("autoColumns", auto_columns)

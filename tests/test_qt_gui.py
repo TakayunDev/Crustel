@@ -175,13 +175,20 @@ class QtGuiTests(TestCase):
         self.win.library.folder_button.click()
         self.assertEqual(self.win.library.active.page.kind, "folders")
 
+    def select_home_setting(self, key):
+        self.win.library.settings_button.click()
+        menu = self.app.activePopupWidget()
+        action = next(a for a in menu.actions() if a.text() == t(key))
+        menu.close()
+        action.trigger()
+
     def test_home_custom_sections_and_reset(self):
         from PySide6.QtWidgets import QCheckBox, QPushButton
         from crustel.ui.home import HOME_SECTIONS, Page
         self.win.set_home(True)
         home = self.win.library
         home.dismiss_guide()
-        home.customize_button.click()
+        self.select_home_setting("home.customize")
 
         def click(text):
             next(b for b in home.editor.findChildren(QPushButton) if b.text() == text).click()
@@ -417,7 +424,7 @@ class QtGuiTests(TestCase):
         self.assertTrue(home.grid.isRowHidden(0))
         search.clear()
         self.assertFalse(home.grid.isRowHidden(0))
-        home.show_guide()
+        self.select_home_setting("home.guide")
         self.assertTrue(home.guide.isVisible())
 
     def test_home_restart_restores_closed_photo_rotation(self):
@@ -931,7 +938,7 @@ class QtGuiTests(TestCase):
         self.assertEqual(home.active.page.kind, "home")
         home.forward.click()
         self.assertEqual(home.active.page.kind, "photo")
-        home.settings_button.click()
+        self.select_home_setting("settings.title")
         self.assertEqual(home.active.page.kind, "settings")
         form = home.findChild(SettingsDialog)
         self.assertFalse(form.isWindow())
