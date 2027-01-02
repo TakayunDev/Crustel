@@ -22,24 +22,46 @@ PALETTES = {
 }
 
 
+def window_border_color(theme, active):
+    dark = QColor(PALETTES.get(theme, PALETTES["light"])[0]).lightness() < 128
+    if dark:
+        return QColor("#414551" if active else "#383b45")
+    return QColor("#c9ccd6" if active else "#d5d7df")
+
+
 def apply_window_frame(widget, theme):
-    """Match the native Windows 11 frame and caption to the menu bar."""
-    if QGuiApplication.platformName() != "windows" or sys.getwindowsversion().build < 22000:
+    """Use the system shadow and keep borders out of maximized workspaces."""
+    if QGuiApplication.platformName() != "windows":
         return
-    from ctypes import byref, c_uint32, c_void_p, sizeof, windll
+    from ctypes import byref, c_int, c_uint32, c_void_p, sizeof, windll
 
     hwnd = c_void_p(int(widget.winId()))
+    custom = bool(widget.windowFlags() & Qt.FramelessWindowHint)
+    expanded = widget.isMaximized() or widget.isFullScreen()
+    # Extend one physical pixel for DWM's shadow on custom title bars.
+    inset = int(custom and not expanded)
+    margins = (c_int * 4)(inset, inset, inset, inset)
+    windll.dwmapi.DwmExtendFrameIntoClientArea(hwnd, byref(margins))
+    if sys.getwindowsversion().build < 22000:
+        return
+    apply_window_corners(widget)
     # The native widget palette can still hold the OS colors during startup.
     _, card, fg, *_ = PALETTES.get(theme, PALETTES["light"])
+    border = window_border_color(theme, widget.isActiveWindow())
     for attribute, name in (
-        (34, card),    # DWMWA_BORDER_COLOR
+        (34, border),  # DWMWA_BORDER_COLOR
         (35, card),    # DWMWA_CAPTION_COLOR
         (36, fg),      # DWMWA_TEXT_COLOR
     ):
         color = QColor(name)
         # Windows COLORREF stores red in the least significant byte.
         value = c_uint32(color.red() | color.green() << 8 | color.blue() << 16)
-        windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, byref(value), sizeof(value))
+        if attribute == 34 and expanded:
+            value.value = 0xfffffffe  # DWMWA_COLOR_NONE
+        result = windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, byref(value), sizeof(value))
+        if attribute == 34:
+            # Keep the outline and the rounded clipping edge in the same compositor.
+            widget._native_border = result == 0
 
 
 def apply_window_corners(widget):
@@ -49,7 +71,7 @@ def apply_window_corners(widget):
     from ctypes import byref, c_int, c_void_p, sizeof, windll
 
     dwmwa_window_corner_preference = 33
-    round_corners = c_int(2)  # DWMWCP_ROUND
+    round_corners = c_int(1 if widget.isMaximized() or widget.isFullScreen() else 2)
     result = windll.dwmapi.DwmSetWindowAttribute(
         c_void_p(int(widget.winId())), dwmwa_window_corner_preference,
         byref(round_corners), sizeof(round_corners))

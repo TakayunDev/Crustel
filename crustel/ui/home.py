@@ -315,9 +315,19 @@ class Library(SnapWindow, QWidget):
         self.new_tab()
         self.refresh_language()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.detached:
+            from crustel.ui.theme_manager import apply_window_frame
+            apply_window_frame(self, self.frame_theme())
+
     def refresh_palette(self):
         from crustel.ui.library_chrome import library_style
         from crustel.ui.quick_library import QuickSection
+        self.frame.update()
+        if self.detached and self.isVisible():
+            from crustel.ui.theme_manager import apply_window_frame
+            apply_window_frame(self, self.frame_theme())
         self.setStyleSheet(library_style(QApplication.palette().window().color().lightness() < 128))
         for section in self.findChildren(QuickSection):
             section.refresh_palette()

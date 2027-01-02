@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tab strip and resize handles for the library window."""
-from PySide6.QtCore import Qt, QEvent, QMargins, QRect, QTimer
+import sys
+
+from PySide6.QtCore import QRectF, Qt, QEvent, QMargins, QRect, QTimer
 from PySide6.QtGui import QGuiApplication, QPalette
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QSizePolicy
 
@@ -13,6 +15,16 @@ from crustel.ui.qt_support import button, label
 
 class SnapWindow:
     """Keep the native sizing style required by Windows Snap with a custom title bar."""
+
+    def frame_theme(self):
+        return getattr(self, "_frame_theme", None) or self.host._frame_theme
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() in (QEvent.ActivationChange, QEvent.WindowStateChange)
+                and self.isWindow() and self.isVisible() and not self.isMinimized()):
+            from crustel.ui.theme_manager import apply_window_frame
+            apply_window_frame(self, self.frame_theme())
 
     def enable_snap(self):
         if QGuiApplication.platformName() != "windows" or not self.windowFlags() & Qt.FramelessWindowHint:
@@ -33,11 +45,28 @@ class SnapWindow:
         windll.user32.SetWindowPos(wintypes.HWND(int(self.winId())), None, 0, 0, 0, 0, 0x37)
 
     def nativeEvent(self, event_type, message):
-        if event_type == b"windows_generic_MSG" and self.windowFlags() & Qt.FramelessWindowHint:
+        if event_type == b"windows_generic_MSG":
             from ctypes.wintypes import MSG
             msg = MSG.from_address(int(message))
-            if msg.message == 0x0083 and msg.wParam:  # WM_NCCALCSIZE: custom client area
+            custom = self.windowFlags() & Qt.FramelessWindowHint
+            if custom and msg.message == 0x0083 and msg.wParam:  # WM_NCCALCSIZE
                 return True, 0
+            if msg.message == 0x0084 and not custom and not self.isMaximized() and not self.isFullScreen():
+                # Extend native resize handles a few pixels inside the client
+                # area. Leave the system caption and its controls to Windows.
+                from ctypes import windll, wintypes, byref, c_short
+                point = wintypes.POINT(c_short(msg.lParam).value, c_short(msg.lParam >> 16).value)
+                if windll.user32.ScreenToClient(wintypes.HWND(msg.hWnd), byref(point)):
+                    scale = self.devicePixelRatioF()
+                    x, y = point.x / scale, point.y / scale
+                    if 0 <= x < self.width() and 0 <= y < self.height():
+                        left, right = x < 4, x >= self.width() - 4
+                        if y < 4:
+                            return True, 13 if left else 14 if right else 12
+                        if y >= self.height() - 4:
+                            return True, 16 if left else 17 if right else 15
+                        if left or right:
+                            return True, 10 if left else 11
         return super().nativeEvent(event_type, message)
 
 
@@ -116,6 +145,8 @@ def fit_window(rect, bounds):
 
 
 class ResizeFrame(QWidget):
+    grip = 8
+
     def __init__(self, owner):
         super().__init__(owner)
         self.display = None
@@ -129,8 +160,30 @@ class ResizeFrame(QWidget):
 
     def refresh(self):
         from PySide6.QtGui import QRegion
-        self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(5, 5, -5, -5)))
+        d = self.grip
+        self.setMask(QRegion(self.rect()) - QRegion(self.rect().adjusted(d, d, -d, -d)))
         self.raise_()
+
+    def corner_radius(self):
+        if QGuiApplication.platformName() == "windows" and sys.getwindowsversion().build >= 22000:
+            return 8
+        return 0
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QPainter, QPen
+        from crustel.ui.theme_manager import window_border_color
+        owner = self.parentWidget()
+        if owner.isMaximized() or owner.isFullScreen() or getattr(owner, "_native_border", False):
+            return
+        color = window_border_color(owner.frame_theme(), owner.isActiveWindow())
+        scale = self.devicePixelRatioF()
+        w, h = round(self.width() * scale), round(self.height() * scale)
+        radius = max(0, self.corner_radius() * scale - 0.5)
+        with QPainter(self) as painter:
+            painter.scale(1 / scale, 1 / scale)
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(color, 1))
+            painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), radius, radius)
 
     def schedule_fit(self, *_):
         self.fit_timer.start(0)
@@ -163,25 +216,28 @@ class ResizeFrame(QWidget):
             owner.setContentsMargins(margins)
 
     def eventFilter(self, obj, event):
+        if event.type() in (QEvent.ActivationChange, QEvent.PaletteChange):
+            self.update()
         if (event.type() in (QEvent.Show, QEvent.WindowStateChange, QEvent.ScreenChangeInternal)
                 or (event.type() in (QEvent.Resize, QEvent.Move) and obj.isMaximized())):
             self.schedule_fit()
         if event.type() in (QEvent.Resize, QEvent.Show, QEvent.WindowStateChange):
             self.setGeometry(obj.rect())
             self.refresh()
-            self.setVisible(not obj.isMaximized() and bool(obj.windowFlags() & Qt.FramelessWindowHint))
+            self.setVisible(not obj.isMaximized() and not obj.isFullScreen()
+                            and bool(obj.windowFlags() & Qt.FramelessWindowHint))
         return False
 
     def edges(self, event):
         p = event.position()
         edge = Qt.Edge(0)
-        if p.x() < 8:
+        if p.x() < self.grip:
             edge |= Qt.LeftEdge
-        elif p.x() > self.width() - 8:
+        elif p.x() >= self.width() - self.grip:
             edge |= Qt.RightEdge
-        if p.y() < 8:
+        if p.y() < self.grip:
             edge |= Qt.TopEdge
-        elif p.y() > self.height() - 8:
+        elif p.y() >= self.height() - self.grip:
             edge |= Qt.BottomEdge
         return edge
 

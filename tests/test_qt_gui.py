@@ -1485,6 +1485,40 @@ class QtGuiTests(TestCase):
             self.assertFalse(dialog.values().auto_analyze)
             dialog.deleteLater()
 
+    def test_window_outline_and_resize_margin(self):
+        from crustel.ui.theme_manager import window_border_color
+        win = self.win
+        win.set_home(True)
+        frame = win.library.frame
+        for theme, active, inactive in (("bond", "#414551", "#383b45"),
+                                        ("light", "#c9ccd6", "#d5d7df")):
+            win.apply_current_theme(override=theme)
+            for focused, expected in ((True, active), (False, inactive)):
+                self.assertEqual(window_border_color(theme, focused).name(), expected)
+                with (
+                    patch.object(win, "isActiveWindow", return_value=focused),
+                    patch.object(win, "_native_border", False, create=True),
+                    patch.object(frame, "corner_radius", return_value=8),
+                ):
+                    image = win.grab().toImage()
+                    self.assertEqual(image.pixelColor(0, 50).name(), expected)
+                    self.assertNotEqual(image.pixelColor(1, 50).name(), expected)
+                    radius = 8 * image.devicePixelRatio()
+                    diagonal = int(radius * 0.293)
+                    self.assertNotEqual(image.pixelColor(0, 0).name(), expected)
+                    self.assertNotEqual(image.pixelColor(diagonal, diagonal), image.pixelColor(0, 0))
+                    win._native_border = True
+                    native = win.grab().toImage()
+                    self.assertNotEqual(native.pixelColor(0, 50).name(), expected)
+        self.assertTrue(frame.mask().contains(QPoint(7, 50)))
+        self.assertFalse(frame.mask().contains(QPoint(8, 50)))
+        win.showMaximized()
+        self.wait_for(frame.isHidden)
+        win.showNormal()
+        self.wait_for(frame.isVisible)
+        win.set_home(False)
+        self.assertTrue(frame.isHidden())
+
     def test_frame_theme_on_show_and_preview(self):
         self.win.hide()
         with patch("crustel.ui.launcher.apply_window_frame") as frame:
