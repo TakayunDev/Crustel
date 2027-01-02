@@ -1,4 +1,6 @@
 {
+  "home.avatar_breakdown": "依虛擬形象統計相片",
+  "settings.compact_home": "精簡顯示（首頁版面配置）",
   "home.edit_access": "編輯快速存取",
   "home.pin": "釘選至快速存取",
   "home.unpin": "從快速存取移除",
@@ -60,7 +62,9 @@
   "home.merge_unnamed": "將姓名留空即可將臉孔合併為一個未命名的群組。",
   "home.no_merge_target": "沒有其他可合併的人物。",
   "home.cover": "選擇封面照片",
-  "home.month_count": "每月照片數",
+  "home.fewer_photos": "少",
+  "home.more_photos": "多",
+  "home.daily_count": "每日照片數",
   "home.subset": "照片",
   "home.manage": "整理虛擬形象",
   "home.pending": "未分類 {n} 張",

@@ -13,6 +13,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPain
 from PySide6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QMessageBox, QSizePolicy,
                                QWidget, QMenu, QStyle, QComboBox, QStyledItemDelegate)
 import image_actions
+from crustel.ui.popup_menu import popup_menu, submenu
 from crustel.core.i18n_manager import get_language, t
 from crustel.ui.image_grid import decode
 
@@ -485,7 +486,7 @@ def open_default(path):
 
 def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None,
                open_viewer=None, file_action=None, face_actions=()):
-    menu = QMenu(parent)
+    menu = popup_menu(parent, QMenu(parent))
     for title, callback in face_actions:
         menu.addAction(title, callback)
     if face_actions:
@@ -493,14 +494,14 @@ def image_menu(parent, position, path: Path, similar, extra=(), *, trash=None,
     menu.addAction(t("viewer.copy_image"), lambda: parent.tasks.run(
         partial(decode, path), QGuiApplication.clipboard().setImage))
     menu.addAction(t("viewer.ctx_find_similar"), lambda: similar(path))
-    opening = menu.addMenu(t("common.open"))
+    opening = submenu(menu, t("common.open"))
     if open_viewer:
         opening.addAction(t("picker.open_in_viewer"), open_viewer)
     opening.addAction(t("viewer.open_default"), lambda: invoke(parent, partial(open_default, path)))
     for title, callback in image_actions.menu_items(path):
         opening.addAction(title, lambda checked=False, fn=callback: invoke(parent, fn))
     if extra:
-        related = menu.addMenu(t("viewer.related"))
+        related = submenu(menu, t("viewer.related"))
         for title, callback in extra:
             related.addAction(title, callback)
     if file_action:

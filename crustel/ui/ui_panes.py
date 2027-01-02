@@ -15,12 +15,13 @@ from PySide6.QtCore import QDate, QEvent, QFile, QLocale, QPoint, QSize, QString
 from PySide6.QtGui import QShortcut, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QCalendarWidget, QCompleter, QFrame, QGridLayout, QGroupBox,
-    QLabel, QLineEdit, QScrollArea, QMenu, QMessageBox, QSizePolicy, QStyle,
+    QLabel, QLineEdit, QScrollArea, QMessageBox, QSizePolicy, QStyle,
     QHBoxLayout, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 import image_actions
 from image_actions.vrchat import open_world
+from crustel.ui.popup_menu import popup_menu
 from crustel.collection.memory_collection import Card, Collection, scan_library
 from crustel.ui.collection_cards import CardDelegate, CollectionNotice, LevelToast
 from crustel.collection.discoveries import combo, discover, level
@@ -805,7 +806,7 @@ class ViewerPane(QGroupBox):
         folders = self.mode == "folders"
         keys = ("folder", "count", "taken") if folders else ("filename", "taken", "modified", "size")
         current = self.folder_order if folders else self.photo_order
-        menu = QMenu(self)
+        menu = popup_menu(self)
         for key in keys:
             if menu.actions():
                 menu.addSeparator()
@@ -1525,7 +1526,7 @@ class ViewerPane(QGroupBox):
 
     def context(self, number, pos):
         if self.mode in CARD_MODES and not self.is_photo_card(number):
-            menu = QMenu(self)
+            menu = popup_menu(self)
             menu.addAction(t("viewer.ctx_open_folder"), lambda: self.open_at(number))
             menu.exec(pos)
             menu.deleteLater()

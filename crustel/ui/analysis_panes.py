@@ -19,10 +19,11 @@ from PySide6.QtCore import QEvent, QPersistentModelIndex, QItemSelectionModel, Q
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QCheckBox, QDialog, QListWidgetItem, QSlider, QFileDialog, QGroupBox, QListWidget, QStyledItemDelegate, QFrame,
-    QLineEdit, QListView, QMenu, QMessageBox, QProgressBar, QSizePolicy,
+    QLineEdit, QListView, QMessageBox, QProgressBar, QSizePolicy,
     QPushButton, QSpinBox, QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from crustel.ui.popup_menu import popup_menu
 from crustel.core.app_logic import (
     SimilaritySession, estimate_progress_from_line, remaining_seconds_from_line,
     run_classify_process, run_face_groups, run_similar_search_process,
@@ -1672,7 +1673,7 @@ class ClassifierPane(WorkerPane):
         self.face_sort_btn.setAccessibleName(self.face_sort_btn.toolTip())
 
     def show_face_sort(self):
-        menu = QMenu(self)
+        menu = popup_menu(self)
         order = self.face_order
         for key, reverse in (("photos", "fewest"), ("name", "name_desc"), ("taken", "taken_asc"),
                              ("added", "added_asc"), ("id", "id_desc")):

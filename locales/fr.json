@@ -1,4 +1,6 @@
 {
+  "home.avatar_breakdown": "Photos par avatar",
+  "settings.compact_home": "Affichage compact (accueil)",
   "home.edit_access": "Modifier l’accès rapide",
   "home.pin": "Épingler à l’accès rapide",
   "home.unpin": "Retirer de l’accès rapide",
@@ -60,7 +62,9 @@
   "home.merge_unnamed": "Laissez le nom vide pour réunir les visages dans un seul groupe sans nom.",
   "home.no_merge_target": "Aucune autre personne à fusionner.",
   "home.cover": "Choisir la couverture",
-  "home.month_count": "Photos par mois",
+  "home.fewer_photos": "Moins",
+  "home.more_photos": "Plus",
+  "home.daily_count": "Photos par jour",
   "home.subset": "Photos",
   "home.manage": "Organiser les avatars",
   "home.pending": "{n} sans catégorie",

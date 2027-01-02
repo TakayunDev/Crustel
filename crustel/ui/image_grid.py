@@ -15,9 +15,10 @@ from PySide6.QtCore import (QAbstractListModel, QEvent, QItemSelection, QItemSel
                             QModelIndex, QPersistentModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QLineEdit, QMenu, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
+    QApplication, QLineEdit, QListView, QAbstractItemView, QGraphicsScene, QGraphicsView, QStyledItemDelegate, QStyle, QLabel, QStyleOptionViewItem,
 )
 
+from crustel.ui.popup_menu import popup_menu
 from crustel.core.i18n_manager import t
 from crustel.ui.face_covers import FaceCover, crop_face
 
@@ -1367,7 +1368,7 @@ class FaceStrip(ImageGrid):
         index = self.images.index(number)
         if not index.isValid() or not self.images.editable:
             return
-        menu = QMenu(self)
+        menu = popup_menu(self)
         person_key = "faces.rename_person" if number in self.avatar_counts else "faces.person_name"
         rename = menu.addAction(t(person_key) + ("" if self.avatar_management else "\tF2"))
         items = self.images.items

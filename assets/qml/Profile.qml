@@ -6,6 +6,7 @@ Item {
     id: root
     property bool dark: false
     property bool compact: false
+    property bool dense: false
     property string section: pageData.section
     readonly property color ink: dark ? "#f1f3f9" : "#182033"
     readonly property color muted: dark ? "#abb4cd" : "#596580"
@@ -23,7 +24,7 @@ Item {
     Art {
         id: cover
         width: root.width
-        height: root.compact ? 4 : Math.max(128, Math.min(222, root.width * 0.17))
+        height: root.compact ? 4 : root.dense ? 100 : Math.max(128, Math.min(222, root.width * 0.17))
         Behavior on height { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
         key: "cover"
         radius: 22
@@ -42,7 +43,7 @@ Item {
         id: avatar
         x: 24
         y: Math.max(8, cover.height - 46)
-        width: root.compact ? 64 : 116
+        width: root.compact ? 64 : root.dense ? 94 : 116
         height: width
         radius: width / 2
         color: root.background
@@ -136,7 +137,7 @@ Item {
                 required property var modelData
                 readonly property bool selected: modelData.id === root.section
                 width: tabText.width + 10
-                height: 46
+                height: root.dense ? 36 : 46
                 Text {
                     id: tabText
                     text: modelData.label

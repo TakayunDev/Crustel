@@ -17,6 +17,22 @@ from shiboken6 import isValid
 from crustel.ui.image_grid import decode
 
 
+def load_thumbnail(source, limit):
+    from crustel.ui.face_covers import FaceCover
+    for path in source if isinstance(source, list) else (source,):
+        try:
+            if isinstance(path, FaceCover):
+                image = path.cached(limit)
+                if image is None:
+                    image = path.remember(limit, path.thumbnail(limit))
+            else:
+                image = decode(path, limit)
+            if image is not None and not image.isNull():
+                return image
+        except (OSError, ValueError):
+            continue
+
+
 class Artwork(QQuickPaintedItem):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -89,6 +105,8 @@ class QuickSection(QQuickWidget):
         root = self.rootObject()
         if not root:
             raise RuntimeError("\n".join(error.toString() for error in self.errors()))
+        if source in ("Home.qml", "Profile.qml"):
+            root.setProperty("dense", library.compact)
         self.refresh_palette()
         # Let Qt Quick finish delivering the pointer event before changing pages.
         self._callback = callback
@@ -102,6 +120,8 @@ class QuickSection(QQuickWidget):
             root.implicitHeightChanged.connect(self.sync_height)
         self.sync_height()
         self.jobs = []
+        if source == "Faces.qml":
+            root.requestArt.connect(partial(self.load_art, images=images, tasks=library.host.tasks))
         self.load_art(root, images, library.host.tasks)
         self.destroyed.connect(partial(cancel_jobs, self.jobs))
 
@@ -147,8 +167,10 @@ class QuickSection(QQuickWidget):
         if isinstance(item, Artwork):
             path = images.get(item.property("artKey"))
             if path:
+                if callable(path):
+                    path = images[item.property("artKey")] = path()
                 limit = item.property("resolution")
-                job = tasks.run(partial(decode, path, limit), item.receive, lambda error: None,
+                job = tasks.run(partial(load_thumbnail, path, limit), item.receive, lambda error: None,
                                 executor=tasks.thumbnails)
                 if job:
                     self.jobs.append(job)

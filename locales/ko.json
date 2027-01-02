@@ -1,4 +1,6 @@
 {
+  "home.avatar_breakdown": "아바타별 사진 수",
+  "settings.compact_home": "간결한 보기 (홈 레이아웃)",
   "home.edit_access": "빠른 실행 편집",
   "home.pin": "빠른 실행에 고정",
   "home.unpin": "빠른 실행에서 제거",
@@ -60,7 +62,9 @@
   "home.merge_unnamed": "이름을 비워 두면 얼굴을 이름 없는 그룹 하나로 합칩니다.",
   "home.no_merge_target": "병합할 다른 인물이 없습니다.",
   "home.cover": "표지 사진 선택",
-  "home.month_count": "월별 사진 수",
+  "home.fewer_photos": "적음",
+  "home.more_photos": "많음",
+  "home.daily_count": "일별 사진 수",
   "home.subset": "사진",
   "home.manage": "아바타 정리",
   "home.pending": "미분류 {n}장",

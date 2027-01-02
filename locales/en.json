@@ -1,4 +1,6 @@
 {
+  "home.avatar_breakdown": "Photos by avatar",
+  "settings.compact_home": "Compact view (Home layout)",
   "home.edit_access": "Edit quick access",
   "home.pin": "Pin to quick access",
   "home.unpin": "Remove from quick access",
@@ -60,7 +62,9 @@
   "home.merge_unnamed": "Leave the name blank to combine the faces into one unnamed group.",
   "home.no_merge_target": "No other people to merge with.",
   "home.cover": "Choose cover photo",
-  "home.month_count": "Photos by month",
+  "home.fewer_photos": "Less",
+  "home.more_photos": "More",
+  "home.daily_count": "Photos by day",
   "home.subset": "Photos",
   "home.manage": "Organize avatars",
   "home.pending": "{n} unclassified",

@@ -1,4 +1,6 @@
 {
+  "home.avatar_breakdown": "按虚拟形象统计照片",
+  "settings.compact_home": "紧凑显示（主页布局）",
   "home.edit_access": "编辑快速访问",
   "home.pin": "固定到快速访问",
   "home.unpin": "从快速访问移除",
@@ -60,7 +62,9 @@
   "home.merge_unnamed": "将姓名留空即可将人脸合并为一个未命名的组。",
   "home.no_merge_target": "没有其他可合并的人物。",
   "home.cover": "选择封面照片",
-  "home.month_count": "每月照片数",
+  "home.fewer_photos": "少",
+  "home.more_photos": "多",
+  "home.daily_count": "每日照片数",
   "home.subset": "照片",
   "home.manage": "整理虚拟形象",
   "home.pending": "未分类 {n} 张",

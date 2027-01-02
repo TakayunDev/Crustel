@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from crustel.core.i18n_manager import t
+from crustel.ui.popup_menu import popup_menu, style_menu, submenu
+from crustel.core.i18n_manager import get_language, t
 from crustel.analysis.face_query import name_key
 from crustel.ui.image_grid import FaceList, ImageGrid, decode
 from crustel.ui.library_chrome import SnapWindow
@@ -75,6 +76,11 @@ class SearchBox(QLineEdit):
     dropped = Signal(object)
     submitted = Signal(bool)
 
+    def contextMenuEvent(self, event):
+        menu = popup_menu(self, self.createStandardContextMenu())
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(event.globalPos())
+
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
             self.submitted.emit(bool(event.modifiers() & Qt.AltModifier))
@@ -95,28 +101,6 @@ class SearchBox(QLineEdit):
                 event.acceptProposedAction()
         else:
             super().dropEvent(event)
-
-
-class AvatarChart(QWidget):
-    colors = ("#217e88", "#6184cf", "#c8784b", "#836bbc", "#33965e", "#bb5978")
-
-    def __init__(self, values):
-        super().__init__()
-        self.values = values
-        self.setFixedSize(164, 164)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        start = 0
-        total = sum(self.values) or 1
-        for i, value in enumerate(self.values):
-            span = round(value * 5760 / total)
-            p.setBrush(QColor(self.colors[i % len(self.colors)]))
-            p.drawPie(self.rect().adjusted(4, 4, -4, -4), 1440 - start, -span)
-            start += span
-        p.end()
 
 
 class PortraitList(FaceList):
@@ -214,6 +198,7 @@ class Library(SnapWindow, QWidget):
     def __init__(self, host, detached=False):
         super().__init__()
         self.host = host
+        self.compact = host.preferences.value("home/compact", False, type=bool)
         self.roots = tuple(host.settings.image_roots)
         self.detached = detached
         self.viewer, self.pane = host.viewer, host.classifier
@@ -236,7 +221,6 @@ class Library(SnapWindow, QWidget):
             self.setWindowIcon(host.windowIcon())
             self.setWindowFlag(Qt.FramelessWindowHint)
         self.frame = ResizeFrame(self if detached else host)
-        self.refresh_palette()
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         self.tabs = Tabs()
@@ -280,10 +264,9 @@ class Library(SnapWindow, QWidget):
         self.similar_button = IconButton("view", lambda: self.open(Page("similar")))
         self.settings_button = IconButton("settings", self.open_settings)
         self.more_button = IconButton("more", self.more_menu)
-        toolbar = row(self.back, self.forward, self.home_button, self.folder_button, self.search, self.similar_button,
-                      self.filters, self.settings_button, self.more_button)
-        toolbar.layout().setContentsMargins(22, 2, 22, 6)
-        box.addWidget(toolbar)
+        self.toolbar = row(self.back, self.forward, self.home_button, self.folder_button, self.search,
+                           self.similar_button, self.filters, self.settings_button, self.more_button)
+        box.addWidget(self.toolbar)
         self.rail = QuickAccess(self)
         box.addWidget(self.rail)
         box.addWidget(self.rail.editor)
@@ -321,11 +304,16 @@ class Library(SnapWindow, QWidget):
         self.pane.categories_changed.connect(self.categories_updated)
         self.pane.faces_changed.connect(self.faces_updated)
         self.suggestions = {}
+        self.tag_queries = {}
+        self.tag_revision = 0
+        self.viewer.tag_names.dataChanged.connect(self.tags_updated)
+        self.viewer.tag_names.modelReset.connect(self.tags_updated)
         for key, action in (("Ctrl+T", self.new_tab), ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex())),
                             ("Ctrl+Shift+T", self.reopen), ("Ctrl+Tab", lambda: self.cycle(1)),
                             ("Ctrl+Shift+Tab", lambda: self.cycle(-1)), ("Ctrl+F", self.focus_search),
                             ("Alt+Left", lambda: self.travel(False)), ("Alt+Right", lambda: self.travel(True))):
             QShortcut(QKeySequence(key), self, activated=action)
+        self.apply_density()
         self.new_tab()
         self.refresh_language()
 
@@ -341,6 +329,21 @@ class Library(SnapWindow, QWidget):
             from crustel.ui.theme_manager import apply_window_frame
             apply_window_frame(self, self.frame_theme())
 
+    def apply_density(self):
+        self.compact = small = self.host.preferences.value("home/compact", False, type=bool)
+        self.layout().setSpacing(2 if small else 6)
+        self.title_strip.setFixedHeight(34 if small else 42)
+        self.search.setFixedHeight(34 if small else 44)
+        self.toolbar.layout().setContentsMargins(22, 0 if small else 2, 22, 2 if small else 6)
+        self.rail.setFixedHeight(32 if small else 40)
+        for control in (self.rail.edit, self.rail.add, self.rail.overflow):
+            control.setFixedHeight(30 if small else 34)
+        self.refresh_palette()
+        if self.active and not self.work:
+            self.body.setSpacing(6 if small else 12)
+            if self.active.page.kind == "home":
+                self.guide.layout().setContentsMargins(22, 7 if small else 14, 22, 7 if small else 14)
+
     def refresh_palette(self):
         from crustel.ui.library_chrome import library_style
         from crustel.ui.quick_library import QuickSection
@@ -348,11 +351,13 @@ class Library(SnapWindow, QWidget):
         if self.detached and self.isVisible():
             from crustel.ui.theme_manager import apply_window_frame
             apply_window_frame(self, self.frame_theme())
-        self.setStyleSheet(library_style(QApplication.palette().window().color().lightness() < 128))
+        self.setStyleSheet(library_style(QApplication.palette().window().color().lightness() < 128, self.compact))
         if hasattr(self, "rail"):
             self.rail.refresh()
         for section in self.findChildren(QuickSection):
             section.refresh_palette()
+            if section.rootObject().property("dense") is not None:
+                section.rootObject().setProperty("dense", self.compact)
 
     def windows(self):
         return [w for w in [self.host.library, *self.host.extra_windows] if w and isValid(w)]
@@ -369,15 +374,24 @@ class Library(SnapWindow, QWidget):
 
     def more_menu(self):
         host = self.host
-        menu = QMenu(self)
+        menu = popup_menu(self)
         if not self.detached:
             menu.addAction(title("pro"), lambda: host.set_home(False))
             menu.addSeparator()
         # Share only the actions. PySide ties menus passed to addMenu to
         # this temporary popup's lifetime, even with a permanent menu bar.
+        shared = host.menuBar().findChildren(QMenu)
+        for child in shared:
+            style_menu(child, self)
+        if not host.home_enabled:
+            def restore_menus():
+                for child in shared:
+                    if isValid(child):
+                        style_menu(child, None)
+            menu.aboutToHide.connect(restore_menus)
         menu.addAction(host.file_menu.menuAction())
         menu.addAction(host.theme_menu.menuAction())
-        language = menu.addMenu(host.lang.currentText())
+        language = submenu(menu, host.lang.currentText())
         for i in range(host.lang.count()):
             item = language.addAction(host.lang.itemText(i))
             item.setCheckable(True)
@@ -388,13 +402,13 @@ class Library(SnapWindow, QWidget):
         access.setCheckable(True)
         access.setChecked(host.preferences.value("home/rail", True, type=bool))
         access.triggered.connect(self.set_access_visible)
+        menu.addSeparator()
         menu.addAction(title("customize"), self.customize_home)
         menu.addAction(title("guide"), self.show_guide)
         menu.addAction(host.help_menu.menuAction())
         if self.closed:
             menu.addAction(title("restore"), self.reopen)
-        menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
+        self.rail.popup(self.more_button, menu)
 
     def home_layout(self):
         store = self.host.preferences
@@ -438,6 +452,7 @@ class Library(SnapWindow, QWidget):
             self.editor = None
             panel.hide()
             panel.deleteLater()
+            root.setProperty("editing", False)
             if apply:
                 from PySide6.QtQml import QJSValue
                 for key, prop in (("order", "draft"), ("hidden", "hiddenKeys")):
@@ -449,7 +464,6 @@ class Library(SnapWindow, QWidget):
                     if window and window.active.page.kind == "home":
                         window.home(refresh=True)
             root.setProperty("autoColumns", store.value("home/autoColumns", True, type=bool))
-            root.setProperty("editing", False)
             self.guide.setVisible(self.guide_open)
 
         layout.addWidget(row(rail, auto, None))
@@ -480,16 +494,8 @@ class Library(SnapWindow, QWidget):
         self.host.preferences.setValue("guide/seen", True)
 
     def build_guide(self):
-        self.guide = QFrame()
-        self.guide.setObjectName("homeGuide")
-        layout = QVBoxLayout(self.guide)
-        layout.setContentsMargins(22, 14, 22, 14)
-        layout.addWidget(row(label(title("guide"), section=True), None,
-                             button(t("tutorial.close"), self.dismiss_guide)))
-        for n, key in enumerate(("settings", "organize", "folders"), 1):
-            hint = label(f"{n}.  " + title("step" + str(n)))
-            hint.setWordWrap(True)
-            layout.addWidget(row(hint, None, button(self.caption(Page(key)), lambda k=key: self.open(Page(k)), n == 1)))
+        from crustel.ui.home_cards import Guide
+        self.guide = Guide(self, [Page(key) for key in ("settings", "organize", "folders")])
         self.body.addWidget(self.guide)
         self.guide.setVisible(self.guide_open)
 
@@ -502,7 +508,7 @@ class Library(SnapWindow, QWidget):
         self.heading(t("settings.title"))
         form = SettingsDialog(self, self.host.settings, self.host)
         form.setWindowFlags(Qt.Widget)
-        form.layout().setVerticalSpacing(14)
+        form.layout().setVerticalSpacing(7 if self.compact else 14)
         form.layout().setHorizontalSpacing(28)
         self.body.addWidget(form)
 
@@ -673,7 +679,7 @@ class Library(SnapWindow, QWidget):
         i = self.tabs.tabAt(pos)
         if i < 0:
             return
-        menu = QMenu(self)
+        menu = popup_menu(self)
         menu.addAction(title("new"), lambda: self.new_tab(replace(self.tabs.tabData(i).page)))
         menu.addAction(title("window"), lambda: self.detach(i))
         if self.closed:
@@ -754,13 +760,17 @@ class Library(SnapWindow, QWidget):
         if page.kind == "subset" and page.section != "photos":
             return page.section
         if page.kind == "results":
-            return page.query or title("photos")
+            return self.tag_caption(page.query) if page.query else title("photos")
         if page.kind == "photo":
             return page.photo.name
         if page.kind in ("favorites", "worlds", "memories", "awards"):
             return t("memory." + page.kind)
         return title(page.kind)
 
+
+    def tags_updated(self, *_):
+        self.suggestion_state = None
+        self.tag_revision += 1
 
     def categories_updated(self):
         self.category_revision += 1
@@ -786,7 +796,7 @@ class Library(SnapWindow, QWidget):
         if page.kind == "month":
             state.append(date.today().replace(day=1))
         if page.query:
-            state.append(len(v._tag_index))
+            state.extend((len(v._tag_index), self.tag_revision))
         return tuple(state)
 
     def pages(self):
@@ -926,9 +936,17 @@ class Library(SnapWindow, QWidget):
         from PySide6.QtCore import QStringListModel
         if not isinstance(self.completion.model(), QStringListModel):
             self.completion.setModel(QStringListModel(self.completion))
-        self.completion.model().setStringList(list(self.suggestions) + self.viewer.tag_names.stringList())
+        tags = self.viewer.tag_names
+        self.tag_queries = {self.tag_caption(tag): tag for tag in tags.stringList()}
+        self.completion.model().setStringList(list(self.suggestions) + list(self.tag_queries))
+
+    def tag_caption(self, name):
+        terms = self.viewer.tag_names.terms(name) if get_language() == "ja" else ()
+        return f"{terms[0]} ({name})" if terms else name
 
     def complete(self, text):
+        text = self.tag_queries.get(text, text)
+        self.search.setText(text)
         if self.filters.isChecked():
             self.search.setText(text)
             self.submit()
@@ -981,6 +999,7 @@ class Library(SnapWindow, QWidget):
 
     def submit(self, new=False):
         text = self.search.text().strip()
+        text = self.tag_queries.get(text, text)
         filters = tuple(c.currentData() for c in self.criteria) if self.filters.isChecked() else ()
         if not any(filters):
             filters = ()
@@ -1118,10 +1137,14 @@ class Library(SnapWindow, QWidget):
                     labels[p].append(text)
         categories = {(top, sub): c.category_path((top, sub)) for top, subs in c.groups.items() for sub in subs}
 
+        tag_labels = {}
+        if get_language() == "ja":
+            tag_labels = {tag: " ".join((tag, *v.tag_names.terms(tag))) for tag in v.tag_names.stringList()}
+
         def matches(p):
             tags = v._tag_index.get(p.absolute(), {})
             values = [str(p), categories.get(c.locations.get(p, ())[:2], ""),
-                      *labels.get(p, ()), *tags.keys()]
+                      *labels.get(p, ()), *(tag_labels.get(tag, tag) for tag in tags)]
             if lib and p in lib.info:
                 values.extend(map(str, lib.info[p]))
             text = " ".join(values).casefold()
@@ -1135,7 +1158,7 @@ class Library(SnapWindow, QWidget):
         control.setContextMenuPolicy(Qt.CustomContextMenu)
 
         def options(pos):
-            menu = QMenu(control)
+            menu = popup_menu(control)
             menu.addAction(title("new"), lambda: self.new_tab(replace(page)))
             menu.addAction(title("window"), lambda: self.host.open_library_window(replace(page)))
             menu.popup(control.mapToGlobal(pos))
@@ -1207,7 +1230,7 @@ class Library(SnapWindow, QWidget):
         content.setObjectName("libraryPage")
         self.body = QVBoxLayout(content)
         self.body.setContentsMargins(36, 10, 36, 24)
-        self.body.setSpacing(12)
+        self.body.setSpacing(6 if self.compact else 12)
         if page.kind == "home":
             self.home()
         elif page.kind in COLLECTION_PAGES:
@@ -1292,7 +1315,7 @@ class Library(SnapWindow, QWidget):
             return
         if mode == 4:
             from PySide6.QtGui import QCursor
-            menu = QMenu(self)
+            menu = popup_menu(self)
             menu.addAction(title("new"), lambda: self.new_tab(replace(target)))
             menu.addAction(title("window"), lambda: self.host.open_library_window(replace(target)))
             menu.popup(QCursor.pos())
@@ -1412,6 +1435,7 @@ class Library(SnapWindow, QWidget):
         callback = partial(self.quick_action, routes)
         auto_columns = self.host.preferences.value("home/autoColumns", True, type=bool)
         if refresh:
+            self.guide.update_progress(self)
             if self.editor is None:
                 self.quick.rootObject().setProperty("autoColumns", auto_columns)
             self.quick.update_home(data, images, callback, self.host.tasks)
@@ -1492,8 +1516,11 @@ class Library(SnapWindow, QWidget):
             delegate.favorite.connect(favorite)
         else:
             grid.setItemDelegate(GalleryDelegate(grid, portraits))
-            grid.set_thumbnail_layout(QSize(174, 198 if portraits else 151))
-        grid.setMinimumHeight(310)
+            if page.section == "avatars":
+                grid.set_thumbnail_layout(QSize(108, 132) if self.compact else QSize(128, 152))
+            else:
+                grid.set_thumbnail_layout(QSize(174, 198 if portraits else 151))
+        grid.setMinimumHeight(grid.gridSize().height() if page.section == "avatars" else 310)
         grid.setStyleSheet("QListView {background:transparent; border:0;}")
         grid.images.replace(items, cards=cards)
         grid.restore_zoom(page.zoom)
@@ -1520,7 +1547,7 @@ class Library(SnapWindow, QWidget):
             if not index.isValid():
                 return
             entry = target(index.row())
-            menu = QMenu(grid)
+            menu = popup_menu(grid)
             self.rail.pin_action(menu, entry)
             if page.kind == "similar":
                 menu.addAction(t("picker.ctx_find_similar"), lambda: self.similar(entry.photo))
@@ -1591,7 +1618,7 @@ class Library(SnapWindow, QWidget):
             target = Page("photo", files, photo=path)
             if mode == 4:
                 from PySide6.QtGui import QCursor
-                menu = QMenu(self)
+                menu = popup_menu(self)
                 menu.addAction(title("new"), lambda: self.new_tab(target))
                 menu.addAction(title("window"), lambda: self.host.open_library_window(target))
                 menu.addAction(title("similar"), lambda: self.similar(path))
@@ -1600,7 +1627,7 @@ class Library(SnapWindow, QWidget):
                 groups = list(dict.fromkeys(face.group for face in getattr(albums, "faces", {}).get(path, ())
                                             if face.group in albums))
                 if groups:
-                    choices = menu.addMenu(t("faces.edit")) if len(groups) > 1 else menu
+                    choices = submenu(menu, t("faces.edit")) if len(groups) > 1 else menu
                     members = self.members(page.arg) if page.kind == "person" else ()
                     for group in groups:
                         caption = (f"{self.pane.avatar_title(group)}  #{group}" if len(groups) > 1
@@ -1656,7 +1683,7 @@ class Library(SnapWindow, QWidget):
                     section=page.section, sections=[dict(id=k, label=title(k)) for k in sections])
 
         def options():
-            menu = QMenu(self)
+            menu = popup_menu(self)
             menu.addAction(title("merge_person"), lambda: self.navigate(section_page("merge_person")))
             menu.addAction(t("faces.person_name"), header.rootObject().editName)
             menu.addAction(t("faces.cover"), lambda: self.navigate(routes["portrait"]))
@@ -1729,14 +1756,18 @@ class Library(SnapWindow, QWidget):
         if page.section == "together":
             allowed = set(files)
             others = []
+            portraits = {}
+            albums = c.face_groups
             for group in self.people():
                 if page.arg not in group:
-                    shared = allowed.intersection(self.paths(group))
+                    shared = {p for g in group for p in albums[g][1] if p in allowed}
                     if shared:
                         others.append((group[0], shared))
+                        if not keep_strip:
+                            portraits[group[0]] = partial(self.shared_portrait, albums, group, shared)
             others.sort(key=lambda pair: -len(pair[1]))
             if not keep_strip:
-                self.chips(page, [(g, c.face_title(g), len(paths)) for g, paths in others], True)
+                self.chips(page, [(g, c.face_title(g), len(paths)) for g, paths in others], True, portraits)
             for g, paths in others:
                 if g in page.friends:
                     allowed.intersection_update(paths)
@@ -1753,7 +1784,9 @@ class Library(SnapWindow, QWidget):
                 controls.append(self.link(t("faces.auto_split"), edit(group, "auto")))
             if len(ids) > 1:
                 controls.append(self.link(t("faces.merge_avatars"), edit(group, "merge_avatars")))
-            self.heading(t("faces.manage_avatars"), *controls, self.link(t("faces.edit"), edit(group)))
+            self.quick.rootObject().setProperty("compact", True)
+            self.body.addWidget(row(label(t("home.avatar_count", n=len(ids)), muted=True),
+                                    self.link(t("faces.edit"), edit(group)), *controls, None))
             self.make_grid(page, [(f"{c.avatar_name(g) or c.face_title(g)}  ·  {len(c.face_groups[g][1])}",
                                    self.portrait(g)) for g in ids], lambda i: edit(ids[i]))
             return
@@ -1949,7 +1982,26 @@ class Library(SnapWindow, QWidget):
             c.load_faces()
         self.render()
 
-    def chips(self, page, entries, friends=False):
+    def shared_portrait(self, albums, group, shared):
+        from heapq import nlargest
+        from crustel.ui.face_covers import FaceCover
+
+        # The first avatar may never appear alongside this person.
+        samples = nlargest(4, shared)
+        faces = [(path, face, getattr(albums, "stamps", {}).get(path)) for path in samples
+                 for face in getattr(albums, "faces", {}).get(path, ())
+                 if face.group in group]
+        if not faces:
+            return [self.portrait(group[0]), *samples] if group[0] in self.pane.face_groups else samples
+        from crustel.analysis.avatar_features import cache_version
+        settings = self.host.settings
+        cache = settings.cache_path() / "avatar_features.sqlite3"
+        version = cache_version(settings.face_encoder, settings.face_detector)
+        crops = [FaceCover(cache, version, (item,)) for item in faces]
+        cover = albums.representatives.get(faces[0][1].group)
+        return [*crops, *([cover] if cover else []), *samples]
+
+    def chips(self, page, entries, friends=False, portraits=None):
         from crustel.ui.quick_library import QuickSection
         albums = self.pane.face_groups
         items = [dict(id="all", label=t("common.all"), count="",
@@ -1958,7 +2010,7 @@ class Library(SnapWindow, QWidget):
         groups = {}
         for group, text, count in entries:
             key = f"group{group}"
-            images[key] = self.portrait(group)
+            images[key] = portraits[group] if portraits else self.portrait(group)
             items.append(dict(id=key, group=group, editable=not friends, label=text,
                               all=False, alias=self.pane.avatar_name(group),
                               count=t("viewer.folder_count", count=count)))
@@ -1989,30 +2041,25 @@ class Library(SnapWindow, QWidget):
     def stats(self, files, days, ids):
         lib = self.viewer.collection
         worlds = Counter(lib.info[p][1] for p in files if p in lib.info and lib.info[p][1])
-        self.heading(t("memory.days", n=len(days)), label(t("viewer.folder_count", count=len(files))))
+        from crustel.ui.home_cards import AvatarChart, AvatarLegend, calendar_card, card
+        summary, box = card()
+        box.addWidget(row(label(t("viewer.folder_count", count=len(files)), section=True), None,
+                          label(t("memory.days", n=len(days))), label(t("home.avatar_count", n=len(ids)))))
         if worlds:
-            self.body.addWidget(label(title("world") + "    " + lib.world_name(worlds.most_common(1)[0][0])))
-        months = Counter()
-        for day, count in days.items():
-            months[day.strftime("%Y-%m")] += count
-        from PySide6.QtWidgets import QProgressBar
-        self.heading(title("avatars"))
+            world, visits = worlds.most_common(1)[0]
+            name = label(lib.world_name(world))
+            name.setWordWrap(True)
+            box.addWidget(row(label(title("world"), muted=True), name, None,
+                              label(t("viewer.folder_count", count=visits))))
+        self.body.addWidget(summary)
+        if days:
+            self.body.addWidget(calendar_card(days))
+
+        panel, layout = card()
+        layout.addWidget(label(title("avatar_breakdown"), section=True))
         counts = [len(self.pane.face_groups[g][1]) for g in ids]
         chart = AvatarChart(counts)
-        legend = QWidget()
-        entries = QVBoxLayout(legend)
-        total = sum(counts) or 1
-        for i, (group, count) in enumerate(zip(ids, counts)):
-            dot = label("●")
-            dot.setStyleSheet(f"color: {chart.colors[i % len(chart.colors)]}")
-            name = self.pane.avatar_name(group) or self.pane.face_title(group)
-            entries.addWidget(row(dot, label(name), None, label(f"{count:,}   ·   {count/total:.1%}")))
-        self.body.addWidget(row(chart, legend))
-        self.heading(title("month_count"))
-        peak = max(months.values(), default=1)
-        for month, count in sorted(months.items(), reverse=True):
-            bar = QProgressBar()
-            bar.setRange(0, peak)
-            bar.setValue(count)
-            bar.setFormat(f"{count:,}")
-            self.body.addWidget(row(label(month), bar))
+        names = [self.pane.avatar_name(g) or self.pane.face_title(g) for g in ids]
+        legend = AvatarLegend(names, counts)
+        layout.addWidget(row(chart, legend))
+        self.body.addWidget(panel)

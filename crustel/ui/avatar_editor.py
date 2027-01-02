@@ -8,10 +8,11 @@ from functools import partial
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QMimeData, QTimer, Qt, Signal
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QAbstractItemView, QCheckBox, QLineEdit, QMenu, QSlider, QVBoxLayout, QWidget,
+    QApplication, QAbstractItemView, QCheckBox, QLineEdit, QSlider, QVBoxLayout, QWidget,
     QTreeWidget, QTreeWidgetItem, QHeaderView,
 )
 
+from crustel.ui.popup_menu import popup_menu
 from crustel.analysis import avatar_matching, face_groups
 from crustel.analysis.face_query import name_key
 from crustel.core.i18n_manager import t
@@ -318,6 +319,8 @@ class AvatarEditor(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout = face_workspace(self, layout)
+        if embedded:
+            layout.setSpacing(4)
         self.title = label()
         self.title.setMinimumWidth(0)
         self.title.setWordWrap(True)
@@ -355,7 +358,7 @@ class AvatarEditor(QWidget):
         self.hint = label(t("faces.edit_hint"), muted=True)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
-        self.grid = SelectionGrid(pane.tasks, size=144, multiple=True)
+        self.grid = SelectionGrid(pane.tasks, size=112 if embedded else 144, multiple=True)
         self.grid.setDragEnabled(True)
         self.grid.setDefaultDropAction(Qt.MoveAction)
         self.grid.setDragDropMode(QAbstractItemView.DragOnly)
@@ -947,7 +950,7 @@ class AvatarEditor(QWidget):
         page.present(finish)
 
     def choose_target(self):
-        menu = QMenu(self)
+        menu = popup_menu(self)
         for group in self.groups[1:]:
             menu.addAction(f"{self.pane.avatar_title(group)}  #{group}", partial(self.save, group))
         menu.aboutToHide.connect(menu.deleteLater)

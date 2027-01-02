@@ -185,6 +185,12 @@ class QtGuiTests(TestCase):
 
         def click(text):
             next(b for b in home.editor.findChildren(QPushButton) if b.text() == text).click()
+            if text in (t("common.save"), t("common.cancel")):
+                stack = find(home.quick.rootObject(), "homeStack")
+                visible = [item for item in stack.childItems() if item.isVisible() and item.height() > 0]
+                self.assertTrue(any(item.x() == 0 and item.y() == 0 for item in visible))
+                for item in visible:
+                    self.assertEqual(item.scale(), 1)
 
         from PySide6.QtCore import QPointF
         from PySide6.QtQuick import QQuickItem
@@ -258,6 +264,87 @@ class QtGuiTests(TestCase):
         self.assertTrue(home.quick.rootObject().property("autoColumns"))
         self.assertEqual(list(home.home_layout()), list(HOME_SECTIONS))
         self.assertTrue(all(home.home_layout().values()))
+
+    def test_home_rounded_popup_and_context_menus(self):
+        from crustel.ui.popup_menu import popup_menu, submenu
+        from crustel.ui.quick_access import OPTIONS
+
+        def check_corners(menu):
+            self.app.processEvents()
+            image = menu.grab().toImage()
+            bounds = image.rect()
+            self.assertEqual(image.pixelColor(bounds.center()).alpha(), 255)
+            for corner in (bounds.topLeft(), bounds.topRight(), bounds.bottomLeft(), bounds.bottomRight()):
+                self.assertEqual(image.pixelColor(corner).alpha(), 0)
+            y = bounds.center().y()
+            scale = image.devicePixelRatio()
+            self.assertTrue(0 < image.pixelColor(round(6*scale), y).alpha() < 255)
+            self.assertTrue(menu.windowFlags() & Qt.NoDropShadowWindowHint)
+            self.assertTrue(menu.testAttribute(Qt.WA_TranslucentBackground))
+            menu.close()
+
+        self.win.set_home(True)
+        home = self.win.library
+        home.rail.persist(list(OPTIONS))
+        self.win.resize(760, 710)
+        self.app.processEvents()
+        home.rail.overflow.click()
+        check_corners(self.app.activePopupWidget())
+        home.tab_menu(home.tabs.tabRect(0).center())
+        check_corners(self.app.activePopupWidget())
+        menu = popup_menu(self.viewer)
+        child = submenu(menu, "Open")
+        child.addAction("Photo")
+        child.popup(self.win.pos())
+        check_corners(child)
+        menu.popup(self.win.pos())
+        check_corners(menu)
+        self.win.set_home(False)
+        self.assertFalse(popup_menu(self.viewer).testAttribute(Qt.WA_TranslucentBackground))
+        self.assertTrue(self.win.file_menu.mask().isEmpty())
+
+    def test_home_compact_settings_and_overflow(self):
+        from crustel.ui.quick_access import OPTIONS
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        home.rail.persist(list(OPTIONS))
+        self.win.resize(760, 710)
+
+        def dimensions():
+            self.app.processEvents()
+            self.assertTrue(home.rail.overflow.isVisible())
+            home.rail.overflow.click()
+            menu = self.app.activePopupWidget()
+            self.assertTrue(menu.actions())
+            height = menu.actionGeometry(menu.actions()[0]).height()
+            menu.close()
+            return (home.search.height(), home.rail.height(), height, home.quick.rootObject().property("pageHeight"))
+
+        def change(save):
+            home.open_settings()
+            form = home.body.parentWidget().findChild(SettingsDialog)
+            form.compact_home.click()
+            if save:
+                form.accept()
+            else:
+                form.reject()
+            self.assertEqual(home.active.page.kind, "home")
+
+        normal = dimensions()
+        change(False)
+        self.assertFalse(home.compact)
+        self.assertEqual(home.search.height(), normal[0])
+        change(True)
+        self.assertTrue(home.compact)
+        compact = dimensions()
+        self.assertTrue(all(a < b for a, b in zip(compact, normal)), (compact, normal))
+        home = self.restart_window().library
+        self.assertTrue(home.quick.rootObject().property("dense"))
+        self.assertEqual(home.search.height(), compact[0])
+        change(True)
+        self.assertFalse(home.compact)
+        self.assertEqual(home.search.height(), normal[0])
 
     def test_home_access_visibility_and_shortcut(self):
         from crustel.ui.home import Page
@@ -661,6 +748,122 @@ class QtGuiTests(TestCase):
             photo.faceClicked.emit(group)
             original.assert_called_once_with(group)
 
+    def test_home_shared_portrait_reuses_crop(self):
+        from crustel.analysis.face_groups import Face
+        from crustel.ui.face_covers import FaceCover
+        from crustel.ui.quick_library import load_thumbnail
+        photo = self.files[0]
+        stat = photo.stat()
+        cache = self.root / "avatar_features.sqlite3"
+        cache.touch()
+        face = Face(1, 1, (5, 5, 80, 80), .92, 1)
+        crop = FaceCover(cache, "test", ((photo, face, (stat.st_mtime_ns, stat.st_size)),))
+        image = load_thumbnail([crop, photo], 160)
+        self.assertIsNotNone(image)
+        with patch.object(FaceCover, "read_crop", side_effect=AssertionError):
+            self.assertEqual(load_thumbnail([crop, photo], 160).convertToFormat(image.format()), image)
+
+    def test_home_shared_portraits_load_visible_first(self):
+        from crustel.ui.home import Page
+        from crustel.ui.quick_library import Artwork
+        home = self.setup_home_people()
+        for g in range(4, 104):
+            home.pane.face_groups[g] = (f"Friend {g}", [self.files[0]])
+        with patch.object(home, "shared_portrait", return_value=self.files[0]) as portrait:
+            home.navigate(Page("person", 1, section="together"))
+            root = home.strip.rootObject()
+            def ready(item, key):
+                if isinstance(item, Artwork) and item.property("artKey") == key:
+                    return item.property("ready")
+                return any(ready(child, key) for child in item.childItems())
+            self.wait_for(lambda: ready(root, "group4"))
+            self.assertLess(portrait.call_count, 50)
+            strip = root.childItems()[0]
+            strip.setProperty("contentX", strip.property("contentWidth") - strip.width())
+            self.wait_for(lambda: ready(root, "group103"))
+            self.assertLess(portrait.call_count, 100)
+
+    def test_home_shared_portrait_uses_shared_photo(self):
+        from crustel.ui.home import Page
+        from crustel.ui.quick_library import Artwork
+        home = self.setup_home_people()
+        home.pane.face_groups[3][1].append(self.files[0])
+        with patch.object(home, "portrait", side_effect=lambda g: self.root / "missing.jpg" if g == 3 else self.files[0]):
+            home.navigate(Page("person", 1, section="together"))
+            def loaded(item):
+                if isinstance(item, Artwork) and item.property("artKey") == "group3":
+                    return item.property("ready")
+                return any(loaded(child) for child in item.childItems())
+            self.wait_for(lambda: loaded(home.strip.rootObject()))
+
+    def test_home_translated_tag_results(self):
+        from crustel.ui.home import Page
+        set_language("ja")
+        self.win.set_home(True)
+        home = self.win.library
+        self.viewer.set_tag_index({self.files[0]: {"sky": .9}, self.files[1]: {"custom_stars": .8}})
+        self.viewer.receive_tag_translations(home.pane.naming_version, {"custom_stars": "星の海"})
+        home.update_suggestions()
+        self.assertIn("空 (sky)", home.completion.model().stringList())
+        self.assertEqual(home.matching(Page("results", query="そら"), self.files), self.files[:1])
+        self.assertEqual(home.matching(Page("results", query="星の海"), self.files), self.files[1:2])
+        home.complete("空 (sky)")
+        self.assertEqual(home.active.page.query, "sky")
+        self.assertEqual(home.tabs.tabText(0), "空 (sky)")
+
+    def test_home_avatar_legend_reflows(self):
+        from crustel.ui.home_cards import AvatarLegend
+        legend = AvatarLegend(list("ABCDEFG"), list(range(1, 8)))
+        legend.show()
+        for width, columns in ((1100, 3), (420, 1), (720, 2)):
+            legend.resize(width, 400)
+            self.app.processEvents()
+            self.assertEqual(legend.columns, columns)
+            for i, entry in enumerate(legend.entries):
+                self.assertIs(legend.grid.itemAtPosition(*divmod(i, columns)).widget(), entry)
+                self.assertLessEqual(entry.width(), 360)
+        legend.close()
+
+    def test_home_chart_theme(self):
+        from crustel.ui.home_cards import AvatarChart, PhotoCalendar, calendar_card
+        from crustel.ui.library_chrome import library_style
+        from crustel.ui.popup_menu import colors
+        from datetime import date
+        panel = calendar_card({date(2026, 1, 1): 1})
+        panel.setObjectName("library")
+        charts = [panel.findChild(PhotoCalendar), AvatarChart([1])]
+        panel.layout().addWidget(charts[1])
+        for dark in (True, False):
+            panel.setStyleSheet(library_style(dark))
+            panel.ensurePolished()
+            for chart in charts:
+                self.assertEqual(chart.palette().windowText().color().name(), colors(dark)[3])
+                self.assertEqual(chart.palette().window().color().name(), colors(dark)[1])
+        panel.deleteLater()
+
+    def test_home_photo_calendar(self):
+        from datetime import date
+        from PySide6.QtCore import QPoint
+        from crustel.ui.home_cards import PhotoCalendar, calendar_card
+        from crustel.ui.qt_support import IconButton
+        days = {date(2012, 1, 1): 2, date(2012, 2, 29): 3, date(2012, 12, 31): 9,
+                date(2025, 3, 1): 1}
+        panel = calendar_card(days)
+        chart = panel.findChild(PhotoCalendar)
+        older, newer = panel.findChildren(IconButton)
+        self.assertFalse(newer.isEnabled())
+        older.click()
+        self.assertEqual(chart.columns, 54)
+        left, step = chart.geometry_grid()
+        for (week, weekday), day in chart.cells.items():
+            self.assertEqual(chart.day_at(QPoint(left + week * step + 3, 25 + weekday * step)), day)
+        self.assertEqual(chart.cells[9, 2], date(2012, 2, 29))
+        self.assertEqual(chart.cells[53, 0], date(2012, 12, 31))
+        self.assertFalse(chart.grab().isNull())
+        newer.click()
+        self.assertEqual(len(chart.cells), 365)
+        panel.deleteLater()
+
     def test_home_person_profile(self):
         from crustel.ui.home import Page
         home = self.setup_home_people()
@@ -689,6 +892,8 @@ class QtGuiTests(TestCase):
             home.navigate(Page("person", 1, section=section))
             self.app.processEvents()
             self.assertIs(home.quick, header)
+        self.assertTrue(header.rootObject().property("compact"))
+        self.assertLess(home.grid.base_grid.height(), 198)
         header.rootObject().action.emit("manage", 0)
         self.wait_for(lambda: home.avatar_editor is not None)
         self.assertIs(home.quick, header)

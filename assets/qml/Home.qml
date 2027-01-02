@@ -5,6 +5,7 @@ import QtQuick
 Item {
     id: root
     property bool dark: false
+    property bool dense: false
     readonly property color ink: dark ? "#f1f3f9" : "#182033"
     readonly property color muted: dark ? "#aab2ca" : "#5e6a86"
     readonly property color accent: dark ? "#a3acff" : "#5048d5"
@@ -39,11 +40,11 @@ Item {
         property string link: ""
         property string route: ""
         width: stack.width
-        height: 36
+        height: root.dense ? 28 : 36
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: parent.text
-            font.pixelSize: 21
+            font.pixelSize: root.dense ? 18 : 21
             font.weight: Font.DemiBold
             color: root.ink
             textFormat: Text.PlainText
@@ -79,7 +80,7 @@ Item {
             model: parent.links
             delegate: Rectangle {
                 required property var modelData
-                height: 44
+                height: root.dense ? 34 : 44
                 width: Math.min(stack.width, link.implicitWidth + 38)
                 radius: 22
                 color: tap.containsMouse ? (root.dark ? "#303655" : "#e3e5ff") : root.tile
@@ -109,10 +110,11 @@ Item {
         function columnX(key) {
             return visibleKeys.indexOf(key) % columns === 1 ? width + gap : 0
         }
+        readonly property int sectionGap: root.dense ? 12 : 20
         function columnHeight(column, end) {
             let top = 0
             for (let i = column; i < end; i += columns)
-                top += blocks[visibleKeys[i]].height + 20
+                top += blocks[visibleKeys[i]].height + sectionGap
             return top
         }
         readonly property int slotHeight: Math.max(46, Math.min(78,
@@ -130,8 +132,8 @@ Item {
             if (root.editing) return Math.floor(index / columns) * slotHeight
             return index < 0 ? 0 : columnHeight(index % columns, index)
         }
-        implicitHeight: root.editing ? Math.ceil(visibleKeys.length / columns) * slotHeight : Math.max(0, columnHeight(0, visibleKeys.length) - 20,
-                                 columns === 2 ? columnHeight(1, visibleKeys.length) - 20 : 0)
+        implicitHeight: root.editing ? Math.ceil(visibleKeys.length / columns) * slotHeight : Math.max(0, columnHeight(0, visibleKeys.length) - sectionGap,
+                                 columns === 2 ? columnHeight(1, visibleKeys.length) - sectionGap : 0)
         readonly property real availableWidth: root.width - paddingX * 2
         width: columns === 1 ? Math.max(280, Math.min(1550, availableWidth))
                              : Math.floor((availableWidth - gap) / 2)
@@ -146,7 +148,7 @@ Item {
             transformOrigin: Item.TopLeft
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("recent")) && pageData.recent.length > 0
-            spacing: 12
+            spacing: root.dense ? 6 : 12
             Heading { text: pageData.recentTitle; link: pageData.month; route: "month" }
             Row {
                 spacing: 12
@@ -157,7 +159,7 @@ Item {
                         required property int index
                         visible: index < (stack.width < 950 ? 4 : 6)
                         width: (stack.width + 12) / (stack.width < 950 ? 4 : 6) - 12
-                        height: Math.min(240, width * 0.78)
+                        height: root.dense ? Math.min(156, width * 0.6) : Math.min(240, width * 0.78)
                         key: modelData.id
                         hovered: recentTap.containsMouse
                         scale: hovered ? 1.03 : 1
@@ -176,7 +178,7 @@ Item {
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("today"))
             width: stack.width
-            height: Math.min(380, Math.max(220, width * 0.255))
+            height: root.dense ? Math.min(238, Math.max(166, width * 0.18)) : Math.min(380, Math.max(220, width * 0.255))
             Repeater {
                 model: pageData.heroes
                 delegate: Art {
@@ -204,7 +206,7 @@ Item {
             Column {
                 x: hero.width < 850 ? 28 : 46
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 13
+                spacing: root.dense ? 7 : 13
                 Text {
                     text: pageData.heroes[root.heroIndex].date
                     color: "#dce1ff"
@@ -214,14 +216,14 @@ Item {
                 Text {
                     text: pageData.heroes[root.heroIndex].label
                     color: "white"
-                    font.pixelSize: Math.max(30, Math.min(hero.width * 0.042, 52))
+                    font.pixelSize: root.dense ? 30 : Math.max(30, Math.min(hero.width * 0.042, 52))
                     font.bold: true
                     width: hero.width - 100
                     elide: Text.ElideRight
                 }
                 Rectangle {
                     width: cta.implicitWidth + 44
-                    height: 43
+                    height: root.dense ? 34 : 43
                     radius: 22
                     color: heroTap.containsMouse ? "#dadeff" : "white"
                     Text {
@@ -269,7 +271,7 @@ Item {
             transformOrigin: Item.TopLeft
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("recent_people")) && pageData.people.length > 0
-            spacing: 14
+            spacing: root.dense ? 6 : 14
             Heading { text: pageData.peopleTitle; link: pageData.peopleLink; route: "people" }
             Row {
                 spacing: 10
@@ -294,7 +296,7 @@ Item {
                         }
                         Art {
                             id: portrait
-                            width: 78; height: 78; radius: 39
+                            width: root.dense ? 58 : 78; height: width; radius: width / 2
                             key: modelData.id
                             anchors.horizontalCenter: parent.horizontalCenter
                         }
@@ -326,7 +328,7 @@ Item {
             transformOrigin: Item.TopLeft
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("explore"))
-            spacing: 12
+            spacing: root.dense ? 6 : 12
             Heading { text: pageData.explore; link: pageData.all; route: "photos" }
             Grid {
                 columns: stack.width < 890 ? 2 : 4
@@ -336,7 +338,7 @@ Item {
                     delegate: Item {
                         required property var modelData
                         width: (stack.width - (parent.columns - 1) * 16) / parent.columns
-                        height: Math.max(130, Math.min(width * 0.56, 182))
+                        height: root.dense ? 108 : Math.max(130, Math.min(width * 0.56, 182))
                         Art {
                             anchors.fill: parent
                             anchors.topMargin: tap.containsMouse ? -4 : 0
@@ -375,7 +377,7 @@ Item {
             transformOrigin: Item.TopLeft
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("links"))
-            spacing: 12
+            spacing: root.dense ? 6 : 12
             Heading { text: pageData.sectionNames.links }
             Grid {
                 columns: stack.width >= 798 ? 5 : Math.min(3, Math.max(1, Math.floor((stack.width + 12) / 180)))
@@ -386,14 +388,14 @@ Item {
                         required property var modelData
                         objectName: "collection_" + modelData.id
                         width: (stack.width + 12) / parent.columns - 12
-                        height: 120
+                        height: root.dense ? 94 : 120
                         radius: 15
                         color: collectionTap.containsMouse ? (root.dark ? "#303655" : "#eef0ff") : root.tile
                         border.color: collectionTap.containsMouse ? root.accent : (root.dark ? "#30354a" : "#dfe3ee")
                         Behavior on color { ColorAnimation { duration: 120 } }
                         Image {
-                            x: 16; y: 14
-                            width: 27; height: 27
+                            x: 16; y: root.dense ? 8 : 14
+                            width: root.dense ? 22 : 27; height: width
                             source: modelData.icon
                         }
                         Text {
@@ -405,7 +407,7 @@ Item {
                             font.pixelSize: 24
                         }
                         Text {
-                            x: 16; y: 52
+                            x: 16; y: root.dense ? 36 : 52
                             width: parent.width - 28
                             text: modelData.label
                             color: root.ink
@@ -414,7 +416,7 @@ Item {
                             elide: Text.ElideRight
                         }
                         Text {
-                            x: 16; y: 82
+                            x: 16; y: root.dense ? 64 : 82
                             width: parent.width - 28
                             text: modelData.detail
                             color: root.muted
@@ -438,7 +440,7 @@ Item {
             transformOrigin: Item.TopLeft
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("organize"))
-            spacing: 12
+            spacing: root.dense ? 6 : 12
             Heading { text: pageData.organize }
             Links { links: pageData.tools }
         }
@@ -449,7 +451,7 @@ Item {
             transformOrigin: Item.TopLeft
             scale: stack.previewScale(height)
             visible: (root.editing || pageData.sections.includes("restore")) && pageData.closed.length > 0
-            spacing: 12
+            spacing: root.dense ? 6 : 12
             Heading { text: pageData.closedTitle }
             Links { links: pageData.closed }
         }
@@ -473,9 +475,10 @@ Item {
             }
         }
         Repeater {
-            model: root.editing ? Object.keys(pageData.sectionNames) : []
+            model: Object.keys(pageData.sectionNames)
             delegate: Rectangle {
                 id: card
+                visible: root.editing
                 required property string modelData
                 readonly property int slot: root.draft.indexOf(modelData)
                 readonly property bool checked: !root.hiddenKeys.includes(modelData)

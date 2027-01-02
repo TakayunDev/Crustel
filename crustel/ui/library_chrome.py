@@ -275,12 +275,12 @@ def photo_style(dark):
     """
 
 
-def library_style(dark):
-    bg, surface, line, fg, hover, accent = (
-        ("#10121a", "#1b1e2b", "#303449", "#f1f3f9", "#2b3046", "#9da5ff") if dark else
-        ("#f7f8fc", "#ffffff", "#e3e6f2", "#182033", "#eaedfb", "#524bd4"))
+def library_style(dark, compact=False):
+    from crustel.ui.popup_menu import colors, menu_style
+    bg, surface, line, fg, hover, accent = colors(dark)
     return f"""
     #library, #library QWidget#libraryPage, #library QScrollArea {{background:{bg};}}
+    {menu_style(dark, compact, "#library QMenu")}
     #library QLabel {{background:transparent; color:{fg};}}
     #libraryRoom QListWidget {{background:{surface}; color:{fg}; border:1px solid {line}; border-radius:12px; padding:6px;}}
     #libraryRoom QListWidget::item {{padding:7px; border-radius:7px;}}
@@ -288,13 +288,22 @@ def library_style(dark):
     #libraryRoom QProgressBar {{background:{hover}; border:0; border-radius:3px;}}
     #libraryRoom QProgressBar::chunk {{background:#5853db; border-radius:3px;}}
     #library QLabel[section="true"] {{font-size:20px; font-weight:600;}}
-    #library QPushButton {{background:transparent; color:{fg}; border:0; padding:7px 12px; border-radius:10px;}}
-    #library #quickAccess QPushButton {{padding:5px 9px; font-weight:500; border-radius:5px;
+    #library QPushButton {{background:transparent; color:{fg}; border:0; padding:{4 if compact else 7}px 12px; border-radius:10px;}}
+    #library #quickAccess QPushButton {{padding:{2 if compact else 5}px 9px; font-weight:500; border-radius:5px;
         border-bottom:2px solid transparent;}}
     #library #quickAccess QPushButton:hover {{background:{hover}; color:{accent};}}
     #library #quickAccess QPushButton:checked {{background:{hover}; color:{accent};
         border-bottom:2px solid {accent};}}
     #library #homeGuide {{background:{hover}; border-radius:14px;}}
+    #library QFrame#summaryCard {{background:{surface}; border:1px solid {line}; border-radius:14px;}}
+    #library QWidget#summaryChart, #library QScrollArea#calendarScroll,
+    #library QScrollArea#calendarScroll > QWidget {{background:{surface}; color:{fg};}}
+    #library QWidget#summaryChart QToolTip {{background:{surface}; color:{fg}; border:1px solid {line}; padding:5px;}}
+    #library QLabel#summaryAccent {{color:{accent}; font-weight:600; padding:0 8px;}}
+    #library QLabel#stepBadge {{background:{hover}; color:{accent}; border-radius:14px; font-weight:700;}}
+    #library QPushButton#stepAction {{background:{hover}; color:{accent}; font-weight:600;}}
+    #library QPushButton#stepAction[primary="true"], #library QPushButton#stepAction:hover {{
+        background:#5853db; color:white;}}
     #library QPushButton:hover {{background:{hover}; color:{accent};}}
     #library QPushButton:disabled {{color:#9096b0;}}
     #library QPushButton:checked, #library QPushButton[primary="true"] {{background:#5853db; color:white;}}
@@ -306,14 +315,14 @@ def library_style(dark):
     #library QPushButton#mergePerson:enabled:pressed {{background:#3730a3;}}
     #library QPushButton#mergePerson:focus {{border-color:{"#d4d7ff" if dark else "#292375"};}}
     #library QPushButton#captionClose:hover {{background:#c42b1c;}}
-    #library QTabBar::tab {{padding:8px 16px; border:0; color:{fg}; margin:0 2px; border-radius:10px; background:transparent;}}
+    #library QTabBar::tab {{padding:{4 if compact else 8}px 16px; border:0; color:{fg}; margin:0 2px; border-radius:10px; background:transparent;}}
     #library QTabBar::tab:hover {{background:{hover};}}
     #library QTabBar::tab:selected {{background:{surface}; color:{accent}; font-weight:600;}}
     #library QPushButton#tabClose {{padding:0; font-size:17px;}}
     #library QComboBox, #library QLineEdit {{background:{surface}; color:{fg}; border:1px solid {line};
-        border-radius:10px; padding:7px 12px;}}
+        border-radius:10px; padding:{4 if compact else 7}px 12px;}}
     #library QComboBox {{padding-right:28px;}}
-    #library QLineEdit#globalSearch {{border-radius:22px; font-size:15px; padding:0 14px;}}
+    #library QLineEdit#globalSearch {{border-radius:{17 if compact else 22}px; font-size:15px; padding:0 14px;}}
     #library QLineEdit#globalSearch:focus {{border:1px solid {accent};}}
     #library QScrollBar:vertical {{width:7px; background:transparent; margin:0;}}
     #library QScrollBar::handle:vertical {{background:transparent; border-radius:3px; min-height:32px;}}

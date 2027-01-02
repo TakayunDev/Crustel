@@ -176,6 +176,10 @@ class SettingsDialog(QDialog, FolderControls):
         self.auto_analyze = QCheckBox(t("settings.auto_analyze"))
         self.auto_analyze.setChecked(settings.auto_analyze)
         form.addRow(self.auto_analyze)
+        self.compact_home = QCheckBox(t("settings.compact_home"))
+        self.compact_home.setChecked(self.launcher.preferences.value("home/compact", False, type=bool))
+        self.accepted.connect(lambda: self.launcher.set_home_compact(self.compact_home.isChecked()))
+        form.addRow(self.compact_home)
         if getattr(sys, "frozen", False) and MANIFEST.is_file():
             form.addRow(button(t("runtime.title"), lambda: configure(self)))
         self.cpu_limit, self.cpu_percent = self.limit_slider("settings.cpu_limit", 1, settings.cpu_percent)
@@ -507,6 +511,13 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             # Quick window can leave its previous surface on screen.
             self.showNormal()
         self.home_enabled = enabled
+        # Each layout keeps its own translation toggle when sharing the viewer.
+        if enabled:
+            self.pro_translate = self.viewer.translate_tags.isChecked()
+            self.viewer.translate_tags.setChecked(getattr(self, "home_translate", True))
+        else:
+            self.home_translate = self.viewer.translate_tags.isChecked()
+            self.viewer.translate_tags.setChecked(self.pro_translate)
         if native_switch:
             # Keep the exposed Qt Quick surface alive while Windows changes
             # the caption. QWidget.setWindowFlag would hide the entire window.
@@ -542,6 +553,9 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             self.library.frame.setVisible(not self.isMaximized())
             self.library.tick()
         else:
+            from crustel.ui.popup_menu import style_menu
+            for child in self.menuBar().findChildren(QMenu):
+                style_menu(child, None)
             self.library.remember()
             self.library.hide()
             self.library.frame.hide()
@@ -1127,6 +1141,14 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         if dialog.exec() == QDialog.Accepted:
             self.apply_settings(dialog.values())
         dialog.deleteLater()
+
+    def set_home_compact(self, enabled):
+        if self.preferences.value("home/compact", False, type=bool) == enabled:
+            return
+        self.preferences.setValue("home/compact", enabled)
+        for window in [self.library, *self.extra_windows]:
+            if window:
+                window.apply_density()
 
     def apply_settings(self, updated):
         if updated != self.settings:

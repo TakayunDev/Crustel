@@ -8,8 +8,9 @@ import json
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QListWidget, QListWidgetItem,
-                               QMenu, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
+                               QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
+from crustel.ui.popup_menu import SHADOW, popup_menu
 from crustel.core.i18n_manager import t
 from crustel.ui.qt_support import button, label, row
 
@@ -133,7 +134,7 @@ class QuickAccess(QWidget):
             b.setText(b.fontMetrics().elidedText(name, Qt.ElideRight, 165).replace("&", "&&"))
             b.setIcon(self.icon(key))
             b.setIconSize(QSize(18, 18))
-            b.setFixedHeight(36)
+            b.setFixedHeight(30 if self.library.compact else 36)
             b.setToolTip(key[7:] if key.startswith("folder:") else name)
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
@@ -205,10 +206,13 @@ class QuickAccess(QWidget):
 
     def popup(self, anchor, menu):
         menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        point = anchor.mapToGlobal(anchor.rect().bottomRight())
+        point.setX(point.x() + 1 + SHADOW - menu.sizeHint().width())
+        point.setY(point.y() + 5 - SHADOW)
+        menu.popup(point)
 
     def show_overflow(self):
-        menu = QMenu(self)
+        menu = popup_menu(self)
         for key, b in self.buttons.items():
             if b.isHidden():
                 action = menu.addAction(b.icon(), self.name(key))
@@ -218,7 +222,7 @@ class QuickAccess(QWidget):
         self.popup(self.overflow, menu)
 
     def remove_menu(self, key):
-        menu = QMenu(self)
+        menu = popup_menu(self)
         menu.addAction(t("home.unpin"), lambda: self.remove(key))
         self.popup(self.buttons[key], menu)
 
@@ -240,13 +244,15 @@ class QuickAccess(QWidget):
             menu.addAction(t("home.pin"), pin)
 
     def add_menu(self):
-        menu = QMenu(self)
+        menu = popup_menu(self)
         self.pin_action(menu, self.library.active.page)
         for key in OPTIONS:
             if key not in self.order:
                 action = menu.addAction(self.icon(key), self.name(key))
                 action.triggered.connect(lambda checked=False, k=key: self.persist(self.order + [k]))
-        menu.addAction(t("home.edit_access"), self.edit_items)
+        if menu.actions():
+            menu.addSeparator()
+        menu.addAction(self.edit.icon(), t("home.edit_access"), self.edit_items)
         self.popup(self.add, menu)
 
     def populate(self, order):

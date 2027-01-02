@@ -1,4 +1,6 @@
 {
+  "home.avatar_breakdown": "アバター別の写真数",
+  "settings.compact_home": "コンパクト表示（ホームレイアウト）",
   "home.edit_access": "クイックアクセスを編集",
   "home.pin": "クイックアクセスに追加",
   "home.unpin": "クイックアクセスから外す",
@@ -60,7 +62,9 @@
   "home.merge_unnamed": "名前を空欄にすると、未命名のまま顔を1つのグループにまとめます。",
   "home.no_merge_target": "統合できる他の人物がいません。",
   "home.cover": "カバー写真を選ぶ",
-  "home.month_count": "月別の撮影枚数",
+  "home.fewer_photos": "少",
+  "home.more_photos": "多",
+  "home.daily_count": "日別の撮影枚数",
   "home.subset": "写真",
   "home.manage": "アバターを整理",
   "home.pending": "未分類 {n} 枚",

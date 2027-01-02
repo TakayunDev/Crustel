@@ -1,4 +1,6 @@
 {
+  "home.avatar_breakdown": "Fotos nach Avatar",
+  "settings.compact_home": "Kompaktansicht (Startseitenlayout)",
   "home.edit_access": "Schnellzugriff bearbeiten",
   "home.pin": "An Schnellzugriff anheften",
   "home.unpin": "Aus Schnellzugriff entfernen",
@@ -60,7 +62,9 @@
   "home.merge_unnamed": "Ohne Namen werden die Gesichter zu einer unbenannten Gruppe zusammengefasst.",
   "home.no_merge_target": "Keine weiteren Personen verfügbar.",
   "home.cover": "Titelbild wählen",
-  "home.month_count": "Fotos pro Monat",
+  "home.fewer_photos": "Weniger",
+  "home.more_photos": "Mehr",
+  "home.daily_count": "Fotos pro Tag",
   "home.subset": "Fotos",
   "home.manage": "Avatare ordnen",
   "home.pending": "{n} unsortiert",
