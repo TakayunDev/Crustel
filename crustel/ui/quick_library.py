@@ -78,7 +78,7 @@ def check_components():
     """Verify both the bundled QML files and their Qt imports on the release runner."""
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     engine = QQmlEngine()
-    for filename in ("Home.qml", "Profile.qml", "Faces.qml", "Gallery.qml"):
+    for filename in ("Home.qml", "Profile.qml", "Faces.qml", "Gallery.qml", "SlideshowView.qml"):
         component = QQmlComponent(engine, QUrl.fromLocalFile(str(QML_DIR / filename)))
         if not component.isReady():
             raise RuntimeError(component.errorString())
@@ -92,9 +92,14 @@ class QuickSection(QQuickWidget):
             self.last_click = (event.globalPosition(), monotonic())
         super().mouseReleaseEvent(event)
 
-    def __init__(self, library, source, data, images, callback):
+    def __init__(self, library, source, data, images, callback, *, slideshow=None):
         super().__init__(library.body.parentWidget())
         self.home_scroll = library.scroll if source == "Home.qml" else None
+        self.slideshow = slideshow
+        if slideshow is not None:
+            slideshow.setParent(self)
+            self.rootContext().setContextProperty("slideshow", slideshow)
+            self.destroyed.connect(slideshow.dispose)
         self.setResizeMode(QQuickWidget.SizeRootObjectToView)
         self.setMinimumWidth(0)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -130,11 +135,20 @@ class QuickSection(QQuickWidget):
         cancel_jobs(self.jobs)
         self.jobs.clear()
         root = self.rootObject()
-        if root.property("heroIndex") >= len(data["heroes"]):
-            root.setProperty("heroIndex", 0)
         self._callback = callback
         self.rootContext().setContextProperty("pageData", data)
         self.load_art(root, images, tasks)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.slideshow is not None:
+            self.slideshow.refresh_timer()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.slideshow is not None and not self.slideshow.fullscreen:
+            self.slideshow.timer.stop()
+            self.slideshow.hovered = False
 
     def sizeHint(self):
         return QSize(500, self.minimumHeight())
@@ -159,9 +173,19 @@ class QuickSection(QQuickWidget):
             self._callback(key, mode)
 
     def refresh_palette(self):
-        dark = QGuiApplication.palette().color(QPalette.Window).lightness() < 128
-        self.rootObject().setProperty("dark", dark)
-        self.setClearColor(QColor("#10121a" if dark else "#f7f8fc"))
+        palette = QGuiApplication.palette()
+        dark = palette.color(QPalette.Window).lightness() < 128
+        from crustel.ui.popup_menu import colors
+        bg, surface, border, ink, hover, accent = colors(dark)
+        root = self.rootObject()
+        root.setProperty("dark", dark)
+        for name, value in dict(ink=ink, muted=palette.color(QPalette.PlaceholderText).name(),
+                                accent=accent, tile=surface, background=bg, line=border,
+                                hoverColor=hover, primary=palette.highlight().color().name(),
+                                selectedInk=palette.highlightedText().color().name()).items():
+            if root.property(name) is not None:
+                root.setProperty(name, QColor(value))
+        self.setClearColor(QColor(bg))
 
     def load_art(self, item, images, tasks):
         if isinstance(item, Artwork):
@@ -181,6 +205,29 @@ class QuickSection(QQuickWidget):
 def cancel_jobs(jobs, *_):
     for job in jobs:
         job.cancel()
+
+
+class GalleryThumbnails:
+    """A byte-limited LRU shared by gallery instances within one launcher."""
+    def __init__(self, byte_limit=96 * 1024 * 1024):
+        self.items = OrderedDict()
+        self.byte_limit = byte_limit
+        self.bytes = 0
+
+    def get(self, key):
+        if key in self.items:
+            self.items.move_to_end(key)
+            return self.items[key]
+
+    def put(self, key, image):
+        old = self.items.pop(key, None)
+        if old is not None:
+            self.bytes -= old.sizeInBytes()
+        self.items[key] = image
+        self.bytes += image.sizeInBytes()
+        while self.bytes > self.byte_limit:
+            _, old = self.items.popitem(last=False)
+            self.bytes -= old.sizeInBytes()
 
 
 class QuickGallery(QuickSection):
@@ -211,7 +258,11 @@ class QuickGallery(QuickSection):
         from crustel.core.i18n_manager import t
         self.files = files
         self.library = library
-        self.thumbnails = OrderedDict()
+        tasks = library.host.tasks
+        if not hasattr(tasks, "gallery_thumbnails"):
+            tasks.gallery_thumbnails = GalleryThumbnails()
+        self.thumbnails = tasks.gallery_thumbnails
+        self.cache_revision = library.viewer.scan_id
         self.days = []
         info = library.viewer.collection.info
         if page.order != 2:
@@ -223,7 +274,7 @@ class QuickGallery(QuickSection):
                     last = day
         else:
             self.days.append((0, ""))
-        super().__init__(library, "Gallery.qml", dict(zoom=page.zoom, favorite=t("memory.favorites")),
+        super().__init__(library, "Gallery.qml", dict(zoom=page.zoom, favorite=t("memory.favorites"), similar=t("home.similar")),
                          {}, callback)
         self.setMinimumHeight(270)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -259,24 +310,27 @@ class QuickGallery(QuickSection):
         if not 0 <= number < len(self.files):
             return
         path = self.files[number]
-        if path in self.thumbnails:
-            self.thumbnails.move_to_end(path)
-            item.receive(self.thumbnails[path])
+        key = (self.cache_revision, path)
+        cached = self.thumbnails.get(key)
+        if cached is not None:
+            item.receive(cached)
             return
 
         def loaded(image):
+            if image is not None and not image.isNull():
+                self.thumbnails.put(key, image)
             if not isValid(item) or item.request_token is not token:
                 return
             item.jobs.clear()
-            if image is None:
-                return
-            self.thumbnails[path] = image
-            if len(self.thumbnails) > 64:
-                self.thumbnails.popitem(last=False)
-            item.receive(image)
+            if image is not None:
+                item.receive(image)
 
         def start():
-            if item.request_token is not token:
+            if not isValid(item) or item.request_token is not token:
+                return
+            cached = self.thumbnails.get(key)
+            if cached is not None:
+                item.receive(cached)
                 return
             tasks = self.library.host.tasks
             job = tasks.run(partial(decode, path, 480), loaded, lambda error: loaded(None), executor=tasks.thumbnails)

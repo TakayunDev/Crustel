@@ -5,8 +5,8 @@
 import sys
 
 from PySide6.QtCore import QRectF, Qt, QEvent, QMargins, QRect, QTimer
-from PySide6.QtGui import QGuiApplication, QPalette
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QSizePolicy
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
+from PySide6.QtWidgets import QApplication, QWidget, QHBoxLayout, QSizePolicy
 
 from crustel.core.i18n_manager import t
 from crustel.ui.analysis_panes import CaptionButton
@@ -258,9 +258,9 @@ class ResizeFrame(QWidget):
 
 
 def photo_style(dark):
-    bg, fg, hover, accent = (
-        ("#10121a", "#f1f3f9", "#2b3046", "#9da5ff") if dark else
-        ("#f7f8fc", "#182033", "#eaedfb", "#524bd4"))
+    from crustel.ui.popup_menu import colors
+    bg, _, _, fg, hover, accent = colors(dark)
+    primary = QApplication.palette().highlight().color().name()
     return f"""
     QGroupBox {{background:{bg}; border:0; margin:0; padding:0;}}
     QLabel, QCheckBox {{background:transparent; color:{fg};}}
@@ -270,14 +270,36 @@ def photo_style(dark):
     QPushButton:disabled {{color:#858da5;}}
     QPushButton#photoLike, QPushButton#photoClose {{font-size:21px; padding:2px 9px;}}
     QPushButton#photoLike {{color:#e55782;}}
+    QPushButton#photoSimilar {{background:{primary}; color:white; font-weight:600; padding:8px 14px;}}
+    QPushButton#photoSimilar:hover {{background:{primary}; color:white; border:1px solid {accent};}}
+    QPushButton#photoSimilar:disabled {{background:{hover}; color:#858da5;}}
     QPushButton[photoArrow="true"] {{font-size:23px; min-width:32px; padding:2px; background:{hover};}}
-    QPushButton[photoArrow="true"]:hover {{color:{fg}; background:#5853db;}}
+    QPushButton[photoArrow="true"]:hover {{color:white; background:{primary};}}
     """
+
+
+def quiet_library_colors(surface, border, primary):
+    """Keep theme brightness but reduce saturation of larger content surfaces."""
+    def neutralize(value, amount):
+        color = QColor(value)
+        luminance = .2126 * color.redF() + .7152 * color.greenF() + .0722 * color.blueF()
+        return QColor.fromRgbF(*(channel * amount + luminance * (1 - amount)
+                                 for channel in (color.redF(), color.greenF(), color.blueF())))
+
+    card = neutralize(surface, .22)
+    outline = neutralize(border, .35)
+    accent = QColor(primary)
+    hover = QColor.fromRgbF(*(a * .92 + b * .08 for a, b in
+                             zip(card.getRgbF()[:3], accent.getRgbF()[:3])))
+    return card.name(), outline.name(), hover.name()
 
 
 def library_style(dark, compact=False):
     from crustel.ui.popup_menu import colors, menu_style
     bg, surface, line, fg, hover, accent = colors(dark)
+    primary = QApplication.palette().highlight().color().name()
+    muted = QApplication.palette().color(QPalette.PlaceholderText).name()
+    quiet_surface, quiet_border, quiet_hover = quiet_library_colors(surface, line, primary)
     return f"""
     #library, #library QWidget#libraryPage, #library QScrollArea {{background:{bg};}}
     {menu_style(dark, compact, "#library QMenu")}
@@ -286,7 +308,7 @@ def library_style(dark, compact=False):
     #libraryRoom QListWidget::item {{padding:7px; border-radius:7px;}}
     #libraryRoom QListWidget::item:selected {{background:{hover}; color:{accent};}}
     #libraryRoom QProgressBar {{background:{hover}; border:0; border-radius:3px;}}
-    #libraryRoom QProgressBar::chunk {{background:#5853db; border-radius:3px;}}
+    #libraryRoom QProgressBar::chunk {{background:{primary}; border-radius:3px;}}
     #library QLabel[section="true"] {{font-size:20px; font-weight:600;}}
     #library QPushButton {{background:transparent; color:{fg}; border:0; padding:{4 if compact else 7}px 12px; border-radius:10px;}}
     #library #quickAccess QPushButton {{padding:{2 if compact else 5}px 9px; font-weight:500; border-radius:5px;
@@ -304,24 +326,53 @@ def library_style(dark, compact=False):
         border:0; border-bottom:1px solid {line}; padding:8px 12px; font-weight:600;}}
     #library QTreeWidget#mergeCandidates QHeaderView::section:hover {{background:{hover}; color:{accent};}}
     #library QFrame#summaryCard {{background:{surface}; border:1px solid {line}; border-radius:14px;}}
+    #library QFrame#avatarDetailsPanel {{background:{surface}; border:1px solid {line}; border-radius:12px;}}
+    #library QSplitter#avatarDetailsSplit::handle {{background:transparent; width:6px;}}
     #library QWidget#summaryChart, #library QScrollArea#calendarScroll,
     #library QScrollArea#calendarScroll > QWidget {{background:{surface}; color:{fg};}}
     #library QWidget#summaryChart QToolTip {{background:{surface}; color:{fg}; border:1px solid {line}; padding:5px;}}
+    #library QFrame#summaryCard[quiet="true"] {{
+        background:{quiet_surface}; border:1px solid {quiet_border};
+    }}
+    #library QFrame#summaryCard[quiet="true"] QWidget#summaryChart,
+    #library QFrame#summaryCard[quiet="true"] QScrollArea#calendarScroll,
+    #library QFrame#summaryCard[quiet="true"] QScrollArea#calendarScroll > QWidget {{
+        background:{quiet_surface}; color:{fg};
+    }}
+    #library QListView#personMergeGrid {{
+        background:{quiet_surface}; alternate-background-color:{quiet_hover};
+        border:1px solid {quiet_border}; border-radius:12px;
+        selection-background-color:{quiet_hover}; selection-color:{fg};
+    }}
+    #library QListView#personMergeGrid::item:selected,
+    #library QListView#personMergeGrid::item:hover {{background:transparent; color:{fg};}}
+
     #library QLabel#summaryAccent {{color:{accent}; font-weight:600; padding:0 8px;}}
     #library QLabel#stepBadge {{background:{hover}; color:{accent}; border-radius:14px; font-weight:700;}}
     #library QPushButton#stepAction {{background:{hover}; color:{accent}; font-weight:600;}}
     #library QPushButton#stepAction[primary="true"], #library QPushButton#stepAction:hover {{
-        background:#5853db; color:white;}}
+        background:{primary}; color:white;}}
     #library QPushButton:hover {{background:{hover}; color:{accent};}}
     #library QPushButton:disabled {{color:#9096b0;}}
-    #library QPushButton:checked, #library QPushButton[primary="true"] {{background:#5853db; color:white;}}
+    #library QPushButton:checked, #library QPushButton[primary="true"] {{background:{primary}; color:white;}}
+    #library #avatarModeBar QPushButton {{
+        background:transparent; color:{muted}; font-size:14px; font-weight:600;
+        border:0; border-bottom:3px solid transparent; border-radius:0;
+        padding:{4 if compact else 7}px 6px;
+    }}
+    #library #avatarModeBar QPushButton:hover {{background:transparent; color:{accent};}}
+    #library #avatarModeBar QPushButton:checked {{
+        background:transparent; color:{accent}; border-bottom:3px solid {accent};
+    }}
+    #library #avatarModeBar QPushButton:disabled {{color:#9096b0;}}
+
     #library QPushButton#mergePerson {{font-size:15px; font-weight:700; padding:8px 20px;
-        border:2px solid transparent; border-radius:12px;}}
-    #library QPushButton#mergePerson:disabled {{background:{hover}; color:{"#bcc2db" if dark else "#59617a"};
-        border-color:{line};}}
-    #library QPushButton#mergePerson:enabled:hover {{background:#4841c7;}}
-    #library QPushButton#mergePerson:enabled:pressed {{background:#3730a3;}}
-    #library QPushButton#mergePerson:focus {{border-color:{"#d4d7ff" if dark else "#292375"};}}
+        background:{quiet_hover}; color:{fg}; border:2px solid {accent}; border-radius:12px;}}
+    #library QPushButton#mergePerson:disabled {{background:{quiet_surface}; color:{muted};
+        border-color:{quiet_border};}}
+    #library QPushButton#mergePerson:enabled:hover {{background:{quiet_surface}; color:{accent};}}
+    #library QPushButton#mergePerson:enabled:pressed {{background:{quiet_hover};}}
+    #library QPushButton#mergePerson:focus {{border-color:{primary};}}
     #library QPushButton#captionClose:hover {{background:#c42b1c;}}
     #library QTabBar::tab {{padding:{4 if compact else 8}px 16px; border:0; color:{fg}; margin:0 2px; border-radius:10px; background:transparent;}}
     #library QTabBar::tab:hover {{background:{hover};}}
@@ -329,7 +380,20 @@ def library_style(dark, compact=False):
     #library QPushButton#tabClose {{padding:0; font-size:17px;}}
     #library QComboBox, #library QLineEdit {{background:{surface}; color:{fg}; border:1px solid {line};
         border-radius:10px; padding:{4 if compact else 7}px 12px;}}
+    #library QComboBox#mergeDirection, #library QLineEdit#mergeSearch, #library QLineEdit#mergeName {{
+        background:{quiet_surface}; border-color:{quiet_border}; color:{fg};
+    }}
     #library QComboBox {{padding-right:28px;}}
+    #library QPushButton#dateFilter {{background:{surface}; color:{fg}; border:1px solid {line};
+        border-radius:10px; padding:{4 if compact else 7}px 8px; text-align:left;}}
+    #library QPushButton#dateFilter:hover, #library QPushButton#dateFilter:focus {{
+        border-color:{accent}; color:{accent};}}
+    #library #dateRangePopup {{background:{surface}; border:1px solid {line}; border-radius:12px;}}
+    #library #libraryRangeCalendar QWidget {{background:{surface}; color:{fg};}}
+    #library #libraryRangeCalendar QWidget#qt_calendar_navigationbar {{background:{hover}; border-radius:8px;}}
+    #library #libraryRangeCalendar QToolButton {{background:transparent; color:{fg}; padding:6px; border:0; border-radius:7px;}}
+    #library #libraryRangeCalendar QToolButton:hover {{background:{surface}; color:{accent};}}
+    #library #libraryRangeCalendar QAbstractItemView {{background:{surface}; border:0; outline:none;}}
     #library QLineEdit#globalSearch {{border-radius:{17 if compact else 22}px; font-size:15px; padding:0 14px;}}
     #library QLineEdit#globalSearch:focus {{border:1px solid {accent};}}
     #library QScrollBar:vertical {{width:7px; background:transparent; margin:0;}}

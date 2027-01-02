@@ -4,11 +4,14 @@
 """Library bookmarks, shown below the global search box."""
 import base64
 import json
+from functools import partial
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QListWidget, QListWidgetItem,
+from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QApplication, QAbstractItemView, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton,
                                QSizePolicy, QToolTip, QVBoxLayout, QWidget)
+
+from shiboken6 import isValid
 
 from crustel.ui.popup_menu import SHADOW, popup_menu
 from crustel.core.i18n_manager import t
@@ -48,6 +51,46 @@ def collection_icon(key):
     return "data:image/svg+xml;base64," + base64.b64encode(svg(key, COLORS[key])).decode()
 
 
+RAIL_DRAG = "application/x-crustel-quick-access"
+
+
+class RailButton(QPushButton):
+    """Keep ordinary clicks while allowing a drag to reorder the rail."""
+    def __init__(self, key, callback):
+        super().__init__()
+        self.key = key
+        self.press = None
+        self.setAutoDefault(False)
+        self.clicked.connect(lambda checked=False: callback())
+
+    def mousePressEvent(self, event):
+        self.press = event.position().toPoint() if event.button() == Qt.LeftButton else None
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self.press is not None and event.buttons() & Qt.LeftButton
+                and (event.position().toPoint() - self.press).manhattanLength() >= QApplication.startDragDistance()):
+            hotspot = self.press
+            self.press = None
+            self.setDown(False)
+            mime = QMimeData()
+            mime.setData(RAIL_DRAG, self.key.encode("utf-8"))
+            drag = QDrag(self)
+            drag.setMimeData(mime)
+            drag.setPixmap(self.grab())
+            drag.setHotSpot(hotspot)
+            drag.exec(Qt.MoveAction)
+            if isValid(drag):
+                drag.deleteLater()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self.press = None
+        super().mouseReleaseEvent(event)
+
+
 class QuickAccess(QWidget):
     def __init__(self, library):
         super().__init__(library)
@@ -61,6 +104,10 @@ class QuickAccess(QWidget):
         box.setSpacing(4)
         box.addStretch()
         self.buttons = {}
+        self.person_icons = {}
+        self.icon_jobs = {}
+        self.drop_x = None
+        self.setAcceptDrops(True)
         self.overflow = button("»", self.show_overflow)
         self.add = button("＋", self.add_menu)
         self.edit = button("", self.edit_items)
@@ -116,6 +163,8 @@ class QuickAccess(QWidget):
         return self.library.caption(Page(key))
 
     def icon(self, key):
+        if key in self.person_icons:
+            return self.person_icons[key][1]
         kind = "people" if key.startswith("person:") else "folders" if key.startswith("folder:") else key
         pixmap = QPixmap()
         color = COLORS.get(kind, self.palette().windowText().color().name())
@@ -128,12 +177,14 @@ class QuickAccess(QWidget):
             b.hide()
             b.deleteLater()
         self.buttons.clear()
+        self.person_icons = {k: v for k, v in self.person_icons.items() if k in self.order}
+        self.icon_jobs = {k: v for k, v in self.icon_jobs.items() if k in self.order}
         for key in self.order:
             name = self.name(key)
-            b = button("", lambda k=key: self.open(k))
+            b = RailButton(key, lambda k=key: self.open(k))
             b.setText(b.fontMetrics().elidedText(name, Qt.ElideRight, 165).replace("&", "&&"))
             b.setIcon(self.icon(key))
-            b.setIconSize(QSize(18, 18))
+            b.setIconSize(QSize(22, 22) if key.startswith("person:") else QSize(18, 18))
             b.setFixedHeight(30 if self.library.compact else 36)
             b.setToolTip(key[7:] if key.startswith("folder:") else name)
             b.setCheckable(True)
@@ -142,6 +193,8 @@ class QuickAccess(QWidget):
             b.customContextMenuRequested.connect(lambda pos, k=key: self.remove_menu(k))
             self.layout().insertWidget(len(self.buttons), b)
             self.buttons[key] = b
+            if key.startswith("person:"):
+                self.request_person_icon(key)
         self.edit.setIcon(self.icon("edit"))
         self.overflow.setToolTip(t("home.shortcuts"))
         self.add.setToolTip(t("home.pin"))
@@ -151,6 +204,125 @@ class QuickAccess(QWidget):
         self.cancel.setText(t("common.cancel"))
         self.save.setText(t("common.save"))
         self.sync()
+
+    def request_person_icon(self, key):
+        group = int(key.split(":", 1)[1])
+        albums = self.library.pane.face_groups
+        if group not in albums or not albums[group][1]:
+            self.person_icons.pop(key, None)
+            self.icon_jobs.pop(key, None)
+            self.buttons[key].setIcon(self.icon(key))
+            return
+        source = self.library.portrait(group)
+        cached = self.person_icons.get(key)
+        if cached and cached[0] == source:
+            self.buttons[key].setIcon(cached[1])
+            return
+        if key in self.icon_jobs and self.icon_jobs[key][0] == source:
+            return
+        self.person_icons.pop(key, None)
+        self.buttons[key].setIcon(self.icon(key))
+        token = object()
+        self.icon_jobs[key] = (source, token)
+        from crustel.ui.quick_library import load_thumbnail
+
+        def loaded(image):
+            if not isValid(self) or self.icon_jobs.get(key) != (source, token):
+                return
+            self.icon_jobs.pop(key, None)
+            if key not in self.buttons or image is None or image.isNull():
+                return
+            pixmap = QPixmap(48, 48)
+            pixmap.fill(Qt.transparent)
+            scaled = QPixmap.fromImage(image).scaled(48, 48, Qt.KeepAspectRatioByExpanding,
+                                                     Qt.SmoothTransformation)
+            with QPainter(pixmap) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                mask = QPainterPath()
+                mask.addRoundedRect(QRectF(0, 0, 48, 48), 10, 10)
+                painter.setClipPath(mask)
+                painter.drawPixmap((48 - scaled.width()) // 2, (48 - scaled.height()) // 2, scaled)
+            pixmap.setDevicePixelRatio(2)
+            icon = QIcon(pixmap)
+            self.person_icons[key] = (source, icon)
+            self.buttons[key].setIcon(icon)
+            for i in range(self.items.count()):
+                item = self.items.item(i)
+                if item.data(Qt.UserRole) == key:
+                    item.setIcon(icon)
+
+        tasks = self.library.host.tasks
+        tasks.run(partial(load_thumbnail, source, 48), loaded, lambda error: loaded(None),
+                  executor=tasks.thumbnails)
+
+    def drag_key(self, event):
+        if not event.mimeData().hasFormat(RAIL_DRAG):
+            return None
+        try:
+            key = bytes(event.mimeData().data(RAIL_DRAG)).decode("utf-8")
+        except UnicodeError:
+            return None
+        return key if key in self.buttons and event.source() in (None, self.buttons[key]) else None
+
+    def drop_position(self, key, x):
+        order = [k for k in self.order if k != key]
+        visible = [(k, b) for k, b in self.buttons.items() if k != key and not b.isHidden()]
+        for k, b in visible:
+            if x < b.geometry().center().x():
+                return order.index(k), b.geometry().left() - 2
+        if visible:
+            k, b = visible[-1]
+            return order.index(k) + 1, b.geometry().right() + 2
+        return self.order.index(key), self.buttons[key].geometry().left()
+
+    def move_key(self, key, index):
+        if key not in self.order:
+            return
+        order = [k for k in self.order if k != key]
+        order.insert(index, key)
+        if order != self.order:
+            self.persist(order)
+
+    def dragEnterEvent(self, event):
+        if self.drag_key(event):
+            event.setDropAction(Qt.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        key = self.drag_key(event)
+        if key:
+            _, self.drop_x = self.drop_position(key, event.position().x())
+            self.update()
+            event.setDropAction(Qt.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.drop_x = None
+        self.update()
+        event.accept()
+
+    def dropEvent(self, event):
+        key = self.drag_key(event)
+        self.drop_x = None
+        self.update()
+        if key:
+            index, _ = self.drop_position(key, event.position().x())
+            event.setDropAction(Qt.MoveAction)
+            event.accept()
+            QTimer.singleShot(0, self, lambda: self.move_key(key, index))
+        else:
+            event.ignore()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.drop_x is not None:
+            with QPainter(self) as painter:
+                painter.setPen(QPen(self.palette().highlight().color(), 3, Qt.SolidLine, Qt.RoundCap))
+                painter.drawLine(self.drop_x, 4, self.drop_x, self.height() - 4)
 
     @staticmethod
     def pin_key(page):

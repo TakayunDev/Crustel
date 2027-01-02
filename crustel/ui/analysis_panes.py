@@ -1648,16 +1648,18 @@ class ClassifierPane(WorkerPane):
         self.face_strip.itemDelegate().edit_avatar(
             self.face_strip.images.index(row), self.avatar_name(group), partial(self.save_avatar_name, albums, group))
 
-    def save_avatar_name(self, albums, group, name):
+    def save_avatar_name(self, albums, group, name, *, preserve_details=None):
         if (albums is not self.face_groups or group not in albums
                 or not self.run_btn.isEnabled() or self.face_load_job is not None or name == self.avatar_name(group)):
             return
         was_custom = self.has_custom_avatar_name(group)
         try:
-            face_groups.rename_avatar(self.settings, group, name)
+            face_groups.rename_avatar(self.settings, group, name, preserve_details=preserve_details)
         except Exception as error:
             self.face_error(error)
             return
+        if preserve_details is not None:
+            albums.avatar_details[group] = dict(preserve_details)
         if name:
             albums.avatar_names[group] = name
         else:

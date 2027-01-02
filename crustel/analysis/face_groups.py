@@ -121,6 +121,7 @@ class Albums(dict):
         self.covers = {}
         self.pins = {}
         self.avatar_names = {}
+        self.avatar_details = {}
         self.representatives = {}
         self.added = {}
         self.stamps = {}
@@ -144,6 +145,7 @@ class Albums(dict):
                 paths.remove(path)
         if face is None or not paths:
             self.avatar_names.pop(group, None)
+            self.avatar_details.pop(group, None)
             del self[group]
             self.covers.pop(group, None)
         self.vectors = None
@@ -160,6 +162,7 @@ class Albums(dict):
             self[source][1].remove(path)
             if not self[source][1]:
                 self.avatar_names.pop(source, None)
+                self.avatar_details.pop(source, None)
                 del self[source]
         cover = (path, face.box)
         self.covers[source].remove(cover)
@@ -189,6 +192,7 @@ class Albums(dict):
         for group in sources:
             self.pins.pop(group, None)
             self.avatar_names.pop(group, None)
+            self.avatar_details.pop(group, None)
             del self[group]
             self.covers.pop(group, None)
         self[target] = self[target][0], paths
@@ -203,6 +207,8 @@ def schema(db):
                "stamp INTEGER, group_id INTEGER, PRIMARY KEY(model,path))")
     db.execute("CREATE TABLE IF NOT EXISTS names (group_id INTEGER PRIMARY KEY, name TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS avatar_names (group_id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS avatar_group_details (group_id INTEGER PRIMARY KEY, "
+               "original TEXT NOT NULL, features TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS images (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                "model TEXT, path TEXT, size INTEGER, stamp INTEGER, face_count INTEGER, UNIQUE(model,path))")
     db.execute("CREATE TABLE IF NOT EXISTS face_rescans (image_id INTEGER PRIMARY KEY "
@@ -315,6 +321,7 @@ def _next_group_id(db):
     return db.execute("SELECT coalesce(max(group_id),0)+1 FROM "
                       "(SELECT group_id FROM members UNION ALL SELECT group_id FROM names "
                       "UNION ALL SELECT group_id FROM avatar_names "
+                      "UNION ALL SELECT group_id FROM avatar_group_details "
                       "UNION ALL SELECT group_id FROM faces)").fetchone()[0]
 
 
@@ -506,6 +513,10 @@ def albums(settings):
         names = dict(db.execute("SELECT group_id,name FROM names"))
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='avatar_names'").fetchone():
             result.avatar_names = dict(db.execute("SELECT group_id,name FROM avatar_names"))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='avatar_group_details'").fetchone():
+            result.avatar_details = {g: dict(original=original, features=features)
+                                     for g, original, features in db.execute(
+                                         "SELECT group_id,original,features FROM avatar_group_details")}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='face_pins'").fetchone():
             result.pins = dict(db.execute("SELECT p.group_id,face_id FROM face_pins p "
                                           "JOIN faces f ON f.id=p.face_id AND f.group_id=p.group_id"))
@@ -705,7 +716,7 @@ def delete_faces(settings, group, face=None):
             db.execute("INSERT OR IGNORE INTO face_rescans VALUES (?)", (image_id,))
             db.execute("DELETE FROM members WHERE model=? AND path=(SELECT path FROM images WHERE id=?)",
                        (model, image_id))
-        for table in ("names", "avatar_names"):
+        for table in ("names", "avatar_names", "avatar_group_details"):
             db.execute(f"DELETE FROM {table} WHERE group_id=? AND NOT EXISTS "
                        "(SELECT 1 FROM faces WHERE group_id=?) AND NOT EXISTS "
                        "(SELECT 1 FROM members WHERE group_id=?)", (group, group, group))
@@ -794,14 +805,29 @@ def split_avatar(settings, albums, group, selected):
     return distribute_faces(settings, albums, group, [selected]).targets[0]
 
 
-def distribute_faces(settings, albums, group, batches, destination=None, *, destinations=None):
-    """Move disjoint selections atomically. Only reviewed redistribution may empty a group."""
+def unclassify_avatar_faces(settings, albums, group, selected):
+    """Keep the person, but return selected faces to that person's unclassified avatar."""
+    return distribute_faces(settings, albums, group, [selected], unclassified=True)
+
+
+def distribute_faces(settings, albums, group, batches, destination=None, *, destinations=None, unclassified=False):
+    """Move disjoint selections atomically; reviewed moves and unclassification may empty a group."""
     batches = [set(batch) for batch in batches]
     ids = set().union(*batches)
+    if unclassified:
+        person = name_key(albums[group][0])
+        if (not person or matching.unsorted(albums.avatar_names.get(group, ""))
+                or len(batches) != 1 or destination is not None or destinations is not None):
+            raise ValueError("Select faces from a classified avatar of a named person.")
+        target = next((g for g, (name, _) in albums.items()
+                       if g != group and name_key(name) == person
+                       and matching.unsorted(albums.avatar_names.get(g, ""))), None)
+        if target is not None:
+            destinations = (target,)
     expected = {f.id: (f.image_id, *f.box) for path in albums[group][1]
                 for f in albums.faces.get(path, ()) if f.group == group}
     if (not ids or not all(batches) or len(ids) != sum(map(len, batches))
-            or not ids <= expected.keys() or (ids == expected.keys() and destinations is None)):
+            or not ids <= expected.keys() or (ids == expected.keys() and destinations is None and not unclassified)):
         raise ValueError("Select some but not all faces in the group.")
     model = _face_model(settings)
     path = database(settings.cache_path())
@@ -815,12 +841,19 @@ def distribute_faces(settings, albums, group, batches, destination=None, *, dest
         saved = db.execute("SELECT name FROM names WHERE group_id=?", (group,)).fetchone()
         if (saved or ("",))[0] != name or any(current.get(fid) != box for fid, box in expected.items()):
             raise ValueError("Face group changed. Reload the library and try again.")
+        if unclassified:
+            alias = db.execute("SELECT name FROM avatar_names WHERE group_id=?", (group,)).fetchone()
+            if (alias or ("",))[0] != albums.avatar_names.get(group, ""):
+                raise ValueError("Avatar changed. Reload the library and try again.")
         create = destination is None and destinations is None
         if create:
             first = _next_group_id(db)
             targets = tuple(range(first, first + len(batches)))
             if name:
                 db.executemany("INSERT INTO names VALUES (?,?)", ((g, name) for g in targets))
+            if unclassified:
+                from crustel.core.i18n_manager import t
+                db.execute("INSERT INTO avatar_names VALUES (?,?)", (targets[0], t("faces.unsorted")))
         else:
             targets = tuple(destinations) if destinations is not None else (destination,)
             if len(targets) != len(batches) or len(set(targets)) != len(targets) or not name_key(name):
@@ -856,7 +889,7 @@ class AvatarRedo(NamedTuple):
 
 def _avatar_metadata(db):
     return {table: db.execute(f"SELECT * FROM {table} WHERE group_id IN chosen ORDER BY group_id").fetchall()
-            for table in ("names", "avatar_names", "face_pins")}
+            for table in ("names", "avatar_names", "avatar_group_details", "face_pins")}
 
 
 def _redo_signature(db, model):
@@ -878,9 +911,10 @@ def redo_avatar_edit(settings, undo, redo):
             raise ValueError("Face groups changed. Reload the library and try again.")
         db.executemany("UPDATE faces SET group_id=? WHERE id=?", redo.faces)
         db.executemany("UPDATE members SET group_id=? WHERE model=? AND path=?", redo.members)
-        for table in ("names", "avatar_names", "face_pins"):
+        for table in ("names", "avatar_names", "avatar_group_details", "face_pins"):
             db.execute(f"DELETE FROM {table} WHERE group_id IN chosen")
-            db.executemany(f"INSERT INTO {table} VALUES (?,?)", redo.metadata[table])
+            placeholders = "?,?,?" if table == "avatar_group_details" else "?,?"
+            db.executemany(f"INSERT INTO {table} VALUES ({placeholders})", redo.metadata[table])
         _confirm(db, undo.feedback)
 
 
@@ -901,6 +935,7 @@ def undo_distribution(settings, undo, *, capture_redo=False):
         if undo.created:
             db.executemany("DELETE FROM names WHERE group_id=?", ((g,) for g in undo.targets))
             db.executemany("DELETE FROM avatar_names WHERE group_id=?", ((g,) for g in undo.targets))
+            db.executemany("DELETE FROM avatar_group_details WHERE group_id=?", ((g,) for g in undo.targets))
         if undo.pin and undo.pin[0] in undo.moved:
             db.execute("DELETE FROM face_pins WHERE face_id=?", undo.pin)
             db.execute("INSERT INTO face_pins VALUES (?,?)", (undo.source, undo.pin[0]))
@@ -939,6 +974,8 @@ class MergeUndo(NamedTuple):
     faces: list
     names: list
     avatar_names: list
+    avatar_details: list
+    single_destination: bool
     pins: list
     merged: bytes
     feedback: dict
@@ -997,6 +1034,7 @@ def _merge_groups(settings, moves, albums=None):
         db.executemany("DELETE FROM chosen WHERE id=?", ((g,) for g in targets))
         names = db.execute("SELECT group_id,name FROM names WHERE group_id IN chosen").fetchall()
         avatar_names = db.execute("SELECT group_id,name FROM avatar_names WHERE group_id IN chosen").fetchall()
+        avatar_details = db.execute("SELECT * FROM avatar_group_details WHERE group_id IN chosen").fetchall()
         pins = db.execute("SELECT group_id,face_id FROM face_pins WHERE group_id IN chosen").fetchall()
         if albums is not None and dict(pins) != {g: albums.pins[g] for g in moves if g in albums.pins}:
             raise ValueError("A source group's pinned cover changed.")
@@ -1006,12 +1044,12 @@ def _merge_groups(settings, moves, albums=None):
         db.executemany("UPDATE members SET group_id=? WHERE model=? AND path=?",
                        ((moves[g], model, p) for g, p in moved_members))
         db.executemany("UPDATE faces SET group_id=? WHERE id=?", ((moves[g], fid) for g, fid in moved_faces))
-        for table in ("names", "avatar_names"):
+        for table in ("names", "avatar_names", "avatar_group_details"):
             db.execute(f"DELETE FROM {table} WHERE group_id IN chosen AND group_id NOT IN "
                        "(SELECT group_id FROM faces UNION SELECT group_id FROM members WHERE group_id IS NOT NULL)")
         merged = tuple([(*row[:-1], moves.get(row[-1], row[-1])) for row in rows] for rows in (members, faces))
         return MergeUndo(database(settings.cache_path()), model, frozenset(chosen), next(iter(moves.values())),
-                         moved_members, moved_faces, names, avatar_names, pins, _merge_signature(merged),
+                         moved_members, moved_faces, names, avatar_names, avatar_details, len(targets) == 1, pins, _merge_signature(merged),
                          _confirm(db, (fid for _, fid in moved_faces)))
 
 
@@ -1027,7 +1065,7 @@ def undo_merge(settings, undo, *, capture_redo=False):
         if _merge_signature(_merge_state(db, undo.model)) != undo.merged:
             raise ValueError("Face groups changed. Reload the library and try again.")
         if capture_redo:
-            if len(undo.groups) != 2:
+            if not undo.single_destination:
                 raise ValueError("Only single-destination avatar merges support redo.")
             metadata = _avatar_metadata(db)
         # A new pin on a moved face would point outside its group after undo.
@@ -1040,6 +1078,7 @@ def undo_merge(settings, undo, *, capture_redo=False):
         _restore_trust(db, undo.feedback)
         db.executemany("INSERT OR IGNORE INTO names VALUES (?,?)", undo.names)
         db.executemany("INSERT OR IGNORE INTO avatar_names VALUES (?,?)", undo.avatar_names)
+        db.executemany("INSERT OR IGNORE INTO avatar_group_details VALUES (?,?,?)", undo.avatar_details)
         db.executemany("INSERT INTO face_pins VALUES (?,?)", undo.pins)
         if capture_redo:
             return AvatarRedo(tuple(undo.groups), [(undo.target, fid) for _, fid in undo.faces],
@@ -1061,7 +1100,25 @@ def pin_face(settings, group, face_id):
             raise ValueError("Face group changed. Reload and try again.")
 
 
-def rename_avatar(settings, group, name):
+def save_avatar_group_details(settings, entries):
+    """Persist group-specific details, including groups without an avatar name."""
+    if not entries:
+        return
+    with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        schema(db)
+        model = _face_model(settings)
+        for group, entry in entries.items():
+            if not db.execute("SELECT 1 FROM faces f JOIN images i ON i.id=f.image_id "
+                              "WHERE f.group_id=? AND i.model=? UNION ALL "
+                              "SELECT 1 FROM members WHERE group_id=? AND model=? LIMIT 1",
+                              (group, model, group, model)).fetchone():
+                raise ValueError("Face group changed. Reload the library and try again.")
+            db.execute("INSERT OR REPLACE INTO avatar_group_details VALUES (?,?,?)",
+                       (group, entry.get("original", ""), entry.get("features", "")))
+
+
+def rename_avatar(settings, group, name, *, preserve_details=None):
     """An avatar label belongs to just one group and never changes person matching."""
     with closing(sqlite3.connect(database(settings.cache_path()))) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -1072,6 +1129,9 @@ def rename_avatar(settings, group, name):
                           "SELECT 1 FROM members WHERE group_id=? AND model=? LIMIT 1",
                           (group, model, group, model)).fetchone():
             raise ValueError("Face group changed. Reload the library and try again.")
+        if preserve_details is not None:
+            db.execute("INSERT OR REPLACE INTO avatar_group_details VALUES (?,?,?)",
+                       (group, preserve_details.get("original", ""), preserve_details.get("features", "")))
         if name.strip():
             db.execute("INSERT OR REPLACE INTO avatar_names VALUES (?,?)", (group, name.strip()))
         else:

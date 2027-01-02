@@ -5,12 +5,15 @@ import QtQuick
 Item {
     id: root
     property bool dark: false
+    property color background: dark ? "#181a23" : "#ffffff"
+    property color line: dark ? "#35394a" : "#e2e5f1"
+    property color hoverColor: dark ? "#303655" : "#e3e5ff"
+    property color primary: "#5853db"
     property bool dense: false
-    readonly property color ink: dark ? "#f1f3f9" : "#182033"
-    readonly property color muted: dark ? "#aab2ca" : "#5e6a86"
-    readonly property color accent: dark ? "#a3acff" : "#5048d5"
-    readonly property color tile: dark ? "#1d2132" : "#ffffff"
-    property int heroIndex: 0
+    property color ink: dark ? "#f1f3f9" : "#182033"
+    property color muted: dark ? "#aab2ca" : "#5e6a86"
+    property color accent: dark ? "#a3acff" : "#5048d5"
+    property color tile: dark ? "#1d2132" : "#ffffff"
     property int viewportHeight: 0
     property bool editing: false
     property var draft: []
@@ -83,7 +86,7 @@ Item {
                 height: root.dense ? 34 : 44
                 width: Math.min(stack.width, link.implicitWidth + 38)
                 radius: 22
-                color: tap.containsMouse ? (root.dark ? "#303655" : "#e3e5ff") : root.tile
+                color: tap.containsMouse ? root.hoverColor : root.tile
                 Behavior on color { ColorAnimation { duration: 150 } }
                 Text {
                     id: link
@@ -170,8 +173,9 @@ Item {
                 }
             }
         }
-        Item {
+        SlideshowView {
             id: hero
+            objectName: "homeSlideshow"
             x: stack.columnX("today") + (root.editing ? 10 : 0)
             y: stack.sectionY("today", height * scale)
             transformOrigin: Item.TopLeft
@@ -179,89 +183,12 @@ Item {
             visible: (root.editing || pageData.sections.includes("today"))
             width: stack.width
             height: root.dense ? Math.min(238, Math.max(166, width * 0.18)) : Math.min(380, Math.max(220, width * 0.255))
-            Repeater {
-                model: pageData.heroes
-                delegate: Art {
-                    required property var modelData
-                    required property int index
-                    anchors.fill: parent
-                    opacity: root.heroIndex === index ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: 340 } }
-                    key: modelData.id
-                    resolution: 1600
-                    radius: 26
-                    tint: "#403a94"
-                }
-            }
-            Rectangle {
-                anchors.fill: parent
-                radius: 26
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: "#d010142f" }
-                    GradientStop { position: 0.7; color: "#3410142f" }
-                    GradientStop { position: 1; color: "#1410142f" }
-                }
-            }
-            Column {
-                x: hero.width < 850 ? 28 : 46
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: root.dense ? 7 : 13
-                Text {
-                    text: pageData.heroes[root.heroIndex].date
-                    color: "#dce1ff"
-                    font.pixelSize: 15
-                    font.letterSpacing: 1.1
-                }
-                Text {
-                    text: pageData.heroes[root.heroIndex].label
-                    color: "white"
-                    font.pixelSize: root.dense ? 30 : Math.max(30, Math.min(hero.width * 0.042, 52))
-                    font.bold: true
-                    width: hero.width - 100
-                    elide: Text.ElideRight
-                }
-                Rectangle {
-                    width: cta.implicitWidth + 44
-                    height: root.dense ? 34 : 43
-                    radius: 22
-                    color: heroTap.containsMouse ? "#dadeff" : "white"
-                    Text {
-                        id: cta
-                        anchors.centerIn: parent
-                        text: pageData.heroes[root.heroIndex].cta + "    →"
-                        color: "#262553"
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                    }
-                }
-            }
-            Hit {
-                id: heroTap
-                key: pageData.heroes[root.heroIndex].id
-                caption: pageData.heroes[root.heroIndex].label
-                onSelected: (route, mode) => root.action(route, mode)
-            }
-            Row {
-                anchors { right: parent.right; bottom: parent.bottom; margins: 22 }
-                visible: pageData.heroes.length > 1
-                Repeater {
-                    model: pageData.heroes.length
-                    delegate: Item {
-                        required property int index
-                        width: 32; height: 30
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: index === root.heroIndex ? 24 : 8
-                            Behavior on width { NumberAnimation { duration: 150 } }
-                            height: 8
-                            radius: 4
-                            color: index === root.heroIndex ? "#ffffff" : "#8cffffff"
-                        }
-                        Hit { caption: String(index + 1); onSelected: root.heroIndex = index }
-                    }
-                }
-            }
+            compact: root.dense
+            cornerColor: root.background
+            editing: root.editing
+            onVisibleChanged: player.set_hero_visible(visible && !editing)
+            onEditingChanged: player.set_hero_visible(visible && !editing)
+            Component.onCompleted: player.set_hero_visible(visible && !editing)
         }
 
         Column {
@@ -390,8 +317,8 @@ Item {
                         width: (stack.width + 12) / parent.columns - 12
                         height: root.dense ? 94 : 120
                         radius: 15
-                        color: collectionTap.containsMouse ? (root.dark ? "#303655" : "#eef0ff") : root.tile
-                        border.color: collectionTap.containsMouse ? root.accent : (root.dark ? "#30354a" : "#dfe3ee")
+                        color: collectionTap.containsMouse ? root.hoverColor : root.tile
+                        border.color: collectionTap.containsMouse ? root.accent : root.line
                         Behavior on color { ColorAnimation { duration: 120 } }
                         Image {
                             x: 16; y: root.dense ? 8 : 14
