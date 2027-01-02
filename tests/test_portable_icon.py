@@ -9,10 +9,23 @@ from zipfile import ZipFile
 from PIL import Image
 
 from scripts.package_windows import write_portable_zip
-from scripts.portable_icon import build_icon
+from scripts.portable_icon import DEVELOPMENT_PALETTE, build_icon
 
 
 class PortableIconTests(TestCase):
+    def test_development_icon_is_green(self):
+        asset = Path(__file__).resolve().parents[1] / "assets/crustel-dev.ico"
+        with TemporaryDirectory() as tmp:
+            generated = Path(tmp) / "dev.ico"
+            build_icon(generated, DEVELOPMENT_PALETTE)
+            with Image.open(asset) as icon, Image.open(generated) as expected:
+                self.assertEqual(icon.ico.sizes(), expected.ico.sizes())
+                for size in expected.ico.sizes():
+                    image = icon.ico.getimage(size)
+                    self.assertEqual(image.tobytes(), expected.ico.getimage(size).tobytes())
+                    red, green, blue, _ = image.getpixel((size[0] // 2, size[1] // 2))
+                    self.assertGreater(green, max(red, blue))
+
     def test_zip_only_changes_portable_launcher_and_qt_icon(self):
         with TemporaryDirectory() as tmp:
             dist = Path(tmp) / "dist"

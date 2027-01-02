@@ -57,6 +57,11 @@ def _resource_path(relative_path: str) -> Path:
     return bundle_dir / relative_path
 
 
+def _app_icon():
+    filename = "crustel.ico" if getattr(sys, "frozen", False) else "crustel-dev.ico"
+    return QIcon(str(_resource_path(f"assets/{filename}")))
+
+
 def _load_app_version() -> str:
     """Read the displayed application version from its JSON config file."""
     try:
@@ -374,7 +379,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         self.settings = settings or load_settings()
         self.apply_current_theme()
         set_language(self.settings.lang)
-        self.setWindowIcon(QIcon(str(_resource_path("assets/crustel.ico"))))
+        self.setWindowIcon(_app_icon())
         self.tasks = Tasks(self, resolve_limits(self.settings.viewer_profile, self.settings.viewer_custom))
         self.tag_generation = 0
         self.tags_loading = False
@@ -1444,6 +1449,7 @@ class WindowedStderr:
 
 def main():
     app = QApplication(sys.argv)
+    app.setWindowIcon(_app_icon())
     app.setApplicationName("Crustel")
     app.setStyle("Fusion")
     if sys.argv[1:] == ["--uninstall-cache"]:
