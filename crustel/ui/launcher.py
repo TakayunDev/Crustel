@@ -17,7 +17,7 @@ from shiboken6 import isValid
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout, QLineEdit,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSlider, QSpinBox, QSplitter,
-    QVBoxLayout, QWidget,
+    QProgressBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from crustel.core.viewer_limits import PROFILES, RANGES, ViewerLimits, resolve_limits
@@ -138,8 +138,9 @@ class SettingsDialog(QDialog, FolderControls):
         form.addRow(t("settings.img_dir"), self.folder_controls(settings))
         self.cache = QLineEdit(settings.cache_dir)
         self.db = QLineEdit(settings.db_name)
+        self.usage_btn = button(t("usage.title"), self.show_usage)
         form.addRow(t("settings.cache_dir"), row(
-            self.cache, button(t("common.browse"), lambda: self.browse(self.cache))))
+            self.cache, button(t("common.browse"), lambda: self.browse(self.cache)), self.usage_btn))
         form.addRow(t("settings.db_name"), self.db)
         self.model = ThemedComboBox()
         for model in TAG_MODELS:
@@ -197,6 +198,92 @@ class SettingsDialog(QDialog, FolderControls):
                     button(t("performance.details"), self.viewer_details)))
         form.addRow(row(None, button(t("common.cancel"), self.reject),
                         button(t("common.save"), self.accept, True)))
+        self.usage_panel = QWidget()
+        panel = QVBoxLayout(self.usage_panel)
+        self.usage_total = label("", heading=True)
+        self.usage_path = label("", muted=True)
+        self.usage_path.setTextFormat(Qt.PlainText)
+        self.usage_path.setWordWrap(True)
+        self.usage_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.usage_refresh = button(t("usage.refresh"), self.show_usage)
+        panel.addWidget(row(button("‹  " + t("common.back"), self.hide_usage), self.usage_total,
+                            None, self.usage_refresh))
+        panel.addWidget(self.usage_path)
+        self.usage_tree = QTreeWidget()
+        self.usage_tree.setHeaderLabels([t("usage.title"), t("usage.size"), "%", ""])
+        self.usage_tree.setStyleSheet("QTreeWidget::item { padding: 5px 0; }")
+        self.usage_tree.setMinimumHeight(320)
+        self.usage_tree.setAlternatingRowColors(True)
+        self.usage_tree.header().setStretchLastSection(False)
+        self.usage_tree.header().setSectionResizeMode(0, self.usage_tree.header().ResizeMode.Stretch)
+        self.usage_tree.setColumnWidth(1, 124)
+        self.usage_tree.setColumnWidth(2, 72)
+        self.usage_tree.setColumnWidth(3, 112)
+        panel.addWidget(self.usage_tree, 1)
+        note = label(t("usage.note"), muted=True)
+        note.setWordWrap(True)
+        panel.addWidget(note)
+        form.addRow(self.usage_panel)
+        form.setRowVisible(self.usage_panel, False)
+        self.usage_request = None
+
+    def hide_usage(self):
+        self.usage_request = None
+        self.layout().setRowVisible(self.usage_panel, False)
+        for i in self.settings_rows:
+            self.layout().setRowVisible(i, True)
+
+    def show_usage(self):
+        from crustel.core.cache_cleanup import cache_usage
+        form = self.layout()
+        if self.usage_panel.isHidden():
+            self.settings_rows = [i for i in range(form.rowCount()) if form.isRowVisible(i)]
+            for i in self.settings_rows:
+                form.setRowVisible(i, False)
+            form.setRowVisible(self.usage_panel, True)
+        settings = replace(self.settings, cache_dir=self.cache.text(), db_name=self.db.text())
+        self.usage_path.setText(str(settings.cache_path().absolute()))
+        self.usage_tree.clear()
+        self.usage_total.setText(t("common.loading"))
+        self.usage_refresh.setEnabled(False)
+        request = self.usage_request = object()
+
+        def display(usage, error=None):
+            if not isValid(self) or self.usage_request is not request:
+                return
+            self.usage_refresh.setEnabled(True)
+            if error:
+                self.usage_total.setText(t("common.error"))
+                self.usage_path.setText(str(error))
+                return
+            total = sum(sum(items.values()) for items in usage.values())
+            fmt = QLocale().formattedDataSize
+            self.usage_total.setText(t("usage.total", size=fmt(total)))
+
+            def item(parent, text, size):
+                percent = size * 100 / total if total else 0
+                node = QTreeWidgetItem(parent, [text, fmt(size, 2), f"{percent:.1f}%"])
+                node.setToolTip(0, text)
+                node.setToolTip(1, f"{size:,} B")
+                for col in (1, 2):
+                    node.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+                return node
+
+            for key, parts in sorted(usage.items(), key=lambda pair: -sum(pair[1].values())):
+                size = sum(parts.values())
+                group = item(self.usage_tree, t("usage." + key), size)
+                bar = QProgressBar()
+                bar.setTextVisible(False)
+                bar.setRange(0, 1000)
+                bar.setValue(round(size * 1000 / total) if total else 0)
+                bar.setStyleSheet("QProgressBar { margin: 9px; border: 0; background: rgba(130,135,160,50);"
+                                  "border-radius: 3px; } QProgressBar::chunk { background: #817ae8; border-radius: 3px; }")
+                self.usage_tree.setItemWidget(group, 3, bar)
+                for name, size in parts.most_common():
+                    item(group, name, size)
+                group.setExpanded(key == "models")
+
+        self.launcher.tasks.run(lambda: cache_usage(settings), display, lambda error: display({}, error))
 
     def viewer_details(self):
         profile = self.viewer_profile.currentData()
@@ -407,13 +494,30 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
         from crustel.ui.home import Library
         if enabled == self.home_enabled:
             return
-        self.home_enabled = enabled
         visible = self.isVisible()
-        geometry = self.normalGeometry() if self.isMaximized() else self.geometry()
-        state = self.windowState()
-        self.setWindowFlag(Qt.FramelessWindowHint, enabled)
-        self.setGeometry(geometry)
-        self.setWindowState(state)
+        handle = self.windowHandle()
+        maximized = self.isMaximized()
+        native_switch = (visible and handle is not None and QApplication.platformName() == "windows"
+                         and not (self.isFullScreen() or self.isMinimized()))
+        if native_switch and maximized:
+            # Change the frame on the restored window. Hiding a maximized
+            # Quick window can leave its previous surface on screen.
+            self.showNormal()
+        self.home_enabled = enabled
+        if native_switch:
+            # Keep the exposed Qt Quick surface alive while Windows changes
+            # the caption. QWidget.setWindowFlag would hide the entire window.
+            hint = Qt.FramelessWindowHint
+            flags = self.windowFlags()
+            self.overrideWindowFlags(flags | hint if enabled else flags & ~hint)
+            handle.setFlag(hint, enabled)
+            self.refresh_native_frame()
+        else:
+            geometry = self.normalGeometry() if self.isMaximized() else self.geometry()
+            state = self.windowState()
+            self.setWindowFlag(Qt.FramelessWindowHint, enabled)
+            self.setGeometry(geometry)
+            self.setWindowState(state)
         self.menuBar().setVisible(not enabled)
         margin = 0 if enabled else self.style().pixelMetric(self.style().PixelMetric.PM_LayoutLeftMargin)
         self.centralWidget().layout().setContentsMargins(margin, margin, margin, margin)
@@ -450,7 +554,13 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             self.horizontal.restoreState(self.pro_split[0])
             self.sidebar.restoreState(self.pro_split[1])
             self.restore_viewer(self.pro_viewer)
-        if visible:
+        if native_switch:
+            if maximized:
+                self.showMaximized()
+            self.library.frame.schedule_fit()
+            apply_window_frame(self, self._frame_theme)
+            self.update()
+        elif visible:
             self.show()
         self.layout_store.sync()
 

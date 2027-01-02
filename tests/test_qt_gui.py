@@ -90,6 +90,25 @@ class QtGuiTests(TestCase):
         self.win.library.frame.fit_to_screen()
         self.assertEqual(self.win.contentsMargins().bottom(), 0)
 
+    def test_home_maximized_layout_round_trip(self):
+        win = self.win
+        win.showMaximized()
+        self.wait_for(win.isMaximized)
+        for _ in range(2):
+            QTest.mouseClick(win.home_button, Qt.LeftButton)
+            self.wait_for(lambda: win.library.isVisible() and win.isMaximized())
+            self.assertFalse(win.pro_header.isVisible())
+            self.assertFalse(win.menuBar().isVisible())
+            win.library.more_button.click()
+            menu = self.app.activePopupWidget()
+            QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(menu.actions()[0]).center())
+            self.wait_for(lambda: win.pro_header.isVisible() and win.isMaximized())
+            self.assertTrue(win.menuBar().isVisible())
+            self.assertTrue(win.horizontal.isVisible())
+            self.assertFalse(win.library.isVisible())
+        win.showNormal()
+        self.wait_for(lambda: not win.isMaximized())
+
     def test_home_more_menu_preserves_professional_menus(self):
         from shiboken6 import isValid
         win = self.win
@@ -511,6 +530,31 @@ class QtGuiTests(TestCase):
         menu.actions()[0].trigger()
         self.assertTrue(win.menuBar().isVisible())
         self.assertFalse(win.windowFlags() & Qt.FramelessWindowHint)
+
+    def test_home_cache_usage(self):
+        from crustel.ui.launcher import SettingsDialog
+        self.win.set_home(True)
+        home = self.win.library
+        home.open_settings()
+        form = home.findChild(SettingsDialog)
+        folder = self.root / "usage"
+        folder.mkdir()
+        form.cache.setText(str(folder))
+        file = folder / "face_thumbnails.sqlite3"
+        file.write_bytes(bytes(1024))
+        form.usage_btn.click()
+        self.wait_for(form.usage_refresh.isEnabled)
+        self.assertTrue(form.usage_tree.isVisible())
+        self.assertFalse(form.cache.isVisible())
+        self.assertEqual(form.usage_tree.topLevelItemCount(), 1)
+        self.assertEqual(form.usage_tree.topLevelItem(0).child(0).text(0), file.name)
+        file.write_bytes(bytes(2048))
+        form.usage_refresh.click()
+        self.wait_for(form.usage_refresh.isEnabled)
+        self.assertEqual(form.usage_tree.topLevelItem(0).toolTip(1), "2,048 B")
+        form.hide_usage()
+        self.assertTrue(form.cache.isVisible())
+        self.assertEqual(form.cache.text(), str(folder))
 
     def test_home_collection_links_and_room(self):
         from crustel.ui.home import Page

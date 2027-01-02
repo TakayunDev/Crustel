@@ -20,6 +20,21 @@ class CacheCleanupTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.settings = LauncherSettings("", folder.name, "custom.npz")
 
+    def test_usage_separates_models_and_saved_records(self):
+        from crustel.core.cache_cleanup import cache_usage
+        repo = self.root / "models" / "models--example--vision" / "blobs"
+        repo.mkdir(parents=True)
+        (repo / "weights").write_bytes(b"12345")
+        (self.root / "face_groups.sqlite3").write_bytes(b"123")
+        (self.root / "face_groups.sqlite3-wal").write_bytes(b"12")
+        (self.root / "collection-state.json").write_bytes(b"{}")
+        (self.root / "custom.npz").write_bytes(b"1234")
+        (self.root / "unrelated.png").write_bytes(b"12345")
+        usage = cache_usage(self.settings)
+        self.assertEqual(usage["models"], {"example/vision": 5})
+        self.assertEqual({key: sum(parts.values()) for key, parts in usage.items()},
+                         {"models": 5, "faces": 5, "records": 2, "tags": 4})
+
     def test_confirmation_defaults_to_keep(self):
         from crustel.ui import launcher
         with (patch.object(launcher, "load_settings", return_value=self.settings),

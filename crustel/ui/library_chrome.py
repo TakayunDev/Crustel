@@ -25,8 +25,12 @@ class SnapWindow:
         resizable = style | WS_THICKFRAME | WS_MAXIMIZEBOX
         if style != resizable:
             user.SetWindowLongW(hwnd, GWL_STYLE, resizable)
-            # SWP_FRAMECHANGED without moving, resizing, activating or changing Z order.
-            user.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x37)
+            self.refresh_native_frame()
+
+    def refresh_native_frame(self):
+        from ctypes import windll, wintypes
+        # SWP_FRAMECHANGED without moving, resizing, activating or changing Z order.
+        windll.user32.SetWindowPos(wintypes.HWND(int(self.winId())), None, 0, 0, 0, 0, 0x37)
 
     def nativeEvent(self, event_type, message):
         if event_type == b"windows_generic_MSG" and self.windowFlags() & Qt.FramelessWindowHint:
