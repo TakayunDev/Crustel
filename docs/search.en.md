@@ -38,7 +38,7 @@ Click the calendar icon beside tag search and choose a day to see its photos. Do
 
 - Choose a theme from the photo panel: one year ago, on this day, favorites, memories, recent photos, person, world, search tags, song title, random, or For you.
 - Settings include the 3–120 second interval, autoplay, shuffle, pause on hover, overlay information, fit mode, and monitor. Preferences are saved.
-- □ fills the current window; ⛶ opens the OS full-screen mode. Press Esc to return.
+- □ fills the current window; ⛶ opens the OS full-screen mode. Press Esc to return. In fill-window mode, drag the photo area to move the window.
 - The From a song title theme accepts a song title and matches it to local photo tags and world names using title words and related visual cues. If there is no strong match, the closest approximate candidates are shown using weaker text similarity and tag information.
 - Follow current track title updates photo candidates when the media title changes. It neither analyzes audio nor synchronizes the slide interval with playback. When nothing is playing, ordinary memories are shown.
 - Media sources: Windows media session (current session or application ID), local JSON/text file, or manual entry. JSON supports `title`, `artist`, `album`, `playing`, `artwork` (local image path); text uses title, artist, and album on separate lines. Windows access permissions and player support may prevent retrieval. Observe the source service terms.

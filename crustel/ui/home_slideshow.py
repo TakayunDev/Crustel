@@ -386,6 +386,21 @@ class Slideshow(QObject):
         self.refresh_timer()
 
     @Slot()
+    def begin_window_move(self):
+        if isinstance(self.fullscreen, WindowSlideshow):
+            self.fullscreen.begin_move()
+
+    @Slot()
+    def update_window_move(self):
+        if isinstance(self.fullscreen, WindowSlideshow):
+            self.fullscreen.update_move()
+
+    @Slot()
+    def end_window_move(self):
+        if isinstance(self.fullscreen, WindowSlideshow):
+            self.fullscreen.end_move()
+
+    @Slot()
     def toggle_fullscreen(self):
         if isinstance(self.fullscreen, FullscreenSlideshow):
             self.fullscreen.close()
@@ -494,12 +509,13 @@ class FullscreenSlideshow(QDialog):
 
 
 class WindowSlideshow(QWidget):
-    """Cover only the existing library widget; never resize or maximize its window."""
+    """Cover the existing library widget, while allowing its window to move."""
     closed = Signal()
 
     def __init__(self, player):
         super().__init__(player.library)
         self.setObjectName("windowSlideshow")
+        self.move_origin = None
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setGeometry(player.library.rect())
         player.library.installEventFilter(self)
@@ -515,6 +531,29 @@ class WindowSlideshow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.quick)
+
+    def begin_move(self):
+        self.move_origin = None
+        owner = self.window()
+        if owner.isFullScreen():
+            return
+        if hasattr(owner, "enable_snap"):
+            owner.enable_snap()
+        handle = owner.windowHandle()
+        if handle is not None and handle.startSystemMove():
+            return
+        # Some Qt platforms don't support system move. Use global coordinates
+        # so the drag doesn't jump or oscillate as the window itself moves.
+        if not owner.isMaximized():
+            self.move_origin = (QCursor.pos(), owner.pos())
+
+    def update_move(self):
+        if self.move_origin is not None:
+            cursor, position = self.move_origin
+            self.window().move(position + QCursor.pos() - cursor)
+
+    def end_move(self):
+        self.move_origin = None
 
     def eventFilter(self, obj, event):
         if obj is self.parent() and event.type() == QEvent.Resize:

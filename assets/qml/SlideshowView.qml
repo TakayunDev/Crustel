@@ -106,11 +106,23 @@ Rectangle {
     }
     Hit {
         anchors.fill: parent
-        visible: slideState.count > 0 && !root.editing
+        visible: (slideState.count > 0 || root.windowMode) && !root.editing
         caption: slideState.labels.open
-        onSelected: (key, mode) => player.open_photo(mode)
+        onSelected: (key, mode) => { if (slideState.count > 0 && !windowDrag.active) player.open_photo(mode) }
         onPositionChanged: if (root.full) { root.controlsVisible = true; hideControls.restart() }
         cursorShape: root.full && !root.controlsVisible ? Qt.BlankCursor : Qt.PointingHandCursor
+        DragHandler {
+            id: windowDrag
+            objectName: "slideshowWindowDrag"
+            target: null
+            enabled: root.windowMode
+            acceptedButtons: Qt.LeftButton
+            onActiveChanged: {
+                if (active) player.begin_window_move()
+                else player.end_window_move()
+            }
+            onActiveTranslationChanged: if (active) player.update_window_move()
+        }
     }
     Row {
         anchors { left: parent.left; top: parent.top; margins: root.compact ? 12 : 18 }

@@ -135,6 +135,37 @@ class QtGuiTests(TestCase):
         self.assertEqual(player.items, items)
         self.assertEqual(player.settings["song_title"], "Moonlight")
 
+    def test_home_slideshow_window_drag_preserves_photo_click(self):
+        self.win.set_home(True)
+        home = self.win.library
+        player = home.quick.slideshow
+        player.toggle_window()
+        self.app.processEvents()
+        view = player.fullscreen
+        point = view.quick.rect().center()
+        with patch.object(view, "begin_move", wraps=view.begin_move) as begin:
+            QTest.mousePress(view.quick, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.mouseMove(view.quick, point + QPoint(40, 20))
+            QTest.mouseMove(view.quick, point + QPoint(65, 35))
+            QTest.mouseRelease(view.quick, Qt.LeftButton, Qt.NoModifier, point + QPoint(65, 35))
+            self.app.processEvents()
+            begin.assert_called_once()
+        self.assertIs(player.fullscreen, view)
+        self.assertEqual(home.active.page.kind, "home")
+        owner = view.window()
+        origin = owner.pos()
+        with (patch.object(owner.windowHandle(), "startSystemMove", return_value=False),
+              patch("crustel.ui.home_slideshow.QCursor") as cursor,
+              patch.object(owner, "move") as move):
+            cursor.pos.side_effect = [QPoint(100, 100), QPoint(135, 120)]
+            view.begin_move()
+            view.update_move()
+            view.end_move()
+            move.assert_called_once_with(origin + QPoint(35, 20))
+            self.assertIsNone(view.move_origin)
+        QTest.mouseClick(view.quick, Qt.LeftButton, Qt.NoModifier, view.quick.rect().center())
+        self.wait_for(lambda: home.active.page.kind == "photo")
+
     def test_home_slideshow_follows_external_track_title(self):
         self.win.set_home(True)
         player = self.win.library.quick.slideshow
