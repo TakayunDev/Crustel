@@ -295,6 +295,14 @@ def library_style(dark, compact=False):
     #library #quickAccess QPushButton:checked {{background:{hover}; color:{accent};
         border-bottom:2px solid {accent};}}
     #library #homeGuide {{background:{hover}; border-radius:14px;}}
+    #library QTreeWidget#mergeCandidates {{background:{surface}; alternate-background-color:{bg};
+        color:{fg}; border:1px solid {line}; border-radius:10px; padding:4px; outline:none;}}
+    #library QTreeWidget#mergeCandidates::item {{padding:{3 if compact else 7}px 6px;}}
+    #library QTreeWidget#mergeCandidates::item:hover {{background:{hover};}}
+    #library QTreeWidget#mergeCandidates::item:selected {{background:{hover}; color:{accent};}}
+    #library QTreeWidget#mergeCandidates QHeaderView::section {{background:{surface}; color:{fg};
+        border:0; border-bottom:1px solid {line}; padding:8px 12px; font-weight:600;}}
+    #library QTreeWidget#mergeCandidates QHeaderView::section:hover {{background:{hover}; color:{accent};}}
     #library QFrame#summaryCard {{background:{surface}; border:1px solid {line}; border-radius:14px;}}
     #library QWidget#summaryChart, #library QScrollArea#calendarScroll,
     #library QScrollArea#calendarScroll > QWidget {{background:{surface}; color:{fg};}}

@@ -611,7 +611,7 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             return
         v, c = self.viewer, self.classifier
         kind = page.kind
-        panel = c if kind in ("organize", "manage") else None
+        panel = c if kind == "manage" else None
         for pane in self.panels:
             if not pane.isWindow():
                 pane.setVisible(pane is panel)
@@ -633,9 +633,6 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
             v.semantic_mode.setChecked(True)
             v.tag_input.setText(page.query)
             v.search_sentence(page.query)
-        elif kind == "organize":
-            if page.arg == "review" and c.review_btn.isEnabled() and c.face_pages.currentIndex() == 0:
-                c.suggest_merges(review=True)
         elif kind == "manage" and page.arg in c.face_groups:
             group = page.arg
             if c.face_load_job is not None or not c.run_btn.isEnabled() or c.face_pages.currentIndex():
@@ -657,8 +654,6 @@ class SingleWindowLauncher(SnapWindow, QMainWindow):
                 c.sort_faces()
             else:
                 c.split_avatar(c.face_keys.index(group))
-        elif kind == "worlds":
-            v.show_shelf(kind)
 
 
     def fit_face_grid(self):

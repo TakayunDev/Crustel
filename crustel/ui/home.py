@@ -32,7 +32,8 @@ def title(key):
 
 
 HOME_SECTIONS = ("recent", "today", "recent_people", "explore", "links", "organize", "restore")
-COLLECTION_PAGES = ("favorites", "memories", "folders", "awards")
+HOME_LINKS = ("favorites", "memories", "folders", "awards")
+COLLECTION_PAGES = (*HOME_LINKS, "worlds")
 
 
 @dataclass
@@ -211,6 +212,7 @@ class Library(SnapWindow, QWidget):
         self.active = None
         self.pending_search = None
         host.picker.state_changed.connect(self.search_state_changed)
+        self.organizer = None
         self.avatar_editor = None
         self.gallery_view = None
         self.grid = None
@@ -749,6 +751,8 @@ class Library(SnapWindow, QWidget):
         self.render(previous=self.active.past[-1])
 
     def caption(self, page):
+        if page.kind == "people" and page.section in ("unnamed_people", "unnamed_avatars"):
+            return title(page.section)
         if page.kind == "folders":
             return t("viewer.bc_folders")
         if page.kind == "room":
@@ -864,7 +868,9 @@ class Library(SnapWindow, QWidget):
         if not self.isVisible():
             return
         v, c = self.viewer, self.pane
-        self.status.setVisible(not c.run_btn.isEnabled())
+        if self.organizer is not None:
+            self.organizer.sync()
+        self.status.setVisible(not c.run_btn.isEnabled() and self.organizer is None)
         self.status.setText(("  ·  ".join((c.status.text(), c.remaining.text())) if not c.run_btn.isEnabled()
                              else t("viewer.folder_count", count=len(v.all_image_files))))
         suggestions = (self.face_revision, self.category_revision, len(v._tag_index), self.host.settings.lang)
@@ -1171,6 +1177,9 @@ class Library(SnapWindow, QWidget):
         self.body.addWidget(row(label(text, section=True), None, *controls))
 
     def render(self, *, previous=None):
+        if self.organizer is not None:
+            self.organizer.finish_review()
+            self.organizer = None
         if self.avatar_editor is not None:
             self.avatar_editor.dispose()
             self.avatar_editor = None
@@ -1207,7 +1216,7 @@ class Library(SnapWindow, QWidget):
             if not self.grid and not self.gallery_view and not self.avatar_editor:
                 self.body.addStretch(1)
             return
-        self.work = page.kind in ("photo", "organize", "manage", "sentence", "worlds")
+        self.work = page.kind in ("photo", "manage", "sentence")
         if self.detached and self.work:
             self.work = False
             if page.kind != "photo":
@@ -1235,6 +1244,8 @@ class Library(SnapWindow, QWidget):
             self.home()
         elif page.kind in COLLECTION_PAGES:
             self.collection_page(page)
+        elif page.kind == "organize":
+            self.organize_page(page)
         elif page.kind == "room":
             from crustel.ui.trophy_room import TrophyRoom
             self.heading(self.caption(page))
@@ -1299,7 +1310,7 @@ class Library(SnapWindow, QWidget):
             self.heading(self.caption(page), *([self.link(title("sentence"), Page("sentence", query=page.query))]
                                                if page.query else []))
             self.gallery(page, files)
-        if not self.grid and not self.gallery_view and not self.avatar_editor and page.kind not in ("room", "photo"):
+        if not self.grid and not self.gallery_view and not self.avatar_editor and page.kind not in ("room", "photo", "organize"):
             self.body.addStretch(1)
         self.page_layout.addWidget(content)
         content.show()
@@ -1397,7 +1408,7 @@ class Library(SnapWindow, QWidget):
         if lib.worlds:
             images["worlds"] = next((paths[0] for paths in lib.worlds.values() if paths), images.get("worlds"))
         links = []
-        for key in COLLECTION_PAGES:
+        for key in HOME_LINKS:
             routes[key] = Page(key)
             links.append(item(key, self.caption(routes[key])))
         links.append(item("room", t("hunt.room")))
@@ -1448,18 +1459,27 @@ class Library(SnapWindow, QWidget):
         self.quick.rootObject().setProperty("viewportHeight", self.height())
         self.body.addWidget(self.quick)
 
+    def organize_page(self, page):
+        from crustel.ui.home_cards import Organizer
+        self.heading(title("organize"), self.link(t("settings.title"), Page("settings")))
+        self.organizer = Organizer(self, page.arg)
+        self.body.addWidget(self.organizer, 1)
+
     def collection_page(self, page):
         v = self.viewer
         cards = v.shelf_cards(page.kind)
         controls = []
-        if page.kind == "folders":
+        searchable = page.kind in ("folders", "worlds")
+        if searchable:
+            worlds = page.kind == "worlds"
             order = ThemedComboBox()
-            order.addItems([title("newest"), title("oldest"), t("viewer.sort_folder"), t("viewer.sort_count")])
+            order.addItems([title("newest"), title("oldest"), title("world") if worlds else t("viewer.sort_folder"),
+                            t("viewer.sort_count")])
             order.setCurrentIndex(page.order)
             order.activated.connect(lambda i: self.navigate(replace(page, order=i, grid_scroll=0)))
             search = QLineEdit()
             search.setClearButtonEnabled(True)
-            search.setPlaceholderText(title("folder_search"))
+            search.setPlaceholderText(t("viewer.world_search") if worlds else title("folder_search"))
             search.setMaximumWidth(360)
             controls.extend([search, order])
             if page.order < 2:
@@ -1482,17 +1502,17 @@ class Library(SnapWindow, QWidget):
 
         self.make_grid(page, [(card.title, card.paths[0] if card.paths else None) for card in cards],
                        target, cards=cards)
-        if page.kind == "folders":
+        if searchable:
             grid = self.grid
 
-            def filter_folders(text):
+            def filter_cards(text):
                 term = text.strip().casefold()
                 for i, card in enumerate(cards):
                     grid.setRowHidden(i, term not in (card.title + " " + card.key).casefold())
                 grid.scrollToTop()
-            search.textChanged.connect(filter_folders)
+            search.textChanged.connect(filter_cards)
 
-    def make_grid(self, page, items, target, *, cards=None):
+    def make_grid(self, page, items, target, *, cards=None, select=None):
         if not items:
             self.body.addWidget(label(t("viewer.no_images"), muted=True))
             return
@@ -1523,6 +1543,9 @@ class Library(SnapWindow, QWidget):
         grid.restore_zoom(page.zoom)
         grid.keep_scroll(page.grid_scroll)
         def activate(index):
+            if select is not None:
+                select(index.row())
+                return
             entry = target(index.row())
             if entry.kind == "photo":
                 if page.kind == "similar":
@@ -1546,6 +1569,9 @@ class Library(SnapWindow, QWidget):
             entry = target(index.row())
             menu = popup_menu(grid)
             self.rail.pin_action(menu, entry)
+            if cards and cards[index.row()].world:
+                from image_actions.vrchat import open_world
+                menu.addAction(t("common.open_world"), partial(open_world, None, cards[index.row()].world))
             if page.kind == "similar":
                 menu.addAction(t("picker.ctx_find_similar"), lambda: self.similar(entry.photo))
             menu.addAction(title("new"), lambda: self.new_tab(entry))
@@ -1573,12 +1599,83 @@ class Library(SnapWindow, QWidget):
             return True
         return super().eventFilter(watched, event)
 
+    def unnamed_groups(self, section):
+        c = self.pane
+        for group, (name, paths) in c.face_groups.items():
+            if paths and not (c.avatar_name(group) if section == "unnamed_avatars" else name).strip():
+                yield group
+
+    def naming_page(self, page):
+        c = self.pane
+        albums = c.face_groups
+        avatar = page.section == "unnamed_avatars"
+        groups = sorted(self.unnamed_groups(page.section), key=lambda g: -len(albums[g][1]))
+        self.heading(f"{self.caption(page)}  ·  {len(groups):,}", self.link(title("organize"), Page("organize")))
+        if not groups:
+            self.body.addWidget(label(t("common.done"), muted=True))
+            return
+        field = QLineEdit()
+        field.setObjectName("missingName")
+        field.setPlaceholderText(t("faces.avatar_name" if avatar else "faces.person_name"))
+        field.setMaximumWidth(400)
+        current = label()
+        notice = label(muted=True)
+        selected = None
+
+        def choose(i):
+            nonlocal selected
+            if selected != groups[i]:
+                field.clear()
+            selected = groups[i]
+            page.selected = (selected,)
+            notice.clear()
+            current.setText(f"{c.avatar_title(selected)}  #{selected}")
+            field.setFocus()
+
+        def save():
+            value = field.text().strip()
+            if not value or selected is None:
+                return
+            if albums is not c.face_groups or selected not in albums:
+                self.render()
+                return
+            if not c.run_btn.isEnabled() or c.face_load_job is not None:
+                notice.setText(t("cache.busy"))
+                return
+            previous = c.avatar_name(selected) if avatar else albums[selected][0]
+            if previous.strip():
+                self.render()
+                return
+            if avatar:
+                c.save_avatar_name(albums, selected, value)
+            else:
+                c.rename_group(selected, value)
+            if (c.avatar_name(selected) if avatar else albums[selected][0]) == value:
+                page.grid_scroll = self.grid.verticalScrollBar().value()
+                index = groups.index(selected)
+                page.selected = (groups[index + 1] if index + 1 < len(groups) else groups[max(0, index-1)],)
+                self.render()
+
+        submit = button(t("common.save"), save, True)
+        submit.setEnabled(False)
+        field.textChanged.connect(lambda text: submit.setEnabled(bool(text.strip())))
+        field.returnPressed.connect(save)
+        self.body.addWidget(row(current, field, submit, notice, None))
+        items = [(f"{c.avatar_title(g)}  ·  {len(albums[g][1]):,}", partial(self.portrait, g)) for g in groups]
+        self.make_grid(page, items, lambda i: Page("person", groups[i]), select=choose)
+        index = groups.index(page.selected[0]) if page.selected and page.selected[0] in groups else 0
+        self.grid.setCurrentIndex(self.grid.images.index(index))
+        choose(index)
+
     def people_page(self):
+        if self.active.page.section in ("unnamed_people", "unnamed_avatars"):
+            self.naming_page(self.active.page)
+            return
         groups = self.people()
         c = self.pane
         entries = [(ids[0], len(self.paths(ids))) for ids in groups]
         entries.sort(key=lambda pair: (not c.face_groups[pair[0]][0], -pair[1]))
-        self.heading(title("people"), self.link(t("faces.merge"), Page("organize")),
+        self.heading(title("people"), self.link(t("faces.merge"), Page("organize", "suggest")),
                      self.link(t("faces.review"), Page("organize", "review")))
         self.make_grid(self.active.page, [(f"{c.face_title(g)}  ·  {count:,}", partial(self.portrait, g))
                                          for g, count in entries], lambda i: Page("person", entries[i][0]))

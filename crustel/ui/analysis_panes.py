@@ -482,7 +482,27 @@ class SuggestedMergesDialog(FacePage):
         self.select_auto = button(t("faces.select_auto"), lambda: self.set_checks("auto"))
         self.selection_count = label()
         layout.addWidget(row(self.select_all, self.clear_all, self.select_auto, None, self.selection_count))
+        self.kind_filter = ThemedComboBox()
+        self.kind_filter.addItems([t("common.all"), t("faces.suggest_auto"), t("faces.suggest_review")])
+        self.source_filter, self.target_filter = QLineEdit(), QLineEdit()
+        for field, key in ((self.source_filter, "source"), (self.target_filter, "target")):
+            field.setClearButtonEnabled(True)
+            field.setPlaceholderText(t("faces.suggest_" + key))
+            field.setAccessibleName(field.placeholderText())
+            field.setMinimumWidth(66)
+        self.score_filter = QSpinBox()
+        self.score_filter.setRange(0, 100)
+        self.score_filter.setPrefix("≥ ")
+        self.score_filter.setSuffix(" %")
+        self.score_filter.setAccessibleName(t("faces.suggest_score"))
+        self.kind_filter.setAccessibleName(t("faces.suggest_kind"))
+        self.reset_filters = button(t("analysis.clear"), self.clear_filters)
+        filters = row(self.kind_filter, self.source_filter, self.target_filter, self.score_filter, self.reset_filters)
+        layout.addWidget(filters)
         self.listing = MergeCandidateList()
+        self.listing.setObjectName("mergeCandidates")
+        self.listing.setMinimumHeight(148)
+        self.listing.setAlternatingRowColors(True)
         self.listing.setRootIsDecorated(False)
         self.listing.setUniformRowHeights(True)
         self.listing.setHeaderLabels([t("faces.suggest_" + key) for key in ("kind", "source", "target", "score")])
@@ -495,8 +515,14 @@ class SuggestedMergesDialog(FacePage):
         layout.addWidget(self.listing)
         self.rows = [MergeCandidateItem(pane, c) for c in candidates]
         self.listing.addTopLevelItems(self.rows)
-        header.setSortIndicator(-1, Qt.AscendingOrder)
+        header.setSectionsClickable(True)
+        header.setSortIndicator(3, Qt.DescendingOrder)
+        header.setSortIndicatorShown(True)
         self.listing.setSortingEnabled(True)
+        self.kind_filter.currentIndexChanged.connect(self.filter_rows)
+        self.source_filter.textChanged.connect(self.filter_rows)
+        self.target_filter.textChanged.connect(self.filter_rows)
+        self.score_filter.valueChanged.connect(self.filter_rows)
         self.pair = ImageGrid(pane.tasks, size=112)
         self.pair.set_thumbnail_layout(QSize(190, 166), fit_width=False)
         self.pair.setFixedSize(398, 174)
@@ -511,11 +537,44 @@ class SuggestedMergesDialog(FacePage):
         self.listing.currentItemChanged.connect(self.show_pair)
         self.listing.itemChanged.connect(self.update_count)
         if self.rows:
-            self.listing.setCurrentItem(self.rows[0])
+            self.listing.setCurrentItem(self.listing.topLevelItem(0))
+        self.update_count()
+
+    def clear_filters(self):
+        for widget in (self.kind_filter, self.source_filter, self.target_filter, self.score_filter):
+            with QSignalBlocker(widget):
+                if widget is self.kind_filter:
+                    widget.setCurrentIndex(0)
+                elif widget is self.score_filter:
+                    widget.setValue(0)
+                else:
+                    widget.clear()
+        self.filter_rows()
+
+    def filter_rows(self):
+        kind = self.kind_filter.currentIndex()
+        source, target = name_key(self.source_filter.text()), name_key(self.target_filter.text())
+        minimum = self.score_filter.value() / 100
+        current = self.listing.currentItem()
+        with QSignalBlocker(self.listing):
+            for item in self.rows:
+                c = item.candidate
+                match = (not kind or c.automatic == (kind == 1)) and (not minimum or c.similarity >= minimum)
+                match = match and (not source or source in name_key(item.text(1)) or source == str(c.source))
+                match = match and (not target or target in name_key(item.text(2)) or target == str(c.target))
+                item.setHidden(not match)
+        if current is None or current.isHidden():
+            ordered = (self.listing.topLevelItem(i) for i in range(len(self.rows)))
+            self.listing.setCurrentItem(next((item for item in ordered if not item.isHidden()), None))
+            if self.listing.currentItem() is None:
+                self.pair.images.replace([])
+        elif current is not self.listing.currentItem():
+            self.show_pair(self.listing.currentItem())
         self.update_count()
 
     def show_pair(self, item):
-        if item is None:
+        if item is None or item.isHidden():
+            self.pair.images.replace([])
             return
         c = item.candidate
         self.pair.images.replace([
@@ -523,11 +582,13 @@ class SuggestedMergesDialog(FacePage):
             for g in (c.source, c.target)])
 
     def selected(self):
-        return [item.candidate for item in self.rows if item.checkState(0) == Qt.Checked]
+        return [item.candidate for item in self.rows if not item.isHidden() and item.checkState(0) == Qt.Checked]
 
     def set_checks(self, mode):
         with QSignalBlocker(self.listing):
             for item in self.rows:
+                if item.isHidden():
+                    continue
                 checked = mode == "all" or (mode == "auto" and item.candidate.automatic)
                 item.setCheckState(0, Qt.Checked if checked else Qt.Unchecked)
         self.update_count()
@@ -538,6 +599,9 @@ class SuggestedMergesDialog(FacePage):
         count = len(selected)
         review = sum(not c.automatic for c in selected)
         text = t("faces.selected_count", count=count)
+        visible = sum(not item.isHidden() for item in self.rows)
+        if visible < len(self.rows):
+            text = f"{visible:,} / {len(self.rows):,}   ·   {text}"
         if review:
             text += "  (" + t("faces.review_count", count=review) + ")"
         self.selection_count.setText(text)
@@ -559,13 +623,34 @@ class SuggestedMergesDialog(FacePage):
 
 
 class ReviewGrid(ImageGrid):
+    def zoom_limits(self):
+        return 0, 0
+
+
+class ReviewComparison(QWidget):
+    """Keep both 2x2 grids aligned, including the preloaded next candidate."""
+
+    def __init__(self, stack, grids):
+        super().__init__()
+        self.stack, self.grids = stack, grids
+        stack.setParent(self)
+        grids[2].setParent(self)
+        self.setMinimumSize(300, 186)
+        self.setMaximumHeight(378)
+
     def resizeEvent(self, event):
-        # Keep the four numbered photos in two columns even in a docked pane.
-        side = min(144, max(48, (self.width() - 10) // 2 - 18))
-        self.thumbnail_size = QSize(side, side)
-        self.set_thumbnail_layout(QSize(side + 18, side + 40), fit_width=False)
-        self.setFixedHeight(2 * (side + 40) + 10)
         super().resizeEvent(event)
+        side = min(144, (self.width() - 12) // 4 - 23, (self.height() - 10) // 2 - 40)
+        side = max(48, side)
+        cell = QSize(side + 18, side + 40)
+        width, height = 2 * cell.width() + 10, 2 * cell.height() + 10
+        for grid in self.grids:
+            grid.thumbnail_size = QSize(side, side)
+            grid.set_thumbnail_layout(cell, fit_width=False)
+            grid.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        center = self.width() // 2
+        self.stack.setGeometry(center - width - 6, 0, width, height)
+        self.grids[2].setGeometry(center + 6, 0, width, height)
 
 
 class FaceReviewDialog(FacePage):
@@ -595,16 +680,19 @@ class FaceReviewDialog(FacePage):
         self.position = 0
         self.undo_stack = []
         self.merged = 0
+        self.setMaximumSize(710, 630)
         outer = QVBoxLayout(self)
         self.review_page = QWidget()
-        outer.addWidget(self.review_page)
+        outer.addWidget(self.review_page, 1)
         layout = QVBoxLayout(self.review_page)
         layout.setContentsMargins(0, 0, 0, 0)
         self.progress = label()
         self.progress.setWordWrap(True)
         self.manual = ManualButton("review")
         layout.addWidget(row(self.progress, self.manual))
-        layout.addWidget(label(t("faces.review_hint"), muted=True))
+        hint = label(t("faces.review_hint"), muted=True)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self.reference_title = label()
         self.reference_title.setWordWrap(True)
         self.reference_title.setAlignment(Qt.AlignCenter)
@@ -613,7 +701,9 @@ class FaceReviewDialog(FacePage):
         self.wide = QCheckBox(t("faces.review_wide"))
         self.wide.setChecked(True)
         self.wide.toggled.connect(self.refresh_crops)
-        layout.addWidget(row(self.wide, None, label(t("faces.review_open"), muted=True)))
+        instructions = label(t("faces.review_open"), muted=True)
+        instructions.setWordWrap(True)
+        layout.addWidget(row(self.wide, None, instructions))
         self.stack = QStackedWidget()
         self.grids = []
         for _ in range(3):
@@ -631,10 +721,8 @@ class FaceReviewDialog(FacePage):
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(partial(self.open_numbered_photo, number))
-        self.comparison = row(self.stack, self.grids[2])
-        self.comparison.layout().setStretch(0, 1)
-        self.comparison.layout().setStretch(1, 1)
-        layout.addWidget(self.comparison)
+        self.comparison = ReviewComparison(self.stack, self.grids)
+        layout.addWidget(self.comparison, 1)
         self.next_person = button(t("tutorial.next") + "  (Enter)", self.show_current, True)
         self.bind("Return", self.next_person)
         layout.addWidget(self.next_person)
@@ -2461,7 +2549,7 @@ class ClassifierPane(WorkerPane):
         dialog.resize(480, 480)
         dialog.present()
 
-    def suggest_merges(self, *, review=False):
+    def suggest_merges(self, *, review=False, workspace=None):
         self.face_options.hide()
         albums = self.face_groups
         settings = self.settings
@@ -2495,6 +2583,10 @@ class ClassifierPane(WorkerPane):
             finish()
             if not current():
                 return
+            if workspace is not None:
+                from shiboken6 import isValid
+                if not isValid(workspace) or not workspace.active:
+                    return
             if review:
                 dialog = FaceReviewDialog(self, candidates, current)
 
@@ -2509,6 +2601,8 @@ class ClassifierPane(WorkerPane):
                     elif current() and self.hide_different.isChecked():
                         self.refresh_face_visibility()
 
+                if workspace is not None:
+                    dialog.setParent(workspace)
                 dialog.present(reviewed)
                 return
             dialog = SuggestedMergesDialog(self, candidates)
@@ -2530,6 +2624,8 @@ class ClassifierPane(WorkerPane):
                 self.refresh_edited_faces([])
                 self.apply_filters()
 
+            if workspace is not None:
+                dialog.setParent(workspace)
             dialog.present(apply_selection)
 
         self.tasks.run(partial(face_groups.suggest_merges, settings, albums), ready, failed)

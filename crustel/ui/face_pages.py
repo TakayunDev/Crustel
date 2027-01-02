@@ -33,6 +33,7 @@ class FacePage(QDialog):
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidgetResizable(True)
+        scroll.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         layout.addWidget(scroll, 1)
         self.setWindowFlags(Qt.Widget)
         self.setFocusPolicy(Qt.StrongFocus)

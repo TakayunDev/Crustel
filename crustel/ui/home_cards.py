@@ -21,6 +21,110 @@ def card():
     return panel, box
 
 
+class Organizer(QWidget):
+    """Home controls share the classifier's job and saved analysis choices."""
+
+    def __init__(self, library, action):
+        super().__init__()
+        from PySide6.QtWidgets import QCheckBox, QProgressBar
+        from crustel.ui.face_pages import face_workspace
+        from crustel.ui.home import Page
+
+        self.library = library
+        self.active = True
+        pane = library.pane
+        body = face_workspace(self, QVBoxLayout(self))
+        body.setSpacing(14)
+        panel, box = card()
+        self.pending = label(section=True)
+        box.addWidget(row(self.pending, None, library.link(t("viewer.bc_folders"), Page("folders"))))
+        self.choices = []
+        for source, key, destination in ((pane.category_check, "analysis.categories", "categories"),
+                                         (pane.face_check, "faces.run", "people")):
+            choice = QCheckBox(t(key))
+            choice.toggled.connect(lambda checked, control=source: self.choose(control, checked))
+            self.choices.append((choice, source))
+            box.addWidget(row(choice, None, library.link(t("home." + destination), Page(destination))))
+        self.progress = QProgressBar()
+        self.progress.setFixedHeight(7)
+        self.progress.setTextVisible(False)
+        box.addWidget(self.progress)
+        self.status = label(muted=True)
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
+        self.run = button(t("classifier.run"), self.start, True)
+        self.stop = button(t("classifier.stop"), pane.stop_btn.click)
+        box.addWidget(row(self.status, None, self.stop, self.run))
+        body.addWidget(panel)
+        panel, box = card()
+        box.addWidget(label(t("faces.merge"), section=True))
+        self.missing = {}
+        self.revision = None
+        for section in ("unnamed_people", "unnamed_avatars"):
+            self.missing[section] = library.link("", Page("people", section=section))
+        naming, names = card()
+        names.addWidget(label(t("faces.unnamed"), section=True))
+        names.addWidget(row(*self.missing.values(), None))
+        body.addWidget(naming)
+        self.suggest = button(t("faces.suggest"), lambda: self.candidates(False))
+        self.review = button(t("faces.review"), lambda: self.candidates(True))
+        self.undo = button(t("faces.undo_merge"), pane.undo_merge)
+        box.addWidget(row(self.suggest, self.review, self.undo, None, library.link(t("home.people"), Page("people"))))
+        body.addWidget(panel)
+        body.addStretch()
+        self.sync()
+        if action in ("review", "suggest"):
+            self.candidates(action == "review")
+
+    def choose(self, control, checked):
+        control.setChecked(checked)
+        self.sync()
+
+    def start(self):
+        self.library.pane.start()
+        self.sync()
+
+    def candidates(self, review):
+        if (self.review if review else self.suggest).isEnabled():
+            self.library.pane.suggest_merges(review=review, workspace=self)
+            self.sync()
+
+    def finish_review(self):
+        from crustel.ui.face_pages import FacePage
+        self.active = False
+        if self.face_pages.currentIndex() > 0:
+            dialog = self.face_pages.currentWidget().findChild(FacePage)
+            if dialog:
+                dialog.reject()
+
+    def sync(self):
+        from PySide6.QtCore import QSignalBlocker
+        pane = self.library.pane
+        if self.revision != self.library.face_revision:
+            self.revision = self.library.face_revision
+            for section, link in self.missing.items():
+                count = sum(1 for _ in self.library.unnamed_groups(section))
+                link.setText(f"{t('home.' + section)}  ·  {count:,}")
+                link.setEnabled(bool(count))
+        idle = pane.run_btn.isEnabled()
+        for choice, source in self.choices:
+            with QSignalBlocker(choice):
+                choice.setChecked(source.isChecked())
+            choice.setEnabled(idle and source.isEnabled())
+        self.pending.setText(t("home.pending", n=len(self.library.viewer._pending_images)))
+        self.run.setVisible(idle)
+        self.stop.setVisible(not idle)
+        self.stop.setEnabled(pane.stop_btn.isEnabled())
+        self.progress.setVisible(not idle)
+        self.progress.setRange(pane.progress.minimum(), pane.progress.maximum())
+        self.progress.setValue(pane.progress.value())
+        self.status.setText("  ".join(filter(None, (pane.status.text(), pane.remaining.text()))))
+        available = idle and bool(pane.face_groups) and not pane.face_pages.currentIndex()
+        self.review.setEnabled(available and pane.review_btn.isEnabled())
+        self.suggest.setEnabled(available and pane.suggest_btn.isEnabled())
+        self.undo.setVisible(idle and pane.last_merge is not None)
+
+
 class Guide(QFrame):
     def __init__(self, library, destinations):
         super().__init__()

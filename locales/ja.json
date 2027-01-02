@@ -31,6 +31,8 @@
   "home.new": "新しいタブで開く",
   "home.window": "別ウィンドウで開く",
   "home.restore": "最近閉じたタブ",
+  "home.unnamed_people": "人物名が未設定",
+  "home.unnamed_avatars": "アバター名が未設定",
   "home.people": "人物から探す",
   "home.people_hint": "フレンドやアバターから探す",
   "home.categories": "カテゴリから探す",

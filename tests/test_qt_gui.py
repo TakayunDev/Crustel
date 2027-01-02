@@ -978,6 +978,80 @@ class QtGuiTests(TestCase):
         self.assertTrue(form.cache.isVisible())
         self.assertEqual(form.cache.text(), str(folder))
 
+    def test_home_world_atlas(self):
+        from PySide6.QtWidgets import QLineEdit
+        from crustel.ui.home import Page
+        from crustel.collection.memory_collection import Card
+        self.wait_for(lambda: self.viewer.collection.ready)
+        self.win.set_home(True)
+        home = self.win.library
+        cards = [Card(key, key, [path], world=key) for key, path in zip(("Forest", "Ocean"), self.files)]
+        with patch.object(self.viewer, "shelf_cards", return_value=cards):
+            home.navigate(Page("worlds"))
+            self.assertFalse(self.win.horizontal.isVisible())
+            search = home.body.parentWidget().findChild(QLineEdit)
+            search.setText("ocean")
+            index = next(i for i, card in enumerate(cards) if card.world == "Ocean")
+            self.assertTrue(home.grid.isRowHidden(1-index))
+            self.assertFalse(home.grid.isRowHidden(index))
+            home.grid.clicked.emit(home.grid.images.index(index))
+            self.assertEqual(home.gallery_view.files, [self.files[1]])
+
+    def test_home_organizer_missing_names(self):
+        from PySide6.QtWidgets import QLineEdit
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        home.navigate(Page("organize"))
+        self.assertEqual(list(home.unnamed_groups("unnamed_people")), [3])
+        home.organizer.missing["unnamed_people"].click()
+        self.assertEqual(home.grid.images.rowCount(), 1)
+        field = home.body.parentWidget().findChild(QLineEdit, "missingName")
+        field.setText("River")
+        field.returnPressed.emit()
+        self.assertEqual(home.pane.face_groups[3][0], "River")
+        self.assertFalse(list(home.unnamed_groups("unnamed_people")))
+        home.back.click()
+        self.assertFalse(home.organizer.missing["unnamed_people"].isEnabled())
+        home.organizer.missing["unnamed_avatars"].click()
+        self.assertEqual(home.grid.images.rowCount(), 2)
+        group = home.grid_target(1).arg
+        home.grid.clicked.emit(home.grid.images.index(1))
+        field = home.body.parentWidget().findChild(QLineEdit, "missingName")
+        field.setText("Mint")
+        field.returnPressed.emit()
+        self.assertEqual(home.pane.avatar_name(group), "Mint")
+        self.assertEqual(home.pane.avatar_name(1), "Sky")
+        self.assertEqual(home.grid.images.rowCount(), 1)
+
+    def test_home_organizer(self):
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        home = self.setup_home_people()
+        home.navigate(Page("organize"))
+        self.assertFalse(self.win.horizontal.isVisible())
+        organizer = home.organizer
+        organizer.choices[1][0].click()
+        self.assertEqual(organizer.choices[1][0].isChecked(), home.pane.face_check.isChecked())
+        with patch.object(home.pane, "start") as start:
+            organizer.run.click()
+            start.assert_called_once_with()
+        with patch.object(fg, "suggest_merges", return_value=[fg.MergeCandidate(3, 1, .81, False)]):
+            organizer.review.click()
+            self.wait_for(lambda: organizer.face_pages.currentIndex() == 1)
+            self.assertEqual(home.pane.face_pages.currentIndex(), 0)
+            from crustel.ui.analysis_panes import FaceReviewDialog
+            dialog = organizer.findChild(FaceReviewDialog)
+            for width, height in ((1600, 960), (900, 680)):
+                self.win.resize(width, height)
+                self.app.processEvents()
+                left, right = dialog.stack, dialog.grids[2]
+                self.assertEqual(left.size(), right.size())
+                self.assertEqual(left.y(), right.y())
+                self.assertEqual(right.x() - left.geometry().right() - 1, 12)
+                self.assertEqual(dialog.grids[0].gridSize(), right.gridSize())
+            home.back.click()
+            self.assertEqual(organizer.face_pages.currentIndex(), 0)
+
     def test_home_collection_card_clicks(self):
         from PySide6.QtCore import QPointF
 
@@ -3926,6 +4000,41 @@ class QtGuiTests(TestCase):
             dialog.confirm.click()
             ask.assert_called_once()
         self.assertEqual(dialog.result(), dialog.DialogCode.Accepted)
+
+    def test_home_merge_column_filters(self):
+        from PySide6.QtCore import QPoint
+        from crustel.analysis import face_groups as fg
+        from crustel.ui.home import Page
+        from crustel.ui.analysis_panes import SuggestedMergesDialog
+        home = self.setup_home_people()
+        candidates = [fg.MergeCandidate(2, 1, .96, True), fg.MergeCandidate(3, 1, .81, False)]
+        with patch.object(fg, "suggest_merges", return_value=candidates):
+            home.navigate(Page("organize", "suggest"))
+            self.wait_for(lambda: home.organizer.face_pages.currentIndex() == 1)
+        dialog = home.organizer.findChild(SuggestedMergesDialog)
+        listing = dialog.listing
+        header = listing.header()
+        self.assertEqual(listing.topLevelItem(0).candidate, candidates[0])
+        QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=QPoint(
+            header.sectionViewportPosition(3) + 10, header.height() // 2))
+        self.app.processEvents()
+        self.assertEqual(listing.topLevelItem(0).candidate, candidates[1])
+        dialog.kind_filter.setCurrentIndex(2)
+        dialog.select_all.click()
+        self.assertEqual(dialog.selected(), candidates[1:])
+        dialog.source_filter.setText("3")
+        dialog.target_filter.setText("sky")
+        self.assertEqual(dialog.selected(), candidates[1:])
+        dialog.score_filter.setValue(90)
+        self.assertFalse(dialog.confirm.isEnabled())
+        self.assertFalse(dialog.pair.images.items)
+        dialog.reset_filters.click()
+        self.assertEqual(dialog.selected(), candidates)
+        dialog.score_filter.setValue(90)
+        dialog.clear_all.click()
+        dialog.reset_filters.click()
+        self.assertEqual(dialog.selected(), candidates[1:])
+        home.back.click()
 
     def test_sort_face_merge_candidates_by_destination(self):
         from crustel.analysis import face_groups as fg
